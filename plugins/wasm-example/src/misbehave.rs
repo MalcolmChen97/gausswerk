@@ -1,8 +1,8 @@
 //! Panels for the host's tests (feature `misbehave`): one with each of the
 //! newer widgets, which says what it last heard from them; two whose
 //! picture and plot the host has to turn away; one that counts how often
-//! it's viewed, one whose view never ends, one whose row isn't closed and one
-//! that tints the selected faces.
+//! it's viewed, one whose view never ends, one whose row isn't closed, one
+//! that tints the selected faces and one that says why its setters are refused.
 //! And jobs: one that never ends, one whose edit comes before its GPU work.
 
 use std::sync::Mutex;
@@ -49,6 +49,7 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
         "Slow View",
         "Unclosed Row",
         "Tint Test",
+        "Refused Setters",
     ]) {
         let panel = app.add_panel(id, title)?;
         // The selection bar has commands, and this is a page.
@@ -343,6 +344,25 @@ pub fn view(panel: &str, ui: &Ui) -> Result<(), String> {
             plot(ui, "curve", "Curve", &squares)?;
             ui.progress(0.25, "");
             ui.text(&w.last);
+        }
+        // Setters with what they can't take, or of another kind of widget.
+        "refused" => {
+            let number = ui.number("number", "", 1.0);
+            let choice = ui.choice("choice", "", &["A".into(), "B".into()], 0);
+            let histogram = ui.histogram("histogram", "", &[(1.0, 0.0)], 0.0, 1.0);
+            let refused = [
+                number.set_digits(0),
+                number.set_max_decimals(16),
+                number.set_pressed(),
+                choice.set_option_headings(&[(2, "C".into())]),
+                histogram.set_bar_hints(&["1".into(), "2".into()]),
+                histogram.set_height(0.0),
+                choice.set_wraps(),
+                ui.text("").set_reveal(),
+            ];
+            for refused in refused {
+                ui.text(&refused.err().unwrap_or_else(|| "done".into()));
+            }
         }
         // 3 bytes for 4 pixels.
         "bad-image" => {

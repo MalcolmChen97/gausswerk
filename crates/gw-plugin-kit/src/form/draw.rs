@@ -14,7 +14,7 @@ use super::plot::draw_plot;
 use super::seen::{Seen, View};
 use super::{
     Checkbox, CheckboxLook, Choice, Decimals, Event, Number, Pointed, Value, Widget, WidgetKind,
-    WidgetMenu, menu,
+    WidgetMenu, footer, menu,
 };
 use crate::dropping::UNDROPPABLE_OPACITY;
 use crate::widgets::{self, line_with_reset, reset_button};
@@ -73,10 +73,41 @@ pub(super) fn group_len(widgets: &[Widget]) -> usize {
 /// Values are changed in place as the user edits them, so a slider follows
 /// the mouse before the plugin answers.
 pub fn draw(ui: &mut egui::Ui, widgets: &mut [Widget], images: &Images, events: &mut Vec<Event>) {
+    draw_view(ui, widgets, images, |ui, widgets, view, _| {
+        draw_part(ui, widgets, view, true, events);
+    });
+}
+
+/// As [`draw`], in a panel that has its room to itself: a footer stays at the
+/// bottom while what's above it scrolls.
+pub fn draw_panel(
+    ui: &mut egui::Ui,
+    widgets: &mut [Widget],
+    images: &Images,
+    events: &mut Vec<Event>,
+) {
+    draw_view(
+        ui,
+        widgets,
+        images,
+        |ui, widgets, view, seen| match footer::has_one(widgets) {
+            true => footer::draw_over_footer(ui, widgets, view, seen, events),
+            false => draw_part(ui, widgets, view, true, events),
+        },
+    );
+}
+
+/// Draws `widgets` with `draw_widgets`, as the view `ui` names.
+fn draw_view(
+    ui: &mut egui::Ui,
+    widgets: &mut [Widget],
+    images: &Images,
+    draw_widgets: impl FnOnce(&mut egui::Ui, &mut [Widget], &View<'_>, &mut Seen),
+) {
     let (ctx, id) = (ui.ctx().clone(), ui.id());
     let mut seen = Seen::take(&ctx, id);
     let view = View::new(ui, id, images, widgets, &mut seen);
-    draw_part(ui, widgets, &view, true, events);
+    draw_widgets(ui, widgets, &view, &mut seen);
     view.end(&ctx, &mut seen);
     seen.keep(&ctx, id);
 }
@@ -485,7 +516,8 @@ fn draw_group(
                 .header_response
         }
         WidgetKind::Branch(branch) => {
-            let (response, shows) = draw_branch(ui, *branch, body, |ui, part, under| {
+            let how = (*branch, view.unfolds(&widget.id));
+            let (response, shows) = draw_branch(ui, how, body, |ui, part, under| {
                 // A branch lays its line out as a row already: another `Ui` for
                 // the same would cost each line of a long tree.
                 match part {

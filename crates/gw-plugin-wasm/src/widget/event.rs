@@ -103,6 +103,13 @@ impl HostEvent for State {
         })
     }
 
+    fn range(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<(f32, f32)>> {
+        Ok(match self.ui.lent_event()?.value {
+            Value::Range([start, end]) => Some((start, end)),
+            _ => None,
+        })
+    }
+
     fn shift(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
         Ok(self.ui.lent_event()?.held.shift)
     }

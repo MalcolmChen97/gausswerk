@@ -9,6 +9,7 @@ use gw_plugin_api::egui;
 
 mod checks;
 mod draw;
+mod footer;
 mod histogram;
 mod item;
 mod menu;
@@ -17,7 +18,7 @@ mod record;
 mod seen;
 
 pub use self::checks::check;
-pub use self::draw::{Images, draw};
+pub use self::draw::{Images, draw, draw_panel};
 pub use self::item::{Dropped, Item, Place};
 pub use self::menu::attach;
 pub use self::record::{Entry, Field, Form, show};
@@ -58,7 +59,7 @@ pub enum Fold {
     Closed,
     /// At first, until the user closes it.
     Open,
-    /// Opens now, if it was closed.
+    /// Opens as this comes on, if it was closed.
     Unfold,
 }
 
@@ -346,9 +347,12 @@ pub const MAX_IMAGE_SIDE: u32 = 1024;
 /// can put on the GPU.
 pub const MAX_IMAGE_BYTES: usize = 16 << 20;
 
-/// The most points a view's plots may have together, since they're drawn
-/// every frame.
+/// The most points a view's plots, and the most bars its histograms, may have
+/// together, since they're drawn every frame.
 pub const MAX_PLOT_POINTS: usize = 100_000;
 
 /// A plot's height until set, in points.
 pub const PLOT_HEIGHT: f32 = 160.0;
+
+/// A histogram's height unless there's a reason for another, in points.
+pub const HISTOGRAM_HEIGHT: f32 = 56.0;

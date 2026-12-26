@@ -12,8 +12,9 @@
 //! | `scene.rs` | Hide Other Layers, Show Hidden Layers, Describe the Scene, Golden Hour, Scale to Meters | reading layers and states, plugin data kept in the scene, `app-control`, `events`, settings by name (`set-setting` and the SDK's `names`), measurements, edits as one undo step (`open-step`) |
 //! | `opacity_filter.rs` | the Opacity Filter command | its main action and why it can't run, its button in the selection bar, widgets (a slider with steps, a plot, a picture made once per document), an overlay in the scene and on the screen, a GPU preview, settings kept between sessions |
 //! | `brightness.rs` | the Brightness panel | GPU work answered later: `ask-hits`, `ask-values`, `answered`; sliders that make a selection again as one undo step (`replace-step`), by a filter, previewed meanwhile (`replace-preview`), and by a mask; a preview opened in `answered` |
+//! | `range.rs` | the Select by Range panel | a range picked on a histogram (`ui.histogram`, `event.range`), one that goes round, a list with headings, a footer that stays in sight (`begin-footer`) |
 //! | `isolated.rs` | the Isolated Splats panel | a job that hands back what it found, heard in `answered`, which asks the GPU more; edits by a mask; a button that adds to the selection with Shift (`event.mode`) |
-//! | `layers.rs` | the Layers (Example) panel | a tree of layers (`begin-branch`, `ui.item`) that are dragged, renamed in place and have menus (`begin-menu`), edits of whole layers, the layers' order and crops, a slider whose change is previewed while it's dragged (`open-preview`) |
+//! | `layers.rs` | the Layers (Example) panel | a tree of layers (`begin-branch`, `ui.item`) that are dragged, renamed in place and have menus (`begin-menu`), edits of whole layers, the layers' order and crops, a slider whose change is previewed while it's dragged (`open-preview`), the active layer in a footer below the tree, which unfolds and scrolls to it (`set-reveal`) |
 //! | `looking.rs` | Turn a Quarter, Level the Axes, Measure from the Camera, Describe What's in View | what transforms act on (`app-control.target`), its axes and the options tools share (`set-local-axes`, `shared-setting`), where the camera looks (`focus`), colors as shown |
 //! | `notes.rs` | the Layer Note section | a section of the active layer (`set-section`), its closed row (`sections.row`) and Reset |
 //! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, the options tools share (`set-shared-options`), surface picks, settings, their roles on the rail, a tool's own undo, redo, Escape and Apply (`set-takes`, `command`, `deactivate`), text marks, keeping a measurement (`add-measurement`) |
@@ -64,6 +65,7 @@ mod notes;
 mod opacity_filter;
 mod point_files;
 mod points;
+mod range;
 mod scene;
 mod seen_points;
 mod tidy;
@@ -87,7 +89,7 @@ fn color(i: u32) -> vec4<f32> {
 ";
 
 /// The panels the `misbehave` feature adds, for the host's tests.
-const MISBEHAVING: [&str; 7] = [
+const MISBEHAVING: [&str; 8] = [
     "widgets",
     "bad-image",
     "bad-plot",
@@ -95,6 +97,7 @@ const MISBEHAVING: [&str; 7] = [
     "slow",
     "unclosed",
     "tint",
+    "refused",
 ];
 
 struct Example;
@@ -111,6 +114,7 @@ impl Plugin for Example {
         filter.set_keywords(&["transparent".into(), "faint".into()])?;
         edit("isolated", "Isolated Splats")?;
         edit("brightness", "Brightness")?;
+        edit("range", "Select by Range")?;
         let layers = app.add_panel("layers", "Layers (Example)")?;
         layers.set_icon(names::icon::STACK)?;
         layers.set_help(
@@ -135,6 +139,7 @@ impl Plugin for Example {
             "filter" => opacity_filter::view(ui, doc),
             "isolated" => isolated::view(ui),
             "brightness" => brightness::view(ui),
+            "range" => range::view(ui),
             "layers" => layers::view(ui, doc),
             notes::ID => notes::view(ui, doc),
             name if cfg!(feature = "misbehave") && MISBEHAVING.contains(&name) => {
@@ -149,6 +154,7 @@ impl Plugin for Example {
             "filter" => opacity_filter::update(event, doc),
             "isolated" => isolated::update(event),
             "brightness" => brightness::update(event),
+            "range" => range::update(event),
             "layers" => layers::update(event, doc),
             notes::ID => notes::update(event, doc),
             "widgets" if cfg!(feature = "misbehave") => misbehave::update(event),
@@ -343,6 +349,7 @@ impl Plugin for Example {
 
     fn answered(id: u64, doc: &Document) -> Result<(), String> {
         (isolated::answered(id))
+            .or_else(|| range::answered(id))
             .or_else(|| box_select::answered(id))
             .or_else(|| point_files::answered(id))
             .or_else(|| seen_points::answered(id))

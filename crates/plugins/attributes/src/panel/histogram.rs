@@ -10,9 +10,6 @@ use gw_plugin_api::{EditorContext, gw_core};
 use gw_plugin_kit::form::{self, Rgb};
 use gw_plugin_kit::widgets::format_count;
 
-/// Height of a rule's histogram, in points.
-const HEIGHT: f32 = 56.0;
-
 /// Keeps the histograms up to date: asks for them when what they show
 /// changed, and narrows each domain to where its values are.
 #[derive(Default)]
@@ -159,7 +156,7 @@ pub(super) fn histogram(
     let axis = Axis::new(attribute, counted);
     let [r, g, b] = [0, 1, 2].map(|k| f32::from(selection_color[k]) / 255.0);
     let shown = form::Histogram {
-        height: HEIGHT,
+        height: form::HISTOGRAM_HEIGHT,
         empty: "Counting…".into(),
         wraps: attribute.wraps(),
         inverted: rule.invert,

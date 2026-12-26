@@ -4,7 +4,8 @@
 use gw_plugin_api::names::icon_named;
 
 use super::{
-    CheckboxLook, Decimals, Item, Rgb, Series, TextArea, TextInput, WidgetHandle, WidgetKind,
+    CheckboxLook, Decimals, Histogram, Item, Rgb, Series, TextArea, TextInput, WidgetHandle,
+    WidgetKind,
 };
 use crate::bindings::gausswerk::plugin::widgets::HostWidget;
 use crate::engine::{self, HostResult, Resource};
@@ -55,6 +56,64 @@ fn setting_item(
             Some(Ok(()))
         }
         _ => None,
+    })
+}
+
+/// `set` on the histogram `handle` names, or why it isn't one.
+fn setting_histogram(
+    state: &mut State,
+    handle: &Resource<WidgetHandle>,
+    setter: &str,
+    set: impl FnOnce(&mut Histogram) -> Result<(), String>,
+) -> HostResult {
+    setting(state, handle, setter, |kind| match kind {
+        WidgetKind::Histogram(histogram) => Some(set(histogram)),
+        _ => None,
+    })
+}
+
+/// Has the checkbox `handle` names drawn as `look`, or says why it isn't one.
+fn setting_look(
+    state: &mut State,
+    handle: &Resource<WidgetHandle>,
+    setter: &str,
+    look: CheckboxLook,
+) -> HostResult {
+    setting(state, handle, setter, |kind| match kind {
+        WidgetKind::Checkbox(checkbox) => {
+            checkbox.look = look;
+            Some(Ok(()))
+        }
+        _ => None,
+    })
+}
+
+/// Has the slider or number `handle` names shown with `decimals`, or says why
+/// not.
+fn setting_decimals(
+    state: &mut State,
+    handle: &Resource<WidgetHandle>,
+    setter: &str,
+    decimals: Decimals,
+) -> HostResult {
+    setting(state, handle, setter, |kind| {
+        let field = match kind {
+            WidgetKind::Number(n) => &mut n.decimals,
+            WidgetKind::Slider(s) => &mut s.decimals,
+            _ => return None,
+        };
+        Some(match decimals {
+            Decimals::Fixed(n) | Decimals::AtMost(n) if n > 15 => {
+                Err(format!("{n} decimals (at most 15)"))
+            }
+            Decimals::Significant(n) if !(1..=15).contains(&n) => {
+                Err(format!("{n} digits (1 to 15 expected)"))
+            }
+            decimals => {
+                *field = Some(decimals);
+                Ok(())
+            }
+        })
     })
 }
 
@@ -130,6 +189,27 @@ impl HostWidget for State {
         })
     }
 
+    fn set_option_headings(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        headings: Vec<(u32, String)>,
+    ) -> HostResult {
+        setting(self, &widget, "set-option-headings", |kind| match kind {
+            WidgetKind::Choice(c) => {
+                let options = c.options.len();
+                let stray = headings.iter().find(|(k, _)| *k as usize >= options);
+                Some(match stray {
+                    Some((k, _)) => Err(format!("a heading above option {k} of {options}")),
+                    None => {
+                        c.headings = headings;
+                        Ok(())
+                    }
+                })
+            }
+            _ => None,
+        })
+    }
+
     fn set_range(
         &mut self,
         widget: Resource<WidgetHandle>,
@@ -164,20 +244,16 @@ impl HostWidget for State {
     }
 
     fn set_decimals(&mut self, widget: Resource<WidgetHandle>, decimals: u32) -> HostResult {
-        setting(self, &widget, "set-decimals", |kind| {
-            let field = match kind {
-                WidgetKind::Number(n) => &mut n.decimals,
-                WidgetKind::Slider(s) => &mut s.decimals,
-                _ => return None,
-            };
-            Some(match decimals <= 15 {
-                true => {
-                    *field = Some(Decimals::Fixed(decimals));
-                    Ok(())
-                }
-                false => Err(format!("{decimals} decimals (at most 15)")),
-            })
-        })
+        setting_decimals(self, &widget, "set-decimals", Decimals::Fixed(decimals))
+    }
+
+    fn set_max_decimals(&mut self, widget: Resource<WidgetHandle>, decimals: u32) -> HostResult {
+        let decimals = Decimals::AtMost(decimals);
+        setting_decimals(self, &widget, "set-max-decimals", decimals)
+    }
+
+    fn set_digits(&mut self, widget: Resource<WidgetHandle>, digits: u32) -> HostResult {
+        setting_decimals(self, &widget, "set-digits", Decimals::Significant(digits))
     }
 
     fn set_suffix(&mut self, widget: Resource<WidgetHandle>, suffix: String) -> HostResult {
@@ -281,17 +357,21 @@ impl HostWidget for State {
     }
 
     fn set_height(&mut self, widget: Resource<WidgetHandle>, height: f32) -> HostResult {
-        setting(self, &widget, "set-height", |kind| match kind {
-            WidgetKind::Plot(plot) => Some(match height > 0.0 && height <= 1000.0 {
+        setting(self, &widget, "set-height", |kind| {
+            let field = match kind {
+                WidgetKind::Plot(plot) => &mut plot.height,
+                WidgetKind::Histogram(histogram) => &mut histogram.height,
+                _ => return None,
+            };
+            Some(match height > 0.0 && height <= 1000.0 {
                 true => {
-                    plot.height = height;
+                    *field = height;
                     Ok(())
                 }
                 false => Err(format!(
                     "a height of {height} (above 0, up to 1000 expected)"
                 )),
-            }),
-            _ => None,
+            })
         })
     }
 
@@ -316,12 +396,43 @@ impl HostWidget for State {
         })
     }
 
+    fn set_pressed(&mut self, widget: Resource<WidgetHandle>) -> HostResult {
+        setting_look(self, &widget, "set-pressed", CheckboxLook::Pressed)
+    }
+
+    fn set_label_first(&mut self, widget: Resource<WidgetHandle>) -> HostResult {
+        setting_look(self, &widget, "set-label-first", CheckboxLook::Line)
+    }
+
     fn set_detail(&mut self, widget: Resource<WidgetHandle>, detail: String) -> HostResult {
         setting_item(self, &widget, "set-detail", |item| item.detail = detail)
     }
 
     fn set_dim(&mut self, widget: Resource<WidgetHandle>, on: bool) -> HostResult {
-        setting_item(self, &widget, "set-dim", |item| item.dim = on)
+        setting(self, &widget, "set-dim", |kind| {
+            match kind {
+                WidgetKind::Item(item) => item.dim = on,
+                WidgetKind::Text | WidgetKind::Dim if on => *kind = WidgetKind::Dim,
+                WidgetKind::Text | WidgetKind::Dim => *kind = WidgetKind::Text,
+                _ => return None,
+            }
+            Some(Ok(()))
+        })
+    }
+
+    fn set_placeholder(&mut self, widget: Resource<WidgetHandle>, text: String) -> HostResult {
+        setting(self, &widget, "set-placeholder", |kind| {
+            match kind {
+                WidgetKind::TextInput(input) => input.placeholder = text,
+                WidgetKind::Histogram(histogram) => histogram.empty = text,
+                _ => return None,
+            }
+            Some(Ok(()))
+        })
+    }
+
+    fn set_reveal(&mut self, widget: Resource<WidgetHandle>) -> HostResult {
+        setting_item(self, &widget, "set-reveal", |item| item.reveal = true)
     }
 
     fn set_focused(&mut self, widget: Resource<WidgetHandle>) -> HostResult {
@@ -350,6 +461,57 @@ impl HostWidget for State {
     ) -> HostResult {
         setting_item(self, &widget, "take-onto", |item| {
             item.onto.push((kind, hint));
+        })
+    }
+
+    fn set_bar_hints(&mut self, widget: Resource<WidgetHandle>, hints: Vec<String>) -> HostResult {
+        setting_histogram(self, &widget, "set-bar-hints", |histogram| {
+            let (n, bars) = (hints.len(), histogram.bars.len());
+            if n != bars {
+                return Err(format!("{n} hints for {bars} bars"));
+            }
+            histogram.hints = hints;
+            Ok(())
+        })
+    }
+
+    fn set_range_color(&mut self, widget: Resource<WidgetHandle>, color: Rgb) -> HostResult {
+        setting_histogram(self, &widget, "set-range-color", |histogram| {
+            histogram.color = color;
+            Ok(())
+        })
+    }
+
+    fn set_wraps(&mut self, widget: Resource<WidgetHandle>) -> HostResult {
+        setting_histogram(self, &widget, "set-wraps", |histogram| {
+            histogram.wraps = true;
+            Ok(())
+        })
+    }
+
+    fn set_inverted(&mut self, widget: Resource<WidgetHandle>, on: bool) -> HostResult {
+        setting_histogram(self, &widget, "set-inverted", |histogram| {
+            histogram.inverted = on;
+            Ok(())
+        })
+    }
+
+    fn set_strip(&mut self, widget: Resource<WidgetHandle>, colors: Vec<Rgb>) -> HostResult {
+        setting_histogram(self, &widget, "set-strip", |histogram| {
+            histogram.strip = colors;
+            Ok(())
+        })
+    }
+
+    fn set_beyond(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        left: String,
+        right: String,
+    ) -> HostResult {
+        setting_histogram(self, &widget, "set-beyond", |histogram| {
+            histogram.beyond = [left, right];
+            Ok(())
         })
     }
 

@@ -87,6 +87,10 @@ fn check_histogram(id: &str, histogram: &Histogram) -> Result<(), String> {
     if !bars.into_iter().all(|v| (0.0..=1.0).contains(&v)) {
         return Err(format!("histogram {id}: a bar not from 0 to 1"));
     }
+    let mut colors = histogram.strip.iter().chain([&histogram.color]);
+    if !colors.all(|&(r, g, b)| [r, g, b].iter().all(|v| v.is_finite())) {
+        return Err(format!("histogram {id}: a color that isn't one"));
+    }
     Ok(())
 }
 
@@ -129,7 +133,7 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
     let finite = |values: &[f64]| values.iter().all(|v| v.is_finite());
     let mut depth = 0usize;
     let mut ids = HashSet::new();
-    let (mut image_bytes, mut points) = (0usize, 0usize);
+    let (mut image_bytes, mut points, mut bars) = (0usize, 0usize, 0usize);
     let mut pictures = HashSet::new();
     let mut menus = Menus::default();
     let steps = |id: &str, step: Option<f64>, decimals: Option<Decimals>| {
@@ -238,6 +242,10 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
             }
             WidgetKind::Histogram(histogram) => {
                 check_histogram(id, histogram)?;
+                bars += histogram.bars.len() + histogram.strip.len();
+                if bars > MAX_PLOT_POINTS {
+                    return Err(format!("more than {MAX_PLOT_POINTS} bars in histograms"));
+                }
                 true
             }
             WidgetKind::Progress(p) => {

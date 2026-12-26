@@ -9,8 +9,10 @@
 //! another of its kind, or merges into it (`event.dropped`). A layer's crop
 //! volumes are under it, each with an eye that turns it on and off
 //! (`set-layer-crop`), and a click makes one the active object
-//! (`set-active-object`), as in the app's own panel. Below the tree, a slider for the active layer's
-//! opacity is previewed while it's dragged (`open-preview`) and set once
+//! (`set-active-object`), as in the app's own panel. The active object is brought into
+//! view when it's picked elsewhere: what it's under unfolds (`fold`), and the
+//! tree scrolls to it (`set-reveal`). Below the tree, in sight however long it is (`begin-footer`), are
+//! the active layer's name and a slider for its opacity, which is previewed while it's dragged (`open-preview`) and set once
 //! it's let go. The view is asked for again after every edit, undo included,
 //! so it keeps up without hearing events.
 
@@ -28,6 +30,7 @@ use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::types::ObjectRef;
 
 const OPACITY: &str = "opacity";
+const ACTIVE: &str = "active";
 
 /// The opacity the slider is dragged to, which the layer hasn't until it's
 /// let go.
@@ -54,20 +57,27 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
         if layers.is_empty() {
             continue;
         }
-        ui.begin_branch(title, true);
-        ui.text(title);
+        // Unfolds as the active object comes to be one of them.
+        let active = (layers.iter()).any(|(i, _)| picked.at.first() == Some(i));
+        ui.begin_branch(title, if active { Fold::Unfold } else { Fold::Open });
+        ui.text(title).set_dim(true)?;
         for k in 0..layers.len() {
             branch(ui, &layers, k, &picked)?;
         }
         ui.end();
     }
-    let setting = doc
-        .layer(doc.active_layer())
-        .and_then(|l| l.setting(COLOR_OPACITY));
-    if let Some(SettingValue::Number(opacity)) = setting {
+    let Some(layer) = doc.layer(doc.active_layer()) else {
+        return Ok(());
+    };
+    ui.begin_footer();
+    ui.separator();
+    let title = ui.title(ACTIVE, &format!("Active: {}", layer.name()));
+    title.set_hint("Double-click to rename it.");
+    if let Some(SettingValue::Number(opacity)) = layer.setting(COLOR_OPACITY) {
         let shown = DRAGGED.lock().unwrap().unwrap_or(opacity.into());
         ui.slider(OPACITY, "Opacity", shown, 0.01, 1.0);
     }
+    ui.end();
     Ok(())
 }
 
@@ -80,7 +90,9 @@ fn is(picked: &ObjectRef, kind: &str, at: &[u32]) -> bool {
 fn branch(ui: &Ui, layers: &[(u32, Layer)], k: usize, picked: &ObjectRef) -> Result<(), String> {
     let (i, layer) = &layers[k];
     // Unfolded at first, so its volumes are seen to be there.
-    ui.begin_branch(&format!("branch:{i}"), true);
+    let volume = picked.kind == object::CROP_VOLUME && picked.at.first() == Some(i);
+    let fold = if volume { Fold::Unfold } else { Fold::Open };
+    ui.begin_branch(&format!("branch:{i}"), fold);
     ui.begin_row();
     let visible = layer.visible();
     let eye = ui.checkbox(&format!("eye:{i}"), "Visible", visible);
@@ -91,6 +103,7 @@ fn branch(ui: &Ui, layers: &[(u32, Layer)], k: usize, picked: &ObjectRef) -> Res
             let name = ui.text_input(&format!("name:{i}"), "", typed);
             name.set_full_width()?;
             name.set_focused()?;
+            name.set_placeholder(&layer.name())?;
         }
         _ => line(ui, layers, k, picked)?,
     }
@@ -105,11 +118,15 @@ fn branch(ui: &Ui, layers: &[(u32, Layer)], k: usize, picked: &ObjectRef) -> Res
             true => ("Cut", icon::SCISSORS),
             false => ("Crop", icon::CROP),
         };
+        let active = is(picked, object::CROP_VOLUME, &[*i, n]);
         let item = ui.item(
             &format!("volume:{i}:{n}"),
             &format!("{what} {} {}", volume.shape(), n + 1),
-            is(picked, object::CROP_VOLUME, &[*i, n]),
+            active,
         );
+        if active {
+            item.set_reveal()?;
+        }
         item.set_icon(glyph)?;
         item.set_dim(!volume.enabled())?;
         ui.end();
@@ -123,11 +140,11 @@ fn branch(ui: &Ui, layers: &[(u32, Layer)], k: usize, picked: &ObjectRef) -> Res
 fn line(ui: &Ui, layers: &[(u32, Layer)], k: usize, picked: &ObjectRef) -> Result<(), String> {
     let (i, layer) = &layers[k];
     let name = layer.name();
-    let item = ui.item(
-        &format!("layer:{i}"),
-        &name,
-        is(picked, object::LAYER, &[*i]),
-    );
+    let active = is(picked, object::LAYER, &[*i]);
+    let item = ui.item(&format!("layer:{i}"), &name, active);
+    if active {
+        item.set_reveal()?;
+    }
     item.set_dim(!layer.visible())?;
     if layer.cropped() {
         item.set_detail("cropped")?;
@@ -175,6 +192,12 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
     let id = event.id();
     if id == OPACITY {
         return set_opacity(event, doc.active_layer());
+    }
+    if id == ACTIVE {
+        let active = doc.active_layer();
+        let layer = doc.layer(active).ok_or("no active layer")?;
+        *RENAMING.lock().unwrap() = Some((active, layer.name()));
+        return Ok(());
     }
     if let [what, i, n] = id.split(':').collect::<Vec<_>>()[..] {
         let index = |of: &str| of.parse().map_err(|_| format!("no crop volume {id}"));

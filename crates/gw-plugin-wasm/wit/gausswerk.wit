@@ -779,6 +779,11 @@ interface widgets {
         // `text` in large type.
         heading: func(text: string);
         text: func(text: string) -> widget;
+        // The name of what the panel is about now, on one line, cut where it doesn't
+        // fit. It can be double-clicked (`event.double-clicked`), to rename it.
+        title: func(id: string, text: string) -> widget;
+        // Counts and measures, small, dim and on one line: "120 000 splats · 3 m".
+        reading: func(text: string) -> widget;
         // `text` small and dim: a sentence or two on what's around it, such as
         // what a value that isn't set means.
         note: func(text: string);
@@ -803,11 +808,24 @@ interface widgets {
         // Lines over axes that fit them (`widget.add-series`), as wide as
         // the panel; `label` is its title, if not empty.
         plot: func(id: string, label: string) -> widget;
+        // A histogram with a range picked on it, as wide as the panel. Each bar is
+        // its height and the part of that in the range's color, both 0 to 1.
+        // `start` and `end` are the range's, as fractions of the width; one that's
+        // infinite is no limit. Dragging from empty space picks a new range and
+        // near an end moves that end, past an edge to no limit, and a double click
+        // takes both limits away (`event.range`). The range follows the pointer
+        // without waiting for the plugin. `label` names it, for screen readers.
+        histogram: func(id: string, label: string, bars: list<tuple<f32, f32>>, start: f32, end: f32) -> widget;
         // A bar filled from 0 to 1, with `text` in it (empty: the
         // percentage).
         progress: func(fraction: f32, text: string) -> widget;
         // The widgets up to the matching `end` side by side.
         begin-row: func();
+        // As `begin-row`, going on below with what doesn't fit.
+        begin-wrapped-row: func();
+        // In a row, the widgets up to the matching `end` at its right end: the
+        // first one last, and the others before it.
+        begin-at-end: func();
         // The widgets up to the matching `end` under a header that opens and
         // closes; open at first if `open`.
         begin-collapsing: func(id: string, label: string, open: bool);
@@ -821,19 +839,33 @@ interface widgets {
         item: func(id: string, label: string, picked: bool) -> widget;
         // A branch of a tree, up to the matching `end`: the first widget (or
         // row) is its line, and the others are under it, indented, folded
-        // and unfolded by an arrow before the line; unfolded at first if
-        // `open`. With nothing under it, it has no arrow, and its line starts
+        // and unfolded by an arrow before the line; `fold` says how it is at
+        // first. With nothing under it, it has no arrow, and its line starts
         // where those with one do.
-        begin-branch: func(id: string, open: bool);
+        begin-branch: func(id: string, fold: fold);
+        // The widgets up to the matching `end` stay at the bottom of a page, while
+        // what's above them scrolls: what there is to say of the line picked in a
+        // long list. Last in the view, and in no other group. In a section and in
+        // a tool's options they're drawn after the others.
+        begin-footer: func();
         // The widgets up to the matching `end` are the menu a right click on
         // `of` opens, an item or a button of this view; a button's opens at a
         // click too, which then sends no event. It holds buttons, checkboxes,
         // texts and separators, and a `begin-collapsing` in it is a
         // submenu. A click in it closes it.
         begin-menu: func(of: borrow<widget>);
-        // Closes the last `begin-row`, `begin-collapsing`, `begin-indented`,
-        // `begin-branch` or `begin-menu`.
+        // Closes the last of the groups open, which the `begin-` functions open.
         end: func();
+    }
+
+    // How a branch is folded, until the user folds or unfolds it.
+    enum fold {
+        closed,
+        open,
+        // As `open`, and one the user folded unfolds: once, when the view first
+        // says so. For showing what's under it, such as an object made active
+        // elsewhere.
+        unfold,
     }
 
     // One widget, until the call that made it returns.
@@ -854,6 +886,9 @@ interface widgets {
         // Shows a choice's options as icons, one for each in their order, as
         // `tool.set-icon`; their texts head their tooltips.
         set-option-icons: func(icons: list<string>) -> result<_, string>;
+        // Headings in a choice's list, each above the option at its index. Not
+        // shown while the options are side by side.
+        set-option-headings: func(headings: list<tuple<u32, string>>) -> result<_, string>;
         // A number's limits, which dragging and typing stop at; none (as at
         // first) for no limit.
         set-range: func(min: option<f64>, max: option<f64>) -> result<_, string>;
@@ -865,6 +900,11 @@ interface widgets {
         // A slider or number shown with this many decimals, at most 15; as
         // many as it needs at first.
         set-decimals: func(decimals: u32) -> result<_, string>;
+        // As `set-decimals`, without the zeros at the end.
+        set-max-decimals: func(decimals: u32) -> result<_, string>;
+        // A slider or number shown with this many significant digits, 1 to 15,
+        // for a value of any magnitude: 0.00123, 1230.
+        set-digits: func(digits: u32) -> result<_, string>;
         // Shown after a slider's or number's value, e.g. " m" or "%".
         set-suffix: func(suffix: string) -> result<_, string>;
         // A slider whose track is logarithmic, for a range over several
@@ -887,7 +927,7 @@ interface widgets {
         set-full-width: func() -> result<_, string>;
         // A plot's axes' labels.
         set-axes: func(x: string, y: string) -> result<_, string>;
-        // A plot's height in points, up to 1000.
+        // A plot's or a histogram's height in points, up to 1000.
         set-height: func(height: f32) -> result<_, string>;
         // An item's or a button's icon, before its label, as `tool.set-icon`.
         // A button with an empty label is the icon alone, named by its
@@ -897,13 +937,25 @@ interface widgets {
         // isn't, such as the eye of a list's line ("eye", "eye-slash"). Its
         // label isn't shown, but names it for screen readers.
         set-icons: func(on: string, off: string) -> result<_, string>;
+        // A checkbox shown as a button that stays pressed while it's on.
+        set-pressed: func() -> result<_, string>;
+        // A checkbox with its label in the column the lines share, as other
+        // values', rather than after the box.
+        set-label-first: func() -> result<_, string>;
         // An item's text at its right end, such as a count.
         set-detail: func(detail: string) -> result<_, string>;
-        // An item whose text is dim, for what's hidden or turned off.
+        // An item whose text is dim, for what's hidden or turned off; or a text
+        // (`ui.text`) that is, for a reading or what there is to do here.
         set-dim: func(on: bool) -> result<_, string>;
         // A text input on one line that has the keyboard as it appears: a name
         // edited in its item's place.
         set-focused: func() -> result<_, string>;
+        // Shown in a text input on one line while it's empty, or in a histogram
+        // without bars.
+        set-placeholder: func(text: string) -> result<_, string>;
+        // Scrolls to an item until it's in full view: once, when the view first
+        // says so of it. One item in a view.
+        set-reveal: func() -> result<_, string>;
         // Has an item be dragged, onto the items of the same view that take
         // `kind`, a name of the plugin's own; the others dim meanwhile. The
         // drag begins with a click of it (`event.clicked`), and the drop is an
@@ -915,6 +967,20 @@ interface widgets {
         // if beside it too), and `hint`, shown by the pointer, says what
         // that does: "Merge into Garden".
         take-onto: func(kind: string, hint: string) -> result<_, string>;
+        // The tooltips of a histogram's bars, one for each in their order.
+        set-bar-hints: func(hints: list<string>) -> result<_, string>;
+        // The color of a histogram's range, a blue at first.
+        set-range-color: func(color: rgb) -> result<_, string>;
+        // A histogram of what goes round, such as a hue: its range may start after
+        // its end, and is then what's from the start on and what's up to the end.
+        set-wraps: func() -> result<_, string>;
+        // A histogram whose range is what's outside its ends.
+        set-inverted: func(on: bool) -> result<_, string>;
+        // Colors along a histogram's axis, in a strip under its bars.
+        set-strip: func(colors: list<rgb>) -> result<_, string>;
+        // Texts at a histogram's top left and right, such as how many are beyond
+        // its edges; empty for none.
+        set-beyond: func(left: string, right: string) -> result<_, string>;
     }
 
     // Where an item was dropped on another.
@@ -945,8 +1011,8 @@ interface widgets {
         // A button or an item was clicked; or an image or a plot that hears the
         // pointer, pressed and let go without a drag (then with `done`).
         clicked: func() -> bool;
-        // That click was the second of a double click, on an item, an image or
-        // a plot.
+        // That click was the second of a double click, on an item, a title, an
+        // image or a plot.
         double-clicked: func() -> bool;
         // The item was dragged onto another: that one's id, and where on it.
         dropped: func() -> option<tuple<string, drop-place>>;
@@ -974,6 +1040,8 @@ interface widgets {
         picked: func() -> option<u32>;
         // A color's value now.
         color: func() -> option<rgb>;
+        // A histogram's range now, its start and end as `ui.histogram` takes them.
+        range: func() -> option<tuple<f32, f32>>;
         // The keys held as the user did it, as `input-event`'s: Shift.
         shift: func() -> bool;
         alt: func() -> bool;

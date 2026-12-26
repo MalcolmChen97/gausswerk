@@ -113,7 +113,7 @@ pub mod prelude {
     pub use crate::types::{Pixel, Point, Rgb, Rgba, SelectionMode, Shader, SplatSet};
     pub use crate::viewport::{Camera, HandleDrag, InputEvent, InputKind, Mark, Painter};
     pub use crate::widgets::{
-        CommandAction, DropPlace, Event, Picture, SectionRow, Ui, Widget, make_picture,
+        CommandAction, DropPlace, Event, Fold, Picture, SectionRow, Ui, Widget, make_picture,
     };
     pub use crate::{
         CHUNK, Happened, Plugin, Reader, app_control, bits, chunks, editing, every_file, mask,

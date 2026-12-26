@@ -7,7 +7,7 @@ use gw_core::SelectionMode;
 use gw_plugin_api::egui::emath::Numeric;
 use gw_plugin_api::egui::{self};
 
-use super::draw::draw_part;
+use super::footer::draw_over_footer;
 use super::menu::show_open;
 use super::seen::{Opened, Seen, View};
 use super::{
@@ -15,10 +15,6 @@ use super::{
     Place, Slider, TextInput, Value, Widget, WidgetKind, WidgetMenu, attach, check,
 };
 use crate::widgets::{format_count, mode_look, on_off};
-
-/// The least height a list has over a footer, and what a footer is taken to
-/// need until it's been drawn.
-const LEAST_HEIGHT: f32 = 64.0;
 
 /// Shows the panel `contents` writes. In a frame in which the user did
 /// something, `contents` runs a second time, with what they did, after the
@@ -66,39 +62,6 @@ pub fn show(ui: &mut egui::Ui, mut contents: impl FnMut(&mut Form)) {
     }
     view.end(&ctx, &mut seen);
     seen.keep(&ctx, id);
-}
-
-/// Draws a form's widgets, scrolled if they don't fit but for the footer.
-fn draw_over_footer(
-    ui: &mut egui::Ui,
-    widgets: &mut [Widget],
-    view: &View<'_>,
-    seen: &mut Seen,
-    events: &mut Vec<Event>,
-) {
-    let footer = widgets.iter().position(|w| w.kind == WidgetKind::Footer);
-    let (list, footer) = widgets.split_at_mut(footer.unwrap_or(widgets.len()));
-    // Widgets take the width they're given, which a scroll area otherwise
-    // widens to its widest content.
-    let width = ui.available_width();
-    let mut area = egui::ScrollArea::vertical();
-    if !footer.is_empty() {
-        let room = ui.available_height() - seen.footer.unwrap_or(LEAST_HEIGHT);
-        area = area.max_height(room.max(LEAST_HEIGHT));
-    }
-    area.show(ui, |ui| {
-        ui.set_max_width(width);
-        draw_part(ui, list, view, true, events);
-    });
-    if footer.is_empty() {
-        return;
-    }
-    let top = ui.cursor().top();
-    draw_part(ui, footer, view, true, events);
-    let height = Some(ui.cursor().top() - top);
-    if std::mem::replace(&mut seen.footer, height) != height {
-        ui.ctx().request_repaint();
-    }
 }
 
 /// Shows the menu that was asked for, out of the `widgets` written since.

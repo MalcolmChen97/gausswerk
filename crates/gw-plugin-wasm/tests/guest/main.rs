@@ -57,6 +57,7 @@ mod mesh_layers;
 mod meshes;
 mod panels;
 mod previews;
+mod ranges;
 mod tools;
 mod views;
 

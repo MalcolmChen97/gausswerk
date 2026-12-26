@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gw_plugin_api::CommandAction;
 
 use crate::bindings::gausswerk::plugin::widgets::{
-    Host, HostCommandAction, HostPicture, HostSectionRow, HostUi,
+    Fold as WitFold, Host, HostCommandAction, HostPicture, HostSectionRow, HostUi,
 };
 use crate::engine::{self, HostResult, Resource, format_err};
 use crate::host::State;
@@ -23,6 +23,9 @@ pub const MAX_WIDGETS: usize = 5000;
 
 /// The most bytes of pixels the pictures a plugin keeps may have together.
 const MAX_PICTURE_BYTES: usize = 64 << 20;
+
+/// The color of a histogram's range until the plugin sets one.
+const RANGE_COLOR: Rgb = (0.35, 0.65, 1.0);
 
 /// The host's side of a `ui` handle: plugins only get borrowed ones, lent
 /// to `view` and `options`, which name the widgets being built
@@ -71,6 +74,26 @@ pub(crate) struct Building {
     row: Option<Row>,
     /// The action lent to `commands.action`, as the call has set it so far.
     action: Option<CommandAction>,
+}
+
+/// What a view's plugin heard last, to leave out what it knows.
+#[derive(Default)]
+pub(crate) struct Heard(Option<Event>);
+
+impl Heard {
+    /// Keeps the `events` that say something new. A histogram sends its range in
+    /// every frame it's held, moved or not: as each event has the plugin asked for
+    /// its view again, which draws another frame, that would go on for as long
+    /// as it's held.
+    pub(crate) fn news(&mut self, events: &mut Vec<Event>) {
+        events.retain(|event| {
+            let known = !event.done && self.0.as_ref() == Some(event);
+            if !known {
+                self.0 = Some(event.clone());
+            }
+            !known
+        });
+    }
 }
 
 /// What a section's row says while it's closed (`sections.row`).
@@ -213,6 +236,23 @@ impl HostUi for State {
         text: String,
     ) -> engine::Result<Resource<WidgetHandle>> {
         self.ui.add(String::new(), text, WidgetKind::Text)
+    }
+
+    fn title(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        text: String,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        self.ui.add(id, text, WidgetKind::Title)
+    }
+
+    fn reading(
+        &mut self,
+        _: Resource<LentUi>,
+        text: String,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        self.ui.add(String::new(), text, WidgetKind::Reading)
     }
 
     fn note(&mut self, _: Resource<LentUi>, text: String) -> engine::Result<()> {
@@ -369,6 +409,26 @@ impl HostUi for State {
         self.ui.add(id, label, WidgetKind::Plot(plot))
     }
 
+    fn histogram(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+        bars: Vec<(f32, f32)>,
+        start: f32,
+        end: f32,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        let histogram = Histogram {
+            height: HISTOGRAM_HEIGHT,
+            bars,
+            range: [start, end],
+            color: RANGE_COLOR,
+            ..Histogram::default()
+        };
+        self.ui
+            .add(id, label, WidgetKind::Histogram(Box::new(histogram)))
+    }
+
     fn progress(
         &mut self,
         _: Resource<LentUi>,
@@ -381,6 +441,24 @@ impl HostUi for State {
 
     fn begin_row(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
         self.ui.add(String::new(), String::new(), WidgetKind::Row)?;
+        Ok(())
+    }
+
+    fn begin_wrapped_row(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
+        self.ui
+            .add(String::new(), String::new(), WidgetKind::WrappedRow)?;
+        Ok(())
+    }
+
+    fn begin_at_end(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
+        self.ui
+            .add(String::new(), String::new(), WidgetKind::AtEnd)?;
+        Ok(())
+    }
+
+    fn begin_footer(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
+        self.ui
+            .add(String::new(), String::new(), WidgetKind::Footer)?;
         Ok(())
     }
 
@@ -415,9 +493,18 @@ impl HostUi for State {
         self.ui.add(id, label, WidgetKind::Item(item))
     }
 
-    fn begin_branch(&mut self, _: Resource<LentUi>, id: String, open: bool) -> engine::Result<()> {
+    fn begin_branch(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        fold: WitFold,
+    ) -> engine::Result<()> {
         let branch = Branch {
-            fold: if open { Fold::Open } else { Fold::Closed },
+            fold: match fold {
+                WitFold::Closed => Fold::Closed,
+                WitFold::Open => Fold::Open,
+                WitFold::Unfold => Fold::Unfold,
+            },
             unwritten: false,
         };
         self.ui.add(id, String::new(), WidgetKind::Branch(branch))?;

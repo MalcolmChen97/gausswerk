@@ -143,12 +143,12 @@ fn drop_target(ui: &egui::Ui, rect: egui::Rect, beside: bool, onto: Option<&str>
     Some(place)
 }
 
-/// Draws a branch: `contents` holds its line and what's under it, and `draw`
-/// draws a part of them, told whether it's what's under it. Returns whether
-/// that shows, too.
+/// Draws a branch, which opens if `unfold`: `contents` holds its line and what's
+/// under it, and `draw` draws a part of them, told whether it's what's under it.
+/// Returns whether that shows, too.
 pub(super) fn draw_branch(
     ui: &mut egui::Ui,
-    branch: Branch,
+    (branch, unfold): (Branch, bool),
     contents: &mut [Widget],
     mut draw: impl FnMut(&mut egui::Ui, &mut [Widget], bool),
 ) -> (egui::Response, bool) {
@@ -165,7 +165,7 @@ pub(super) fn draw_branch(
     let id = ui.id().with("branch");
     let open = branch.fold != Fold::Closed;
     let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, open);
-    if branch.fold == Fold::Unfold {
+    if unfold {
         state.set_open(true);
     }
     let header = state.show_header(ui, |ui| draw(ui, line, false));

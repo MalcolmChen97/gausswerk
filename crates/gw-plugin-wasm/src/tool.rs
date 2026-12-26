@@ -28,7 +28,7 @@ use crate::host::{self, State};
 use crate::panel::kept_settings;
 use crate::registry::{Command, ToolLook, ToolSpec};
 use crate::viewport::{Camera, InputEvent, Mark, camera_of, draw_marks};
-use crate::widget::{Images, draw};
+use crate::widget::{Heard, Images, draw};
 use crate::{CallError, Instance, Owner, Widget, engine};
 
 mod command;
@@ -286,6 +286,8 @@ pub(crate) struct WasmTool {
     gizmo: Option<Shown>,
     /// The options' images on the GPU.
     images: Images,
+    /// What the user did last to the options, as `set-option` was told.
+    heard: Heard,
 }
 
 impl WasmTool {
@@ -323,6 +325,7 @@ impl WasmTool {
             next_pick: None,
             gizmo: None,
             images: Images::default(),
+            heard: Heard::default(),
         }
     }
 
@@ -723,6 +726,7 @@ impl Tool for WasmTool {
                 ui.colored_label(ui.visuals().error_fg_color, message.as_str());
             }
         }
+        self.heard.news(&mut events);
         for event in events {
             let dragged = self.gizmo_dragged();
             let answer =

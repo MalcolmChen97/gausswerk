@@ -165,6 +165,89 @@ fn a_line_has_an_eye_and_a_branch_folds() {
     assert!(harness.query_by_label("Crop box 1").is_none(), "folded");
 }
 
+/// The Layers panel on a scene of 41 layers, in a short page the app scrolls.
+/// The last one down is of meshes, and active.
+fn long_list() -> Option<Harness<'static, App>> {
+    let mut app = App::new(load(limits())?, "Layers (Example)");
+    app.doc = super::mesh_faces::with_faces();
+    for k in 0..40 {
+        let cloud = SplatCloud::with_capacity(0, 0);
+        let layer = gw_plugin_api::gw_core::Layer::new(format!("layer {k}"));
+        app.doc
+            .add_layer(layer, cloud, SplatState::default(), k + 2);
+    }
+    app.doc.set_active_layer(1);
+    let page = |ui: &mut egui::Ui, app: &mut App| {
+        egui::ScrollArea::vertical()
+            .auto_shrink(false)
+            .show(ui, |ui| app.draw(ui));
+    };
+    let size = egui::vec2(300.0, 260.0);
+    let mut harness = Harness::builder().with_size(size).build_ui_state(page, app);
+    harness.run();
+    Some(harness)
+}
+
+/// Whether `label` is in the page.
+fn shows(harness: &Harness<'_, App>, label: &str) -> bool {
+    let page = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 260.0));
+    let label = harness.query_by_label(label);
+    label.is_some_and(|label| page.contains_rect(label.rect()))
+}
+
+fn wheel(harness: &mut Harness<'_, App>, points: f32) {
+    harness.hover_at(egui::pos2(100.0, 60.0));
+    harness.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, points),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+    });
+    // Scrolled smoothly.
+    harness.run_steps(30);
+}
+
+#[test]
+fn a_footer_stays_in_sight_as_the_list_scrolls() {
+    let Some(mut harness) = long_list() else {
+        return;
+    };
+    let footer = |harness: &Harness<'_, App>| {
+        assert!(shows(harness, "Active: Faces") && shows(harness, "Opacity"));
+        harness.get_by_label("Active: Faces").rect()
+    };
+    let before = footer(&harness);
+    // The active layer, at the bottom, was scrolled to.
+    assert!(shows(&harness, "Faces") && !shows(&harness, "layer 39"));
+    wheel(&mut harness, 5000.0);
+    assert!(!shows(&harness, "Faces") && shows(&harness, "layer 39"));
+    assert_eq!(footer(&harness), before);
+}
+
+#[test]
+fn an_object_made_active_elsewhere_is_unfolded_and_scrolled_to() {
+    let Some(mut harness) = long_list() else {
+        return;
+    };
+    let fold = |harness: &mut Harness<'_, App>| {
+        wheel(harness, 5000.0);
+        let group = harness.get_by_label("Splats").rect();
+        let arrow = egui::pos2(group.left() - 9.0, group.center().y);
+        harness.drag_at(arrow);
+        harness.drop_at(arrow);
+        harness.run_steps(30);
+    };
+    fold(&mut harness);
+    assert!(harness.query_by_label("layer 3").is_none());
+    harness.state_mut().doc.set_active_layer(5);
+    harness.run_steps(30);
+    assert!(shows(&harness, "layer 3"));
+
+    // Brought into view, not kept there: it can be folded away again.
+    fold(&mut harness);
+    assert!(harness.query_by_label("layer 3").is_none());
+}
+
 #[test]
 fn a_crop_volume_is_turned_off_and_on() {
     let Some(mut harness) = layers() else {

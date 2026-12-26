@@ -22,7 +22,7 @@ use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
 use crate::answer::{Asking, Caller};
 use crate::registry::{Keywords, PanelSpec};
 use crate::viewport::{HandleDrag, Mark, camera_of, draw_marks, point};
-use crate::widget::{Images, Row, Widget, draw};
+use crate::widget::{Heard, Images, Row, Widget, draw, draw_panel};
 use crate::{CallError, Instance, Owner, host};
 
 /// The most a panel's or tool's saved settings may take, in bytes; larger
@@ -69,6 +69,8 @@ pub(crate) struct WasmPanel {
     asking_view: Asking<Key, Result<Vec<Widget>, CallError>>,
     /// The view's images on the GPU.
     images: Images,
+    /// What the user did last, as `update` was told.
+    heard: Heard,
     /// What the last `overlay` drew, checked: empty if it couldn't be
     /// drawn.
     overlay: Vec<Mark>,
@@ -115,6 +117,7 @@ impl WasmPanel {
             view: Ok(Vec::new()),
             asking_view: Asking::default(),
             images: Images::default(),
+            heard: Heard::default(),
             overlay: Vec::new(),
             asking_overlay: Asking::default(),
             colors: None,
@@ -276,6 +279,11 @@ impl Panel for WasmPanel {
                 let images = &self.images;
                 let hears = self.instance.previews.hears(&self.owner, ctx);
                 let why_not = ctx.why_no_edit().filter(|_| !hears);
+                // Others' rows follow a section's.
+                let draw = match self.kind {
+                    PanelKind::Section(_) => draw,
+                    _ => draw_panel,
+                };
                 let shown = ui.add_enabled_ui(why_not.is_none(), |ui| {
                     draw(ui, widgets, images, &mut events);
                 });
@@ -287,6 +295,7 @@ impl Panel for WasmPanel {
                 ui.colored_label(ui.visuals().error_fg_color, message.as_str());
             }
         }
+        self.heard.news(&mut events);
         if events.is_empty() {
             return;
         }

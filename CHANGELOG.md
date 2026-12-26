@@ -450,6 +450,19 @@ only.
   one, such as an eye (`set-icons`), and a text input can have the keyboard as it appears
   (`set-focused`), for a name edited in its place; `event.cancelled` says it was left with
   Escape. A view can have 5000 widgets, up from 1000.
+- **Panels can have what the built-in ones do**: `ui.histogram` is a histogram with a range
+  picked on it, dragged without waiting for the plugin (`event.range`), which may go round
+  (`widget.set-wraps`), have colors along its axis (`set-strip`) and say what's beyond its edges
+  (`set-beyond`). `ui.begin-footer` stays at a page's bottom while what's above it scrolls,
+  `ui.title` and `ui.reading` name what's picked and say its counts, and a row can wrap
+  (`ui.begin-wrapped-row`) and have widgets at its right end (`ui.begin-at-end`). A checkbox can
+  be a button that stays pressed (`set-pressed`) or have its label in the lines' column
+  (`set-label-first`), a choice's list can have headings (`set-option-headings`), a number
+  as many digits as it needs (`set-digits`, `set-max-decimals`), an empty text field a
+  placeholder (`set-placeholder`), and `set-dim` takes a text too.
+- `ui.begin-branch` takes how it's folded, of which `unfold` opens one the user folded, and
+  `widget.set-reveal` scrolls to an item: a tree can bring an object made active elsewhere
+  into view.
 - Panels' views are asked for again when the active object changes, so a list shows the one
   picked elsewhere.
 - **Files the user picks**: `requests.ask-files`, `ask-folder` and `ask-save` show the app's
