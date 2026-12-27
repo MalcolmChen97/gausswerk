@@ -1101,3 +1101,48 @@ fn a_sandboxed_tool_picks_the_surface_and_previews_its_hits_in_the_app() {
         "gone with the hits"
     );
 }
+
+/// The example's Layer Note, typed as a user does: kept once the field is left, in one
+/// step, and shown at its pin, which stays at its place in the scene as the camera
+/// moves.
+#[test]
+fn a_note_typed_in_a_sandboxed_section_is_kept_and_shown_in_the_scene() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let mut harness = or_skip!(harness());
+    register_wasm_example(harness.state_mut(), component);
+    open_panel(&mut harness, "Layer Note");
+    step_answered(&mut harness, 4);
+    // The pin's color (`PIN_COLOR`) at the scene's origin.
+    let pinned = |h: &mut Harness<'_, GausswerkApp>| {
+        let at = screen_pos(h, Vec3::ZERO) * h.ctx.pixels_per_point();
+        let image = h.render().expect("render");
+        let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
+        r > 200 && g > 170 && b < 150
+    };
+    assert!(!pinned(&mut harness), "no note yet");
+
+    let field = egui::accesskit::Role::TextInput;
+    scroll_into_view(&mut harness, |h| h.get_by_role(field));
+    harness.get_by_role(field).click();
+    step_answered(&mut harness, 2);
+    for part in ["North", " bank"] {
+        harness.event(Event::Text(part.into()));
+        step_answered(&mut harness, 3);
+    }
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    step_answered(&mut harness, 6);
+    let note = doc(&harness).layers()[0]
+        .plugin_data
+        .get("gausswerk.example/note");
+    assert_eq!(note.map(String::as_str), Some("North bank"));
+    let steps: Vec<_> = harness.state().session.history().done_names().collect();
+    assert_eq!(steps, ["Layer Note"]);
+
+    assert!(pinned(&mut harness), "shown");
+    harness.state_mut().camera.yaw += 0.5;
+    harness.state_mut().camera.target += Vec3::new(0.6, 0.3, 0.0);
+    step_answered(&mut harness, 2);
+    assert!(pinned(&mut harness), "still at the origin");
+}

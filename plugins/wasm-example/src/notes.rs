@@ -6,7 +6,7 @@
 //! (`sections.handle-moved`), unless the switch on the section's row
 //! (`section-row.add-switch`) is off. A link leads to the layers (`ui.link`).
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 
 use gausswerk_plugin::app_control::show_panel;
 use gausswerk_plugin::editing::set_plugin_data;
@@ -39,10 +39,6 @@ thread_local! {
     /// Where the pin is while its handle is dragged, drawn there until
     /// it's let go and kept.
     static DRAGGED: Cell<Option<Point>> = const { Cell::new(None) };
-
-    /// The note typed so far, and the layer it's for, until the field is left:
-    /// the view is asked for again after each key, and shows what it's given.
-    static TYPING: RefCell<Option<(u32, String)>> = const { RefCell::new(None) };
 }
 
 pub fn register(app: &Registrar) -> Result<(), String> {
@@ -80,16 +76,15 @@ fn pinned(doc: &Document) -> Point {
 }
 
 /// The note at its pin, with the pin's handle.
-pub fn overlay(camera: &Camera, painter: &Painter, doc: &Document) -> Result<(), String> {
+pub fn overlay(painter: &Painter, doc: &Document) -> Result<(), String> {
     let Some(note) = note(doc).filter(|_| shown(doc)) else {
         return Ok(());
     };
     let at = DRAGGED.get().unwrap_or_else(|| pinned(doc));
     painter.scene_handle(0, at, PIN).set_color(PIN_COLOR);
-    if let Some((x, y)) = to_pixel(camera, at) {
-        let gap = 2.0 * PIN * camera.pixels_per_point();
-        painter.text((x + gap, y - gap), &note);
-    }
+    // In the scene, as the pin is: the overlay isn't drawn again when only the
+    // camera moves.
+    painter.scene_text(at, (0.0, -18.0), &note);
     Ok(())
 }
 
@@ -115,12 +110,7 @@ pub fn handle_moved(drag: &HandleDrag, doc: &Document) -> Result<(), String> {
 }
 
 pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
-    let typing = TYPING.with_borrow(|typing| match typing {
-        Some((layer, text)) if *layer == doc.active_layer() => Some(text.clone()),
-        _ => None,
-    });
-    let text = typing.or_else(|| note(doc)).unwrap_or_default();
-    let field = ui.text_input("note", "Note", &text);
+    let field = ui.text_input("note", "Note", &note(doc).unwrap_or_default());
     field.set_hint("A line about this layer, kept in the project.");
     if note(doc).is_none() {
         ui.note("A note shows at a pin in the viewport, which any tool can drag.");
@@ -146,14 +136,9 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
         }
         _ => {}
     }
-    let Some(text) = event.text() else {
+    let (Some(text), true) = (event.text(), event.done()) else {
         return Ok(());
     };
-    if !event.done() {
-        TYPING.set(Some((doc.active_layer(), text)));
-        return Ok(());
-    }
-    TYPING.set(None);
     let text = text.trim();
     if note(doc).as_deref().unwrap_or_default() == text {
         return Ok(());

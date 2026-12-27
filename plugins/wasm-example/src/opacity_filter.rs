@@ -266,7 +266,7 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
 /// While previewing, a box around the splats below, in the preview's
 /// color, and how many they are beside its top corner on the screen. It
 /// comes from the last count, so it shows only while that's up to date.
-pub fn overlay(camera: &Camera, painter: &Painter, doc: &Document) -> Result<(), String> {
+pub fn overlay(painter: &Painter, doc: &Document) -> Result<(), String> {
     let filter = FILTER.lock().unwrap();
     let Some(count) = &filter.count else {
         return Ok(());
@@ -281,10 +281,8 @@ pub fn overlay(camera: &Camera, painter: &Painter, doc: &Document) -> Result<(),
         edge.set_width(2.0)?;
         edge.set_color((r, g, b, 1.0));
     }
-    if let Some((x, y)) = to_pixel(camera, (hi[0], hi[1], hi[2])) {
-        let label = painter.text((x + 6.0, y - 18.0), &thousands(count.below));
-        label.set_color((r, g, b, 1.0));
-    }
+    let label = painter.scene_text((hi[0], hi[1], hi[2]), (0.0, -18.0), &thousands(count.below));
+    label.set_color((r, g, b, 1.0));
     Ok(())
 }
 

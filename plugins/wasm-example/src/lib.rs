@@ -170,13 +170,13 @@ impl Plugin for Example {
 
     fn overlay(
         panel: String,
-        camera: &Camera,
+        _camera: &Camera,
         painter: &Painter,
         doc: &Document,
     ) -> Result<(), String> {
         match panel.as_str() {
-            "filter" => opacity_filter::overlay(camera, painter, doc),
-            notes::ID => notes::overlay(camera, painter, doc),
+            "filter" => opacity_filter::overlay(painter, doc),
+            notes::ID => notes::overlay(painter, doc),
             _ => Ok(()),
         }
     }
