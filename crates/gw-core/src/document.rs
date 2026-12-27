@@ -14,6 +14,7 @@ use rayon::prelude::*;
 pub use self::stats::{SelectionStats, StateCounts};
 use crate::camera_path::CameraPath;
 use crate::cloud::SplatsMut;
+use crate::column::Opened;
 use crate::environment::HdrImage;
 use crate::faces::FaceStates;
 use crate::lighting::LightingSettings;
@@ -384,17 +385,20 @@ impl Document {
     // `Arc::make_mut`, which copies it first if a snapshot shares it.
 
     /// Opens the splats for changing in place, marking those `touch` names
-    /// as changed. Write only those: [`crate::assert_edit_undoes`] checks it in
-    /// tests.
+    /// as changed. Write only those: a write far from them panics in debug
+    /// builds, and [`crate::assert_edit_undoes`] finds any other in tests.
     pub fn edit_splats<'t>(&mut self, touch: impl Into<Touch<'t>>) -> SplatsEdit<'_> {
-        touch.into().mark(&mut self.dirty.splats);
+        let mut touched = DirtyChunks::default();
+        touch.into().mark(&mut touched);
+        self.dirty.splats.mark_chunks(&touched);
+        let opened = Opened::chunks(touched);
         // Borrowing `c`'s fields one by one, not `self` as a whole, lets the
         // splats be borrowed mutably next to the others (see `SplatsEdit`).
         let c = &mut self.contents;
         c.revision += 1;
         c.splats_revision += 1;
         SplatsEdit {
-            splats: Arc::make_mut(&mut c.splats).slices_mut(),
+            splats: Arc::make_mut(&mut c.splats).open(&opened),
             states: &c.states,
             layer_of: &c.layer_of,
             layers: &c.layers,
@@ -466,7 +470,7 @@ impl Document {
     /// Changes the number of higher-order SH coefficients every splat has
     /// (extra ones dropped, missing ones zero).
     pub fn set_sh_rest_count(&mut self, count: usize) {
-        if count != self.splats.sh_rest_count {
+        if count != self.splats.sh_rest_count() {
             Arc::make_mut(&mut self.contents.splats).set_sh_rest_count(count);
             self.dirty.splats.mark_all();
             self.contents.revision += 1;
@@ -491,16 +495,16 @@ impl Document {
         let added = AddedLayer {
             index: self.layers.len(),
             start: self.splats.len(),
-            old_sh_rest_count: self.splats.sh_rest_count,
+            old_sh_rest_count: self.splats.sh_rest_count(),
             old_had_filter: self.splats.filter_3d.is_some(),
-            data_sh_rest_count: splats.sh_rest_count,
+            data_sh_rest_count: splats.sh_rest_count(),
             data_had_filter: splats.filter_3d.is_some(),
         };
         let c = &mut self.contents;
         let cloud = Arc::make_mut(&mut c.splats);
         // Keep the richest color data of the two.
-        if splats.sh_rest_count > cloud.sh_rest_count {
-            cloud.set_sh_rest_count(splats.sh_rest_count);
+        if splats.sh_rest_count() > cloud.sh_rest_count() {
+            cloud.set_sh_rest_count(splats.sh_rest_count());
         }
         cloud.append(&splats);
         drop(splats);
@@ -514,7 +518,7 @@ impl Document {
         // changes every splat's SH. (Renderers upload everything then and
         // write no ranges, so marking them all costs nothing.)
         let new = added.start..len;
-        if self.splats.sh_rest_count != added.old_sh_rest_count {
+        if self.splats.sh_rest_count() != added.old_sh_rest_count {
             self.dirty.splats.mark_all();
         } else {
             self.dirty.splats.mark_range(new.clone());
@@ -541,7 +545,7 @@ impl Document {
         if !added.data_had_filter {
             data.filter_3d = None;
         }
-        if cloud.sh_rest_count != added.old_sh_rest_count {
+        if cloud.sh_rest_count() != added.old_sh_rest_count {
             cloud.set_sh_rest_count(added.old_sh_rest_count);
             self.dirty.splats.mark_all();
         }

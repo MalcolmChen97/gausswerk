@@ -308,7 +308,11 @@ fn lattice_bends_the_selection() {
 
     let row = bend_top_row(&mut harness);
     shot(&mut harness, "lattice_bent");
-    assert_eq!(positions(&harness), original, "only previewed so far");
+    assert_eq!(
+        doc(&harness).splats().positions,
+        original,
+        "only previewed so far"
+    );
 
     // While the bend shows, nothing else changes the scene: Delete waits.
     assert_eq!(harness.state().busy().preview.as_deref(), Some("Lattice"));
@@ -321,7 +325,7 @@ fn lattice_bends_the_selection() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     key(&mut harness, Key::Enter, Modifiers::NONE);
     assert_eq!(edits(&harness), before);
-    assert_eq!(positions(&harness), original);
+    assert_eq!(doc(&harness).splats().positions, original);
 
     // Redo brings the bend back, and Enter, the command panel's Deform,
     // applies it, going back to the tool before.
@@ -360,7 +364,7 @@ fn lattice_bends_the_selection() {
 
     // Undo (now of the document edit) restores the splats exactly.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    assert_eq!(positions(&harness), original);
+    assert_eq!(doc(&harness).splats().positions, original);
 
     // Escape, the command panel's Cancel, drops a bend and goes back to the
     // tool before.
@@ -371,7 +375,7 @@ fn lattice_bends_the_selection() {
     harness.step();
     assert_eq!(harness.state_mut().active_tool_name(), start);
     key(&mut harness, Key::Enter, Modifiers::NONE);
-    assert_eq!(positions(&harness), original);
+    assert_eq!(doc(&harness).splats().positions, original);
     assert_eq!(edits(&harness), before);
 
     // Switching tools applies a pending bend rather than losing it.

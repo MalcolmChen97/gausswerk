@@ -429,7 +429,7 @@ fn real_view_depth() {
         cloud.len(),
         capture.views.len(),
         start.elapsed(),
-        capture.alignment(&cloud.positions)
+        capture.alignment(&cloud.positions.to_vec())
     );
     let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
     let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();

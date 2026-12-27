@@ -361,8 +361,7 @@ fn training_keeps_the_sh_degree_and_says_what_it_kept() {
         return;
     };
     let mut flat = disturbed(&grid());
-    flat.sh_rest.clear();
-    flat.sh_rest_count = 0;
+    flat.set_sh_rest_count(0);
     let views = checker_views();
     let mut stored = StoredViews::new(&device, &queue, &views);
     let settings = TrainSettings { steps: 50 };
@@ -373,8 +372,7 @@ fn training_keeps_the_sh_degree_and_says_what_it_kept() {
         }
         wait(&device);
     };
-    assert_eq!(trained.cloud.sh_rest_count, 0);
-    assert!(trained.cloud.sh_rest.is_empty());
+    assert_eq!(trained.cloud.sh_rest_count(), 0);
     assert_eq!(trained.kept.len(), trained.cloud.len());
     assert!(trained.kept.is_sorted() && trained.kept.iter().all(|&i| (i as usize) < flat.len()));
 }

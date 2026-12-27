@@ -429,12 +429,12 @@ impl Command for PaintSplats {
         let looks = layer_looks(doc);
         let count = self.indices.len();
         let SplatsEdit {
-            splats: cloud,
+            splats: mut cloud,
             states,
             layer_of,
             ..
         } = doc.edit_splats(&self.indices);
-        let n = cloud.sh_rest_count;
+        let n = cloud.sh_rest_count();
         let mut before = Before {
             dc: Vec::with_capacity(count),
             rest: Vec::with_capacity(count * n),
@@ -445,7 +445,7 @@ impl Command for PaintSplats {
             let i = i as usize;
             before.dc.push(cloud.sh_dc[i]);
             before.opacities.push(cloud.opacities[i]);
-            let coeffs = &mut cloud.sh_rest[i * n..(i + 1) * n];
+            let coeffs = cloud.sh_rest.row_mut(i);
             before.rest.extend_from_slice(coeffs);
             let look = &looks[layer_of[i] as usize];
             let painted = self
@@ -479,12 +479,13 @@ impl Command for PaintSplats {
             return;
         };
         let mut cloud = doc.edit_splats(&self.indices).splats;
-        let n = cloud.sh_rest_count;
+        let n = cloud.sh_rest_count();
         for (k, &i) in self.indices.iter().enumerate() {
             let i = i as usize;
             cloud.sh_dc[i] = before.dc[k];
             cloud
-                .sh_rest_of(i)
+                .sh_rest
+                .row_mut(i)
                 .copy_from_slice(&before.rest[k * n..(k + 1) * n]);
             cloud.opacities[i] = before.opacities[k];
         }
@@ -538,8 +539,8 @@ mod tests {
         assert!(rgb(&doc, 1).abs_diff_eq(sky, 1e-5));
         assert!(rgb(&doc, 2).abs_diff_eq(sky.lerp(paint.color, 0.5), 1e-5));
         // Fully painted: no view-dependent color left; half: half of it.
-        assert!(doc.splats().sh_rest[..9].iter().all(|&c| c == 0.0));
-        assert!((doc.splats().sh_rest[18] - 0.05).abs() < 1e-6);
+        assert!(doc.splats().sh_rest.row(0).iter().all(|&c| c == 0.0));
+        assert!((doc.splats().sh_rest.row(2)[0] - 0.05).abs() < 1e-6);
         assert!(!doc.dirty().splats.is_empty());
 
         history.undo(&mut doc);
@@ -616,7 +617,7 @@ mod tests {
         assert_eq!(seen_opacity(&doc, 2), 0.25);
         // The color is left alone.
         assert_eq!(rgb(&doc, 1), gray);
-        assert!(doc.splats().sh_rest.iter().all(|&c| c == 0.1));
+        assert!(doc.splats().sh_rest.values().all(|&c| c == 0.1));
         history.undo(&mut doc);
         assert_eq!(
             (doc.splats().opacities.clone(), doc.states().to_vec()),

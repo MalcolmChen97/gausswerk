@@ -34,7 +34,7 @@ impl Originals {
     /// How the document gathered from holds its splats.
     pub fn layout(&self) -> Layout {
         Layout {
-            sh_rest_count: self.cloud.sh_rest_count,
+            sh_rest_count: self.cloud.sh_rest_count(),
             filter: self.cloud.filter_3d.is_some(),
         }
     }
@@ -76,7 +76,6 @@ impl DecimateSplats {
         originals: &Originals,
     ) -> Vec<RefineLayer> {
         let Originals { cloud, layer_of } = originals;
-        let n = cloud.sh_rest_count;
         // Each document index's place in the source (u32::MAX: not in it).
         let end = source.indices.iter().max().map_or(0, |&i| i as usize + 1);
         let mut place = vec![u32::MAX; end];
@@ -88,7 +87,6 @@ impl DecimateSplats {
         let members: Vec<u32> = self.members.iter().map(|&m| at(m)).collect();
         let mut merged = self.merged.clone();
         merged.sh_rest = cloud.sh_rest_means(&members, &self.weights, &self.offsets);
-        merged.sh_rest_count = n;
         merged.filter_3d = None;
         let mut grouped = vec![false; cloud.len()];
         for &m in &members {
@@ -152,7 +150,7 @@ impl DecimateSplats {
             merged.append(&cloud);
         }
         // Training has none, so those it trained have none left.
-        merged.filter_3d = layout.filter.then(|| vec![0.0; merged.len()]);
+        merged.filter_3d = layout.filter.then(|| vec![0.0; merged.len()].into());
         // The groups again, a kept splat first: the groups whose first splat
         // was kept, and the splats in no group alone. A dropped splat's
         // group goes with it.
@@ -199,7 +197,7 @@ fn baked_filter(mut cloud: SplatCloud) -> SplatCloud {
     let Some(filters) = cloud.filter_3d.take() else {
         return cloud;
     };
-    for (i, filter) in filters.into_iter().enumerate() {
+    for (i, &filter) in filters.iter().enumerate() {
         let (scale, dim) = apply_filter_3d(cloud.scales[i], filter);
         cloud.scales[i] = scale.ln().into();
         let alpha = gw_core::encoding::sigmoid(cloud.opacities[i]) * dim;

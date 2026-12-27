@@ -60,7 +60,7 @@ fn a_splat_format_fetches_files_from_its_folder() {
         format.read_from(path, Arc::new(list.as_bytes().to_vec()), &|_| None)
     };
     let file = read(Some(&path), "1 2 3\n# include more.xyz\n7 8 9\n").expect("read");
-    let mut positions = file.cloud.positions;
+    let mut positions = file.cloud.positions.to_vec();
     positions.sort_by(|a, b| a[0].total_cmp(&b[0]));
     assert_eq!(
         positions,

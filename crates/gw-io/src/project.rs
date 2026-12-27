@@ -318,7 +318,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
     let sh_rest_count = plys.iter().map(SplatPly::sh_rest_count).max().unwrap_or(0);
     let mut splats = SplatCloud::with_capacity(total, sh_rest_count);
     if plys.iter().any(SplatPly::has_filter_3d) {
-        splats.filter_3d = Some(Vec::with_capacity(total));
+        splats.filter_3d = Some(Vec::with_capacity(total).into());
     }
     let mut state = Vec::with_capacity(total);
     let mut layer_of = Vec::with_capacity(total);

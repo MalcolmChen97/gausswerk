@@ -133,7 +133,9 @@ fn stacked_splats_merge_into_one_covering_what_both_did() {
     // SH rest averaged by mass (equal here).
     let splats = doc.splats();
     assert!(
-        splats.sh_rest[i * REST..(i + 1) * REST]
+        splats
+            .sh_rest
+            .row(i)
             .iter()
             .all(|&r| (r - 0.3).abs() < 1e-6)
     );
@@ -566,7 +568,7 @@ fn a_refine_split_by_layer_puts_back_what_it_trained() {
     );
     for l in &layers {
         assert_eq!(l.kept.len(), l.indices.len());
-        assert_eq!(l.kept.sh_rest_count, REST);
+        assert_eq!(l.kept.sh_rest_count(), REST);
         assert!(
             l.indices
                 .iter()
@@ -585,7 +587,7 @@ fn a_refine_split_by_layer_puts_back_what_it_trained() {
         assert_eq!(refined.splats().positions[i], plain.splats().positions[i]);
         assert_eq!(refined.splats().scales[i], plain.splats().scales[i]);
         assert_eq!(refined.splats().sh_dc[i], plain.splats().sh_dc[i]);
-        let rest = |d: &Document| d.splats().sh_rest[i * REST..(i + 1) * REST].to_vec();
+        let rest = |d: &Document| d.splats().sh_rest.row(i).to_vec();
         for (a, b) in rest(&refined).iter().zip(rest(&plain)) {
             assert!((a - b).abs() < 1e-6, "{a} {b}");
         }
@@ -627,9 +629,9 @@ fn a_refine_bakes_in_the_3d_filter() {
     let mut doc = doc_of(&grid(6, 0.1));
     // Far from the rest, with a filter: in no group.
     let mut lone = doc_of(&[S::at(Vec3::splat(50.0))]).splats().clone();
-    lone.filter_3d = Some(vec![0.05]);
+    lone.filter_3d = Some(vec![0.05].into());
     let mut cloud = doc.splats().clone();
-    cloud.filter_3d = Some(vec![0.0; cloud.len()]);
+    cloud.filter_3d = Some(vec![0.0; cloud.len()].into());
     cloud.append(&lone);
     doc = Document::new(cloud, "test");
     let source = DecimateSource::gather(&doc).unwrap();

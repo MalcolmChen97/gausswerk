@@ -149,12 +149,8 @@ fn scene_bytes(scene: &MeshScene) -> usize {
 }
 
 fn cloud_bytes(cloud: &SplatCloud) -> usize {
-    size_of_val(&cloud.positions[..])
-        + size_of_val(&cloud.scales[..])
-        + size_of_val(&cloud.rotations[..])
-        + size_of_val(&cloud.opacities[..])
-        + size_of_val(&cloud.sh_dc[..])
-        + size_of_val(&cloud.sh_rest[..])
+    // Its floats: 14 a splat before the higher SH.
+    (cloud.len() * 14 + cloud.sh_rest.value_count()) * size_of::<f32>()
 }
 
 /// The host's side of a `step` handle: which step it opened. Public

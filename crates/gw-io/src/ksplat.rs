@@ -281,12 +281,12 @@ impl Layout {
                     }
                 };
             }
-            if rest.len() == cloud.sh_rest_count {
+            if rest.len() == cloud.sh_rest_count() {
                 cloud.sh_rest.extend_from_slice(&rest);
             } else {
                 cloud
                     .sh_rest
-                    .extend(convert_sh_rest(&rest, cloud.sh_rest_count));
+                    .extend(convert_sh_rest(&rest, cloud.sh_rest_count()));
             }
         }
         Ok(())
@@ -403,10 +403,11 @@ mod tests {
         put(&mut out, 40, &2.0f32.to_le_bytes());
 
         let floats = level == Level::Floats;
+        let positions = cloud.positions.to_vec();
         let buckets: Vec<&[[f32; 3]]> = if floats {
             Vec::new()
         } else {
-            cloud.positions.chunks(bucket_size).collect()
+            positions.chunks(bucket_size).collect()
         };
         let full = buckets.iter().filter(|b| b.len() == bucket_size).count();
         let partial = buckets.len() - full;
@@ -473,7 +474,7 @@ mod tests {
             let byte = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
             out.extend(cloud.sh_dc[i].map(|c| byte(c * SH_C0 + 0.5)));
             out.push(byte(1.0 / (1.0 + (-cloud.opacities[i]).exp())));
-            let rest = &cloud.sh_rest[i * cloud.sh_rest_count..][..cloud.sh_rest_count];
+            let rest = cloud.sh_rest.row(i);
             let mut stored = vec![0.0; sh_count];
             for (k, v) in stored.iter_mut().enumerate() {
                 *v = rest[sh_index(k, sh_count)];
@@ -507,8 +508,13 @@ mod tests {
         c
     }
 
-    fn near(a: &[f32], b: &[f32], tolerance: f32) -> bool {
-        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() <= tolerance)
+    fn near<'a>(
+        a: impl IntoIterator<Item = &'a f32>,
+        b: impl IntoIterator<Item = &'a f32>,
+        tolerance: f32,
+    ) -> bool {
+        let (a, b): (Vec<_>, Vec<_>) = (a.into_iter().collect(), b.into_iter().collect());
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (*x - y).abs() <= tolerance)
     }
 
     #[test]
@@ -524,7 +530,7 @@ mod tests {
                 let data = encode(&want, level, degree, 4);
                 assert!(is_ksplat(&data));
                 let got = read_ksplat(&data).unwrap();
-                let flat = |v: &[[f32; 3]]| v.concat();
+                let flat = |v: &gw_core::Column<[f32; 3]>| v.to_vec().into_flattened();
                 assert!(near(
                     &flat(&got.positions),
                     &flat(&want.positions),
@@ -532,16 +538,16 @@ mod tests {
                 ));
                 assert!(near(&flat(&got.scales), &flat(&want.scales), 1e-6));
                 assert!(near(
-                    &got.rotations.concat(),
-                    &want.rotations.concat(),
+                    got.rotations.iter().flatten(),
+                    want.rotations.iter().flatten(),
                     1e-6
                 ));
                 assert!(near(&got.opacities, &want.opacities, 0.01));
                 assert!(near(&flat(&got.sh_dc), &flat(&want.sh_dc), 0.01));
                 let sh_tolerance = if level == Level::Bytes { 0.008 } else { 1e-6 };
-                assert_eq!(got.sh_rest_count, want.sh_rest_count);
+                assert_eq!(got.sh_rest_count(), want.sh_rest_count());
                 assert!(
-                    near(&got.sh_rest, &want.sh_rest, sh_tolerance),
+                    near(got.sh_rest.values(), want.sh_rest.values(), sh_tolerance),
                     "{level:?} {degree}"
                 );
             }

@@ -8,6 +8,7 @@
 pub mod camera_path;
 pub mod capture;
 mod cloud;
+mod column;
 pub mod crop;
 mod dirty;
 mod document;
@@ -63,6 +64,7 @@ pub use gw_maths as maths;
 pub use gw_maths::{encoding, sampling};
 
 pub use self::cloud::{Gaussian, SplatCloud, SplatsMut, apply_filter_3d, convert_sh_rest};
+pub use self::column::{Column, ColumnMut, Iter, Rows, RowsMut};
 pub(crate) use self::command::Command;
 pub use self::command::{History, StepId};
 pub use self::dirty::{Dirty, DirtyChunks};

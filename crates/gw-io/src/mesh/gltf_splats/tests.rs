@@ -177,7 +177,7 @@ fn written_splats_read_back_for_every_sh_degree() {
         assert_eq!(file.splats[0].transform, Mat4::IDENTITY);
         assert_eq!(back.positions, cloud.positions);
         assert_eq!(back.sh_dc, cloud.sh_dc);
-        assert_eq!(back.sh_rest_count, rest);
+        assert_eq!(back.sh_rest_count(), rest);
         assert_eq!(back.sh_rest, cloud.sh_rest, "SH, {rest} a splat");
         for i in 0..5 {
             for k in 0..3 {
@@ -240,7 +240,7 @@ fn a_scene_of_meshes_and_splats_reads_back_as_written() {
 #[test]
 fn the_filter_is_baked_in_and_lost_splats_left_out() {
     let mut cloud = varied(3, 0);
-    cloud.filter_3d = Some(vec![0.0, 0.5, 0.0]);
+    cloud.filter_3d = Some(vec![0.0, 0.5, 0.0].into());
     cloud.positions[2] = [f32::NAN, 0.0, 0.0];
     let mut glb = Vec::new();
     super::write_splats_glb(&cloud, &mut glb).unwrap();
@@ -288,13 +288,13 @@ fn splats_are_read_as_ply_stores_them_where_their_node_is() {
     assert_eq!(c.opacities[0], 0.0);
     assert!(c.opacities[1] > 13.0 && c.opacities[1].is_finite());
     assert_eq!(c.sh_dc[1], [0.4, 0.5, 0.6]);
-    assert_eq!(c.sh_rest_count, 9);
+    assert_eq!(c.sh_rest_count(), 9);
     // PLY order: the red coefficients, then green, then blue.
     assert_eq!(
-        &c.sh_rest[..9],
+        c.sh_rest.row(0),
         [0.0, 0.1, 0.2, 0.01, 0.11, 0.21, 0.02, 0.12, 0.22]
     );
-    assert_eq!(c.sh_rest[9 + 3], 1.01);
+    assert_eq!(c.sh_rest.row(1)[3], 1.01);
     assert!(read_gltf(&glb(2, two_splats(), ELLIPSE, nodes), &no_files).is_err());
 }
 
@@ -325,7 +325,7 @@ fn quantized_attributes_are_scaled_and_strided() {
     assert_eq!(c.rotations, [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0]]);
     let opacity = 1.0 / (1.0 + (-c.opacities[1]).exp());
     assert!((opacity - 0.2).abs() < 1e-6, "{opacity}");
-    assert_eq!(c.sh_rest_count, 0);
+    assert_eq!(c.sh_rest_count(), 0);
 }
 
 #[test]
@@ -362,7 +362,7 @@ fn incomplete_sh_degrees_are_left_out() {
     let coef = floats("VEC3", &[9.0; 6]);
     attributes.push(("KHR_gaussian_splatting:SH_DEGREE_2_COEF_0".into(), coef));
     let file = read_gltf_file(&glb(2, attributes, ELLIPSE, r#"[{"mesh": 0}]"#), &no_files);
-    assert_eq!(file.unwrap().splats[0].cloud.sh_rest_count, 9);
+    assert_eq!(file.unwrap().splats[0].cloud.sh_rest_count(), 9);
 }
 
 #[test]

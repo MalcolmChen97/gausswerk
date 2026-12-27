@@ -26,7 +26,7 @@ fn main() {
                 println!(
                     "  project      {} splats (SH rest {}), environment {:?}",
                     doc.splats().len(),
-                    doc.splats().sh_rest_count,
+                    doc.splats().sh_rest_count(),
                     doc.environment().map(|e| &e.name)
                 );
                 for (i, layer) in doc.layers().iter().enumerate() {
@@ -54,7 +54,7 @@ fn main() {
         let (center, radius) = robust_bounds(&c.positions).unwrap_or_default();
         println!("{path}  ({:.2?})", t.elapsed());
         println!("  splats       {}", c.len());
-        println!("  SH rest      {} per splat", c.sh_rest_count);
+        println!("  SH rest      {} per splat", c.sh_rest_count());
         println!("  antialiased  {}", imported.antialiased);
         println!("  center       {center:.3}   radius {radius:.3}");
         println!(

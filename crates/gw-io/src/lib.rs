@@ -235,7 +235,7 @@ fn gltf_splats(data: &[u8]) -> Result<SplatCloud, IoError> {
     let mut parts = file.splats.into_iter().map(|mut placed| {
         if placed.transform != glam::Mat4::IDENTITY {
             let all: Vec<u32> = (0..placed.cloud.len() as u32).collect();
-            let mut splats = placed.cloud.slices_mut();
+            let mut splats = placed.cloud.columns_mut();
             gw_core::transform::transform_splats(&mut splats, &all, placed.transform);
         }
         placed.cloud
@@ -353,7 +353,7 @@ mod tests {
             cloud.sh_dc.push([0.1, 0.2, 0.3]);
             cloud.sh_rest.extend([0.4, 0.5, 0.6]);
         }
-        cloud.filter_3d = Some(vec![0.01, 0.02]);
+        cloud.filter_3d = Some(vec![0.01, 0.02].into());
         let mut bytes = Vec::new();
         write(Format::Ply, &cloud, false, &mut bytes).unwrap();
         let back = read_any("x.ply", &bytes).unwrap();

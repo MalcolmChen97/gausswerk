@@ -33,7 +33,7 @@ pub struct LayerReport {
 /// the splats.
 pub fn layer_reports(doc: &Document) -> Vec<Option<LayerReport>> {
     let cloud = doc.splats();
-    let n = cloud.sh_rest_count;
+    let n = cloud.sh_rest_count();
     let skip = SplatState::HIDDEN | SplatState::DELETED;
     let shown = |i: usize| !doc.states()[i].has(skip);
     let mut counts = vec![0usize; doc.layers().len()];
@@ -60,7 +60,7 @@ pub fn layer_reports(doc: &Document) -> Vec<Option<LayerReport>> {
             }
             *w = strides[layer] - 1;
             let alpha = sigmoid(cloud.opacities[i]);
-            let rest = &cloud.sh_rest[i * n..(i + 1) * n];
+            let rest = cloud.sh_rest.row(i);
             if view_dependence(rest.iter().copied(), colors[layer]) > VIEW_DEPENDENT {
                 sums[layer].0 += alpha;
             }

@@ -22,8 +22,8 @@ use gw_plugin_api::gw_core::mesh::{Material, Mesh, MeshNode, MeshScene, Primitiv
 use gw_plugin_api::gw_core::primitive::SelectionSample;
 use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
 use gw_plugin_api::gw_core::{
-    Document, Edit, History, Named, SelectionMode, SelectionShape, SplatCloud, SplatState, Splats,
-    Touch, Trs,
+    Document, Edit, History, Named, Rows, SelectionMode, SelectionShape, SplatCloud, SplatState,
+    Splats, Touch, Trs,
 };
 use gw_plugin_api::{
     Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, FileFormat, Job, JobError,

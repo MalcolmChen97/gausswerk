@@ -14,7 +14,7 @@ fn cloud_has_the_requested_colors_and_shape() {
     let style = SplatStyle::default();
     let cloud = surfels_to_cloud(&surfels, &cols, &style);
     assert_eq!(cloud.len(), 4);
-    assert_eq!(cloud.sh_rest_count, 0);
+    assert_eq!(cloud.sh_rest_count(), 0);
     assert!(sh_dc_to_rgb(cloud.sh_dc[0]).abs_diff_eq(red, 1e-6));
     assert!((sigmoid(cloud.opacities[0]) - style.opacity).abs() < 1e-5);
     // Thin along the plane's normal (world Y), wide in it.

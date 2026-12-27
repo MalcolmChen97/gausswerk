@@ -208,7 +208,7 @@ pub fn transform_splats(cloud: &mut SplatsMut<'_>, indices: &[u32], m: Mat4) {
     let similarity = similarity_parts(a);
     // A mirror's orthogonal part is improper (determinant −1), which
     // `ShRotation` takes as it takes a rotation.
-    let sh_rotation = (cloud.sh_rest_count >= 3 && !translation_only).then(|| {
+    let sh_rotation = (cloud.sh_rest_count() >= 3 && !translation_only).then(|| {
         ShRotation::new(similarity.map_or_else(|| orthogonal_part(a), |(r, _)| Mat3::from_quat(r)))
     });
 
@@ -248,7 +248,7 @@ pub(crate) fn deform_splats_by(
         layer_of,
         ..
     } = doc.edit_splats(indices);
-    let has_sh = cloud.sh_rest_count >= 3;
+    let has_sh = cloud.sh_rest_count() >= 3;
     for &i in indices {
         let i = i as usize;
         let (m, inv) = &matrices[layer_of[i] as usize];
@@ -320,10 +320,9 @@ pub(crate) fn reshape_splat(
     cloud.rotations[i] = [new_q.w, new_q.x, new_q.y, new_q.z];
     cloud.scales[i] = new_log_scale.into();
     if let Some(sh) = sh {
-        let n = cloud.sh_rest_count;
-        sh.apply(&mut cloud.sh_rest[i * n..(i + 1) * n]);
+        sh.apply(cloud.sh_rest.row_mut(i));
     }
-    if let Some(filter) = cloud.filter_3d.as_deref_mut() {
+    if let Some(filter) = &mut cloud.filter_3d {
         // Volume scale, for the Mip-Splatting filter size.
         filter[i] *= det.abs().cbrt();
     }
@@ -412,7 +411,7 @@ mod tests {
         let before: Vec<Mat3> = (0..3)
             .map(|i| covariance(c.scales[i], c.rotations[i]))
             .collect();
-        transform_splats(&mut c.slices_mut(), &[0, 1, 2], m);
+        transform_splats(&mut c.columns_mut(), &[0, 1, 2], m);
         for (i, cov) in before.iter().enumerate() {
             let expected = a * *cov * a.transpose();
             let got = covariance(c.scales[i], c.rotations[i]);
@@ -422,7 +421,7 @@ mod tests {
             );
         }
         // And back again.
-        transform_splats(&mut c.slices_mut(), &[0, 1, 2], m.inverse());
+        transform_splats(&mut c.columns_mut(), &[0, 1, 2], m.inverse());
         for (i, cov) in before.iter().enumerate() {
             assert!(covariance(c.scales[i], c.rotations[i]).abs_diff_eq(*cov, 1e-5));
         }
@@ -442,17 +441,17 @@ mod tests {
         // Degree 1 per channel, in the shader's order: −y, z, −x.
         c.sh_rest.extend([1.0, 2.0, 3.0].repeat(3));
         let mirror = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
-        transform_splats(&mut c.slices_mut(), &[0], mirror);
+        transform_splats(&mut c.columns_mut(), &[0], mirror);
         assert_eq!(c.positions[0], [-1.0, 2.0, 3.0]);
-        for (got, want) in c.sh_rest.iter().zip([1.0, 2.0, -3.0].repeat(3)) {
+        for (got, want) in c.sh_rest.values().zip([1.0, 2.0, -3.0].repeat(3)) {
             assert!((got - want).abs() < 1e-4, "{:?}", c.sh_rest);
         }
         // A mirror with a stretch and a turn goes back exactly.
         let m = Mat4::from_rotation_z(0.6) * Mat4::from_scale(Vec3::new(2.0, -1.0, 0.5));
         let before = c.sh_rest.clone();
-        transform_splats(&mut c.slices_mut(), &[0], m);
-        transform_splats(&mut c.slices_mut(), &[0], m.inverse());
-        for (got, want) in c.sh_rest.iter().zip(&before) {
+        transform_splats(&mut c.columns_mut(), &[0], m);
+        transform_splats(&mut c.columns_mut(), &[0], m.inverse());
+        for (got, want) in c.sh_rest.values().zip(before.values()) {
             assert!((got - want).abs() < 1e-4, "{:?} vs {before:?}", c.sh_rest);
         }
     }
@@ -464,7 +463,7 @@ mod tests {
         let mut c = cloud();
         c.rotations[0] = [0.0; 4];
         let q = Quat::from_rotation_z(0.6);
-        transform_splats(&mut c.slices_mut(), &[0], Mat4::from_quat(q));
+        transform_splats(&mut c.columns_mut(), &[0], Mat4::from_quat(q));
         let got = unit_rotation(c.rotations[0]);
         assert!(got.abs_diff_eq(q, 1e-5), "{:?}", c.rotations[0]);
     }

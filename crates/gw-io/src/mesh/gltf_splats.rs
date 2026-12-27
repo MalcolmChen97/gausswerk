@@ -324,7 +324,7 @@ impl<'a> SplatPart<'a> {
         // Coefficients a channel: the degrees the cloud has in full.
         let per_channel = [15, 8, 3, 0]
             .into_iter()
-            .find(|&k| 3 * k <= cloud.sh_rest_count)
+            .find(|&k| 3 * k <= cloud.sh_rest_count())
             .unwrap_or(0);
         let mut attributes = vec![
             ("POSITION".to_owned(), "VEC3", 3),
@@ -408,7 +408,7 @@ impl<'a> SplatPart<'a> {
     /// attribute at a time, so a big cloud isn't copied whole.
     pub(super) fn write_data(&self, out: &mut impl Write) -> std::io::Result<()> {
         let (cloud, n) = (self.cloud, self.kept.len());
-        let own = cloud.sh_rest_count / 3;
+        let own = cloud.sh_rest_count() / 3;
         let mut bytes = Vec::new();
         for (index, attribute) in self.attributes.iter().enumerate() {
             bytes.clear();
@@ -437,7 +437,7 @@ impl<'a> SplatPart<'a> {
                     5 => put(&mut bytes, &cloud.sh_dc[i]),
                     _ => {
                         let k = index - 6;
-                        let rest = &cloud.sh_rest[i * cloud.sh_rest_count..];
+                        let rest = cloud.sh_rest.row(i);
                         put(&mut bytes, &[rest[k], rest[own + k], rest[2 * own + k]]);
                     }
                 }

@@ -427,7 +427,7 @@ impl<'a> SplatPly<'a> {
     pub fn read(&self, extras: &[&str]) -> Result<(SplatCloud, ExtraValues), PlyError> {
         let mut cloud = SplatCloud::with_capacity(self.len(), self.sh_rest_count());
         if self.has_filter_3d() {
-            cloud.filter_3d = Some(Vec::with_capacity(self.len()));
+            cloud.filter_3d = Some(Vec::with_capacity(self.len()).into());
         }
         let extras = self.read_into(&mut cloud, extras)?;
         Ok((cloud, extras))
@@ -502,7 +502,7 @@ impl Plain<'_> {
             .collect();
         // A missing Mip-Splatting filter is the same as a zero-sized one.
         if self.columns.filter_3d.is_some() && cloud.filter_3d.is_none() {
-            cloud.filter_3d = Some(vec![0.0; cloud.len()]);
+            cloud.filter_3d = Some(vec![0.0; cloud.len()].into());
         }
         let columns = &self.columns;
         let mut push = |cloud: &mut SplatCloud, row: &[f32]| {
@@ -575,7 +575,7 @@ fn push_row(cloud: &mut SplatCloud, c: &Columns, row: &[f32]) {
     ]);
     cloud.opacities.push(row[c.opacity]);
     cloud.sh_dc.push(get3(c.sh_dc));
-    let (from, to) = (c.sh_rest.len() / 3, cloud.sh_rest_count / 3);
+    let (from, to) = (c.sh_rest.len() / 3, cloud.sh_rest_count() / 3);
     if from == to {
         cloud.sh_rest.extend(c.sh_rest.iter().map(|&i| row[i]));
     } else {
@@ -659,7 +659,7 @@ pub fn is_compressed_ply(data: &[u8]) -> bool {
 /// Writes a standard binary 3DGS PLY file (the layout the reference trainer
 /// writes, readable by every splat tool). Keeps `filter_3D` if present.
 pub fn write_splat_ply(cloud: &SplatCloud, out: &mut impl std::io::Write) -> std::io::Result<()> {
-    write_splat_ply_rows(cloud, 0..cloud.len(), cloud.sh_rest_count, &[], out)
+    write_splat_ply_rows(cloud, 0..cloud.len(), cloud.sh_rest_count(), &[], out)
 }
 
 /// An extra per-splat vertex property, written as a float after the
@@ -703,7 +703,7 @@ pub fn write_splat_ply_rows(
     header += "end_header\n";
     out.write_all(header.as_bytes())?;
 
-    let n = cloud.sh_rest_count;
+    let n = cloud.sh_rest_count();
     let mut row: Vec<f32> = Vec::with_capacity(names.len());
     // Buffer a block of rows at a time: one write per splat would be slow.
     let mut block: Vec<u8> = Vec::with_capacity(names.len() * 4 * 4096);
@@ -712,7 +712,7 @@ pub fn write_splat_ply_rows(
         row.extend(cloud.positions[i]);
         row.extend([0.0; 3]);
         row.extend(cloud.sh_dc[i]);
-        let rest = &cloud.sh_rest[i * n..(i + 1) * n];
+        let rest = cloud.sh_rest.row(i);
         if sh_rest_count == n {
             row.extend_from_slice(rest);
         } else {
@@ -759,10 +759,10 @@ mod tests {
 
     fn check(cloud: &SplatCloud) {
         assert_eq!(cloud.len(), 2);
-        assert_eq!(cloud.sh_rest_count, 3);
+        assert_eq!(cloud.sh_rest_count(), 3);
         assert_eq!(cloud.positions[1], [100.0, 101.0, 102.0]);
         assert_eq!(cloud.sh_dc[0], [6.0, 7.0, 8.0]);
-        assert_eq!(&cloud.sh_rest[3..6], &[109.0, 110.0, 111.0]);
+        assert_eq!(cloud.sh_rest.row(1), [109.0, 110.0, 111.0]);
         assert_eq!(cloud.opacities[1], 112.0);
         assert_eq!(cloud.scales[0], [13.0, 14.0, 15.0]);
         assert_eq!(cloud.rotations[1], [116.0, 117.0, 118.0, 119.0]);
@@ -835,7 +835,7 @@ element vertex 1
             + "
 ");
         let cloud = read_splat_ply(text.as_bytes()).unwrap();
-        assert_eq!(cloud.filter_3d, Some(vec![0.25]));
+        assert_eq!(cloud.filter_3d, Some(vec![0.25].into()));
         // Files without the column report `None`.
         let plain = header("ascii", 0);
         assert_eq!(read_splat_ply(plain.as_bytes()).unwrap().filter_3d, None);
@@ -881,7 +881,7 @@ element",
             cloud.sh_dc.push([0.0; 3]);
             cloud.sh_rest.extend((0..24).map(|k| (i * 100 + k) as f32));
         }
-        cloud.filter_3d = Some(vec![0.0, 0.5]);
+        cloud.filter_3d = Some(vec![0.0, 0.5].into());
         // Keep band 1: the first 3 coefficients of each channel.
         let mut bytes = Vec::new();
         write_splat_ply_rows(&cloud, [1].into_iter(), 9, &[], &mut bytes).unwrap();
@@ -900,7 +900,7 @@ element",
         ply.read_into(&mut wide, &[]).unwrap();
         assert_eq!(wide.len(), 2);
         assert_eq!(wide.positions[1], [1.0; 3]);
-        let rest = &wide.sh_rest[45..];
+        let rest = wide.sh_rest.row(1);
         for ch in 0..3 {
             let expect: Vec<f32> = (0..15)
                 .map(|k| {
@@ -913,7 +913,7 @@ element",
                 .collect();
             assert_eq!(rest[ch * 15..(ch + 1) * 15], expect[..], "channel {ch}");
         }
-        assert_eq!(wide.filter_3d, Some(vec![0.0, 0.5]));
+        assert_eq!(wide.filter_3d, Some(vec![0.0, 0.5].into()));
     }
 
     #[test]

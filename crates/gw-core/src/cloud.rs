@@ -3,29 +3,29 @@
 use glam::{Mat3, Quat, Vec3};
 use rayon::prelude::*;
 
+use crate::column::{Column, ColumnMut, Opened, Rows, RowsMut};
 use crate::encoding::sigmoid;
 
 /// A Gaussian splat cloud stored as a structure of arrays.
 ///
-/// All per-splat vectors have the same length, [`SplatCloud::len`].
+/// Its columns all have the same length, [`SplatCloud::len`].
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct SplatCloud {
-    pub positions: Vec<[f32; 3]>,
+    pub positions: Column<[f32; 3]>,
     /// Log-space scales, as stored in 3DGS PLY files.
-    pub scales: Vec<[f32; 3]>,
+    pub scales: Column<[f32; 3]>,
     /// Unit quaternions, `[w, x, y, z]`.
-    pub rotations: Vec<[f32; 4]>,
+    pub rotations: Column<[f32; 4]>,
     /// Pre-sigmoid opacity, as stored in 3DGS PLY files.
-    pub opacities: Vec<f32>,
+    pub opacities: Column<f32>,
     /// Degree-0 spherical-harmonic color coefficients.
-    pub sh_dc: Vec<[f32; 3]>,
-    /// Higher-order SH coefficients, `sh_rest_count` floats per splat, in PLY
-    /// order (channel-major: all red coefficients, then green, then blue).
-    pub sh_rest: Vec<f32>,
-    pub sh_rest_count: usize,
+    pub sh_dc: Column<[f32; 3]>,
+    /// Higher-order SH coefficients, a row per splat, in PLY order
+    /// (channel-major: all red coefficients, then green, then blue).
+    pub sh_rest: Rows<f32>,
     /// Mip-Splatting 3D smoothing filter: per-splat standard deviation to add to
     /// each scale at render time. `None` unless the file stored it (`filter_3D`).
-    pub filter_3d: Option<Vec<f32>>,
+    pub filter_3d: Option<Column<f32>>,
 }
 
 /// A splat's shape and opacity as it's drawn, in its layer's space
@@ -67,13 +67,12 @@ impl SplatCloud {
     /// An empty cloud with room for `len` splats with `sh_rest_count` extra SH floats each.
     pub fn with_capacity(len: usize, sh_rest_count: usize) -> Self {
         Self {
-            positions: Vec::with_capacity(len),
-            scales: Vec::with_capacity(len),
-            rotations: Vec::with_capacity(len),
-            opacities: Vec::with_capacity(len),
-            sh_dc: Vec::with_capacity(len),
-            sh_rest: Vec::with_capacity(len * sh_rest_count),
-            sh_rest_count,
+            positions: Column::with_capacity(len),
+            scales: Column::with_capacity(len),
+            rotations: Column::with_capacity(len),
+            opacities: Column::with_capacity(len),
+            sh_dc: Column::with_capacity(len),
+            sh_rest: Rows::with_capacity(sh_rest_count, len),
             filter_3d: None,
         }
     }
@@ -86,12 +85,18 @@ impl SplatCloud {
         self.positions.is_empty()
     }
 
-    /// Each group's view-dependent SH coefficients averaged, a row of
-    /// `sh_rest_count` per group: group `g` being
+    /// Higher-order SH coefficients per splat: 0, or those of 1, 2 or 3
+    /// degrees (9, 24 or 45).
+    pub fn sh_rest_count(&self) -> usize {
+        self.sh_rest.width()
+    }
+
+    /// Each group's view-dependent SH coefficients averaged, a row per
+    /// group: group `g` being
     /// `members[offsets[g]..offsets[g + 1]]` (indices of these splats),
     /// weighted by the same range of `weights`.
-    pub fn sh_rest_means(&self, members: &[u32], weights: &[f32], offsets: &[u32]) -> Vec<f32> {
-        let n = self.sh_rest_count;
+    pub fn sh_rest_means(&self, members: &[u32], weights: &[f32], offsets: &[u32]) -> Rows<f32> {
+        let n = self.sh_rest_count();
         let groups = offsets.len().saturating_sub(1);
         let mut rest = vec![0f32; groups * n];
         if n > 0 {
@@ -107,13 +112,12 @@ impl SplatCloud {
                 }
             });
         }
-        rest
+        Rows::from_vec(n, rest)
     }
 
     /// Copies the splats at `indices` into a new cloud.
     pub fn subset(&self, indices: &[u32]) -> SplatCloud {
-        let n = self.sh_rest_count;
-        let mut out = SplatCloud::with_capacity(indices.len(), n);
+        let mut out = SplatCloud::with_capacity(indices.len(), self.sh_rest_count());
         for &i in indices {
             let i = i as usize;
             out.positions.push(self.positions[i]);
@@ -121,8 +125,7 @@ impl SplatCloud {
             out.rotations.push(self.rotations[i]);
             out.opacities.push(self.opacities[i]);
             out.sh_dc.push(self.sh_dc[i]);
-            out.sh_rest
-                .extend_from_slice(&self.sh_rest[i * n..(i + 1) * n]);
+            out.sh_rest.extend_from_slice(self.sh_rest.row(i));
         }
         out.filter_3d = self
             .filter_3d
@@ -131,18 +134,22 @@ impl SplatCloud {
         out
     }
 
-    /// The splat arrays as slices, to change splats in place (but not how
-    /// many there are).
-    pub fn slices_mut(&mut self) -> SplatsMut<'_> {
+    /// The columns opened to change splats in place (but not how many there
+    /// are).
+    pub fn columns_mut(&mut self) -> SplatsMut<'_> {
+        self.open(&Opened::all())
+    }
+
+    /// The columns opened to change the splats `opened` has.
+    pub(crate) fn open(&mut self, opened: &Opened) -> SplatsMut<'_> {
         SplatsMut {
-            positions: &mut self.positions,
-            scales: &mut self.scales,
-            rotations: &mut self.rotations,
-            opacities: &mut self.opacities,
-            sh_dc: &mut self.sh_dc,
-            sh_rest: &mut self.sh_rest,
-            sh_rest_count: self.sh_rest_count,
-            filter_3d: self.filter_3d.as_deref_mut(),
+            positions: ColumnMut::new(&mut self.positions, opened.clone()),
+            scales: ColumnMut::new(&mut self.scales, opened.clone()),
+            rotations: ColumnMut::new(&mut self.rotations, opened.clone()),
+            opacities: ColumnMut::new(&mut self.opacities, opened.clone()),
+            sh_dc: ColumnMut::new(&mut self.sh_dc, opened.clone()),
+            sh_rest: RowsMut::new(&mut self.sh_rest, opened.clone()),
+            filter_3d: (self.filter_3d.as_mut()).map(|f| ColumnMut::new(f, opened.clone())),
         }
     }
 
@@ -157,60 +164,52 @@ impl SplatCloud {
     /// old splat `order[t]`. An array at a time, so the cloud isn't held
     /// twice; the higher-order SH, most of a cloud that has them, in place.
     pub fn permute(&mut self, order: &[u32]) {
-        use crate::morton::gather;
         assert_eq!(order.len(), self.len(), "an index per splat");
         if crate::morton::is_identity(order) {
             return;
         }
-        gather(&mut self.positions, order);
-        gather(&mut self.scales, order);
-        gather(&mut self.rotations, order);
-        gather(&mut self.opacities, order);
-        gather(&mut self.sh_dc, order);
-        crate::morton::permute_rows(&mut self.sh_rest, self.sh_rest_count, order);
+        self.positions.permute(order);
+        self.scales.permute(order);
+        self.rotations.permute(order);
+        self.opacities.permute(order);
+        self.sh_dc.permute(order);
+        self.sh_rest.permute(order);
         if let Some(filter) = &mut self.filter_3d {
-            gather(filter, order);
+            filter.permute(order);
         }
     }
 
     /// Appends `other`, converting its SH coefficients to this cloud's count
     /// (extra ones are dropped, missing ones are zero).
     ///
-    /// Grows by a sixteenth, not double ([`reserve_for`]).
+    /// Grows by a sixteenth, not double: see `column.rs`.
     pub fn append(&mut self, other: &SplatCloud) {
-        fn extend<T: Copy>(v: &mut Vec<T>, more: &[T]) {
-            reserve_for(v, more.len());
-            v.extend_from_slice(more);
-        }
         let (old_len, added) = (self.len(), other.len());
-        extend(&mut self.positions, &other.positions);
-        extend(&mut self.scales, &other.scales);
-        extend(&mut self.rotations, &other.rotations);
-        extend(&mut self.opacities, &other.opacities);
-        extend(&mut self.sh_dc, &other.sh_dc);
-        let (n, m) = (self.sh_rest_count, other.sh_rest_count);
-        if n == m {
-            extend(&mut self.sh_rest, &other.sh_rest);
+        self.positions.append(&other.positions);
+        self.scales.append(&other.scales);
+        self.rotations.append(&other.rotations);
+        self.opacities.append(&other.opacities);
+        self.sh_dc.append(&other.sh_dc);
+        let n = self.sh_rest_count();
+        if n == other.sh_rest_count() {
+            self.sh_rest.append(&other.sh_rest);
         } else {
-            reserve_for(&mut self.sh_rest, added * n);
+            self.sh_rest.reserve(added);
             for i in 0..added {
-                let src = &other.sh_rest[i * m..(i + 1) * m];
-                self.sh_rest.extend(convert_sh_rest(src, n));
+                self.sh_rest
+                    .extend(convert_sh_rest(other.sh_rest.row(i), n));
             }
         }
         // A missing Mip-Splatting filter is the same as a zero-sized one.
         if self.filter_3d.is_some() || other.filter_3d.is_some() {
             let filter = self.filter_3d.get_or_insert_with(|| {
-                let mut zeros = Vec::with_capacity(old_len + added);
+                let mut zeros = Column::with_capacity(old_len + added);
                 zeros.resize(old_len, 0.0);
                 zeros
             });
             match &other.filter_3d {
-                Some(f) => extend(filter, f),
-                None => {
-                    reserve_for(filter, added);
-                    filter.resize(old_len + added, 0.0);
-                }
+                Some(f) => filter.append(f),
+                None => filter.append_filled(added, 0.0),
             }
         }
     }
@@ -224,8 +223,7 @@ impl SplatCloud {
             rotations: self.rotations.split_off(at),
             opacities: self.opacities.split_off(at),
             sh_dc: self.sh_dc.split_off(at),
-            sh_rest: self.sh_rest.split_off(at * self.sh_rest_count),
-            sh_rest_count: self.sh_rest_count,
+            sh_rest: self.sh_rest.split_off(at),
             filter_3d: self.filter_3d.as_mut().map(|f| f.split_off(at)),
         }
     }
@@ -237,7 +235,7 @@ impl SplatCloud {
         self.rotations.truncate(len);
         self.opacities.truncate(len);
         self.sh_dc.truncate(len);
-        self.sh_rest.truncate(len * self.sh_rest_count);
+        self.sh_rest.truncate(len);
         if let Some(f) = &mut self.filter_3d {
             f.truncate(len);
         }
@@ -245,43 +243,39 @@ impl SplatCloud {
 
     /// Changes the number of higher-order SH coefficients per splat.
     pub fn set_sh_rest_count(&mut self, count: usize) {
-        if count == self.sh_rest_count {
+        let old = self.sh_rest_count();
+        if count == old {
             return;
         }
-        let old = self.sh_rest_count;
-        self.sh_rest_count = count;
         if old == 0 || count == 0 {
             // All zeros, or nothing: no need to go splat by splat (a zeroed
             // allocation of gigabytes is nearly free).
-            self.sh_rest = vec![0.0; self.len() * count];
+            self.sh_rest = Rows::from_vec(count, vec![0.0; self.len() * count]);
             return;
         }
         let rest = std::mem::take(&mut self.sh_rest);
-        self.sh_rest = Vec::with_capacity(self.len() * count);
+        self.sh_rest = Rows::with_capacity(count, self.len());
         for i in 0..self.len() {
-            self.sh_rest
-                .extend(convert_sh_rest(&rest[i * old..(i + 1) * old], count));
+            self.sh_rest.extend(convert_sh_rest(rest.row(i), count));
         }
     }
 }
 
-/// A [`SplatCloud`]'s arrays as mutable slices: splats can be changed in
-/// place, but none added or removed, since a slice (`&mut [T]`, unlike
-/// `&mut Vec<T>`) can't change its length. That keeps the arrays the same
-/// length, which a document relies on (see [`crate::Document::edit_splats`]).
+/// A [`SplatCloud`]'s columns opened for writing: splats can be changed in
+/// place, but none added or removed. That keeps the columns the same length,
+/// which a document relies on (see [`crate::Document::edit_splats`]).
 ///
 /// The fields borrow separately, so code can hold `positions` and `scales`
 /// mutably at the same time.
+#[derive(Debug)]
 pub struct SplatsMut<'a> {
-    pub positions: &'a mut [[f32; 3]],
-    pub scales: &'a mut [[f32; 3]],
-    pub rotations: &'a mut [[f32; 4]],
-    pub opacities: &'a mut [f32],
-    pub sh_dc: &'a mut [[f32; 3]],
-    pub sh_rest: &'a mut [f32],
-    /// A copy of the cloud's: the SH layout can't change through a view.
-    pub sh_rest_count: usize,
-    pub filter_3d: Option<&'a mut [f32]>,
+    pub positions: ColumnMut<'a, [f32; 3]>,
+    pub scales: ColumnMut<'a, [f32; 3]>,
+    pub rotations: ColumnMut<'a, [f32; 4]>,
+    pub opacities: ColumnMut<'a, f32>,
+    pub sh_dc: ColumnMut<'a, [f32; 3]>,
+    pub sh_rest: RowsMut<'a, f32>,
+    pub filter_3d: Option<ColumnMut<'a, f32>>,
 }
 
 impl SplatsMut<'_> {
@@ -293,17 +287,19 @@ impl SplatsMut<'_> {
         self.positions.is_empty()
     }
 
-    /// Splat `i`'s higher-order SH coefficients.
-    pub fn sh_rest_of(&mut self, i: usize) -> &mut [f32] {
-        let n = self.sh_rest_count;
-        &mut self.sh_rest[i * n..(i + 1) * n]
+    /// Higher-order SH coefficients per splat.
+    pub fn sh_rest_count(&self) -> usize {
+        self.sh_rest.width()
     }
 
     /// Writes `subset` (as made by [`SplatCloud::subset`] with the same
     /// `indices`) back into the splats at `indices`.
     pub fn set_subset(&mut self, indices: &[u32], subset: &SplatCloud) {
-        let n = self.sh_rest_count;
-        assert_eq!(subset.sh_rest_count, n, "SH layout changed");
+        assert_eq!(
+            subset.sh_rest_count(),
+            self.sh_rest_count(),
+            "SH layout changed"
+        );
         for (k, &i) in indices.iter().enumerate() {
             let i = i as usize;
             self.positions[i] = subset.positions[k];
@@ -311,9 +307,11 @@ impl SplatsMut<'_> {
             self.rotations[i] = subset.rotations[k];
             self.opacities[i] = subset.opacities[k];
             self.sh_dc[i] = subset.sh_dc[k];
-            self.sh_rest[i * n..(i + 1) * n].copy_from_slice(&subset.sh_rest[k * n..(k + 1) * n]);
+            self.sh_rest
+                .row_mut(i)
+                .copy_from_slice(subset.sh_rest.row(k));
         }
-        if let (Some(f), Some(sub)) = (self.filter_3d.as_deref_mut(), &subset.filter_3d) {
+        if let (Some(f), Some(sub)) = (&mut self.filter_3d, &subset.filter_3d) {
             for (k, &i) in indices.iter().enumerate() {
                 f[i as usize] = sub[k];
             }
@@ -323,8 +321,7 @@ impl SplatsMut<'_> {
 
 /// Adds to `dst` the mean of the `members`' rows of `rows` (each as long as
 /// `dst`), weighted by `weights`: evenly if they add up to nothing.
-fn add_weighted_mean(dst: &mut [f32], rows: &[f32], members: &[u32], weights: &[f32]) {
-    let n = dst.len();
+fn add_weighted_mean(dst: &mut [f32], rows: &Rows<f32>, members: &[u32], weights: &[f32]) {
     let total: f32 = weights.iter().sum();
     for (&i, &w) in members.iter().zip(weights) {
         let share = if total > 0.0 {
@@ -332,9 +329,7 @@ fn add_weighted_mean(dst: &mut [f32], rows: &[f32], members: &[u32], weights: &[
         } else {
             1.0 / members.len() as f32
         };
-        let i = i as usize;
-        let src = &rows[i * n..(i + 1) * n];
-        for (d, s) in dst.iter_mut().zip(src) {
+        for (d, s) in dst.iter_mut().zip(rows.row(i as usize)) {
             *d += s * share;
         }
     }
@@ -361,19 +356,6 @@ pub fn apply_filter_3d(log_scale: [f32; 3], filter: f32) -> (Vec3, f32) {
         filtered.sqrt(),
         (s2.element_product() / filtered.element_product()).sqrt(),
     )
-}
-
-/// Makes room in `v` for `added` more elements. A `Vec` doubles when it's
-/// full: a small paste into a just-loaded big cloud (whose `Vec`s are
-/// exactly full) would reserve, and on Windows commit, twice its memory.
-/// Here it grows by what's needed plus a sixteenth: a run of small
-/// additions still reallocates only once per sixteenth added (amortized,
-/// like doubling, at up to ~16 copies per element instead of ~2).
-fn reserve_for<T>(v: &mut Vec<T>, added: usize) {
-    if v.capacity() - v.len() < added {
-        let needed = v.len() + added;
-        v.reserve_exact(added + needed / 16);
-    }
 }
 
 /// Converts one splat's SH rest coefficients (channel-major) to `count`
@@ -419,47 +401,30 @@ mod tests {
         a.append(&b);
         assert_eq!(a.len(), 3);
         // b has one coefficient per channel; each lands first in its channel.
-        assert_eq!(
-            &a.sh_rest[18..27],
-            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0]
-        );
-        // What's needed plus a sixteenth, not a doubled `Vec`.
-        assert_eq!(a.positions.capacity(), 3);
-        assert_eq!(a.sh_rest.capacity(), 27 + 1);
-        let mut big = cloud(160, 0);
-        big.append(&cloud(1, 0));
-        assert_eq!(big.positions.capacity(), 161 + 161 / 16);
-        // The headroom takes the next small additions.
-        let before = big.positions.as_ptr();
-        for _ in 0..10 {
-            big.append(&cloud(1, 0));
-        }
-        assert_eq!(big.positions.as_ptr(), before, "no reallocation");
+        let widened = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0];
+        assert_eq!(a.sh_rest.row(2), widened);
         a.truncate(2);
-        assert_eq!(a.sh_rest.len(), 18);
+        assert_eq!(a.sh_rest.value_count(), 18);
 
         let mut c = cloud(2, 3);
         c.set_sh_rest_count(9);
-        assert_eq!(
-            &c.sh_rest[0..9],
-            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0]
-        );
+        assert_eq!(c.sh_rest.row(0), widened);
         c.set_sh_rest_count(3);
-        assert_eq!(&c.sh_rest[0..3], &[0.0, 1.0, 2.0]);
+        assert_eq!(c.sh_rest.row(0), [0.0, 1.0, 2.0]);
     }
 
     #[test]
     fn split_off_moves_the_tail() {
         let mut a = cloud(3, 6);
-        a.filter_3d = Some(vec![0.1, 0.2, 0.3]);
+        a.filter_3d = Some(vec![0.1, 0.2, 0.3].into());
         let b = a.split_off(1);
         assert_eq!((a.len(), b.len()), (1, 2));
         assert_eq!(b.positions, [[1.0; 3], [2.0; 3]]);
-        assert_eq!(b.sh_rest_count, 6);
-        assert_eq!(&b.sh_rest[..6], &[100.0, 101.0, 102.0, 103.0, 104.0, 105.0]);
-        assert_eq!(a.sh_rest.len(), 6);
-        assert_eq!(b.filter_3d.as_deref(), Some(&[0.2, 0.3][..]));
-        assert_eq!(a.filter_3d.as_deref(), Some(&[0.1][..]));
+        assert_eq!(b.sh_rest_count(), 6);
+        assert_eq!(b.sh_rest.row(0), [100.0, 101.0, 102.0, 103.0, 104.0, 105.0]);
+        assert_eq!(a.sh_rest.value_count(), 6);
+        assert_eq!(b.filter_3d, Some(vec![0.2, 0.3].into()));
+        assert_eq!(a.filter_3d, Some(vec![0.1].into()));
     }
 
     #[test]
@@ -476,7 +441,7 @@ mod tests {
         let axes = Mat3::from_cols(Vec3::Y, -2.0 * Vec3::X, 3.0 * Vec3::Z);
         assert!(g.axes().abs_diff_eq(axes, 1e-5), "{}", g.axes());
 
-        c.filter_3d = Some(vec![1.0]);
+        c.filter_3d = Some(vec![1.0].into());
         let (scale, dim) = apply_filter_3d(c.scales[0], 1.0);
         let filtered = c.gaussian(0);
         assert_eq!((filtered.scale, filtered.opacity), (scale, 0.5 * dim));
@@ -501,6 +466,6 @@ mod tests {
         let c = cloud(4, 3);
         let s = c.subset(&[3, 1]);
         assert_eq!(s.positions, [[3.0; 3], [1.0; 3]]);
-        assert_eq!(&s.sh_rest[..3], &[300.0, 301.0, 302.0]);
+        assert_eq!(s.sh_rest.row(0), [300.0, 301.0, 302.0]);
     }
 }

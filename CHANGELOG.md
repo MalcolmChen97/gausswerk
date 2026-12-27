@@ -111,6 +111,16 @@ only.
 - **Breaking: `set_tool`, `active_tool`, `show_panel` and `AppEvent::ToolChanged` go by id**,
   the plugin's and the item's: `ctx.set_tool(Some("gausswerk.select/box-select"))` rather
   than `Some("Box Select")`. Settings are saved by id too: those saved by name are dropped.
+- **Breaking: a `SplatCloud`'s arrays are columns** rather than `Vec`s, so that they needn't stay in
+  one piece each: `Column<T>`, and `Rows<f32>` for `sh_rest`. `cloud.positions[i]`, `push`, `extend`,
+  `iter`, `len` and the like are as they were, and `vec.into()` makes one. Where you took a slice,
+  `&cloud.positions[a..b]`, go over `runs_in(a..b)` or copy with `copy_of(a..b)`, and for all of it
+  `runs()`, `par_runs()` or `to_vec()`. A splat's higher SH coefficients are `cloud.sh_rest.row(i)`, and
+  `row_mut(i)` to change them, rather than `&cloud.sh_rest[i * n..(i + 1) * n]`; how many it has is
+  `cloud.sh_rest_count()`, a method now, and `Rows::from_vec(n, values)` sets both.
+- **Breaking: `SplatCloud::slices_mut` is `columns_mut`**, and in what it and `Document::edit_splats`
+  return, `sh_rest_of(i)` is `sh_rest.row_mut(i)`. Writing a splat far from those the edit named panics in debug
+  builds: the viewport would show the old one.
 - **A plugin can live in a repository of its own, without a fork**: the app is a library
   too, and `gausswerk::Gausswerk::default().plugin(my_plugin::plugin()).run()` runs it with
   yours, on the desktop and the web (docs/plugins.md, "In a repository of your own").

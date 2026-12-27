@@ -63,7 +63,7 @@ impl PaintStroke {
         let offset = stamping.offset;
         let cells = stamping.cells.take().ok_or(NoStamp::NoCells)?;
         let cloud = doc.splats();
-        let n = cloud.sh_rest_count;
+        let n = cloud.sh_rest_count();
         let brush = self.brush();
         let strength = self.paint.strength;
         // Each splat the brush reaches: its index, where it copies from
@@ -101,8 +101,8 @@ impl PaintStroke {
         let rest: Vec<f32> = moved
             .par_iter()
             .flat_map_iter(|&(i, s, t)| {
-                let own = &cloud.sh_rest[i * n..(i + 1) * n];
-                let source = &cloud.sh_rest[s * n..(s + 1) * n];
+                let own = cloud.sh_rest.row(i);
+                let source = cloud.sh_rest.row(s);
                 own.iter().zip(source).map(move |(a, b)| a + (b - a) * t)
             })
             .collect();

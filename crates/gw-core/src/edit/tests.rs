@@ -371,8 +371,7 @@ fn merge_splats(rng: &mut Rng, doc: &Document) -> Edit {
         p[1] += rng.unit();
     }
     if rng.chance(2) {
-        merged.sh_rest = Vec::new();
-        merged.sh_rest_count = 0;
+        merged.sh_rest = crate::Rows::new(0);
     }
     Edit::MergeSplats {
         weights: splats.iter().map(|_| 0.5 + rng.unit()).collect(),
@@ -763,11 +762,11 @@ fn an_edit_that_changes_nothing_adds_no_step() {
     assert_eq!(apply(h, &mut doc, "Select All", all()), Ok(true));
     assert_eq!(apply(h, &mut doc, "Select All", all()), Ok(false));
     // Splats' values set to what they are, in a document with SH.
-    assert!(doc.splats().sh_rest_count > 0);
+    assert!(doc.splats().sh_rest_count() > 0);
     let same = Edit::SetSplats {
         splats: vec![0, 1],
         values: SplatValues {
-            opacities: Some(doc.splats().opacities[..2].to_vec()),
+            opacities: Some(doc.splats().opacities.copy_of(0..2)),
             ..SplatValues::default()
         },
     };
@@ -800,7 +799,7 @@ fn set_splats_sets_the_selectable_ones_the_last_values_named_winning() {
     assert_eq!(cloud.positions[0], [7.0, 8.0, 9.0], "the later values");
     assert_eq!(cloud.rotations[0], [1.0, 0.0, 0.0, 0.0], "normalized");
     assert_eq!(cloud.positions[1], before.positions[1], "hidden: kept");
-    let rest = &cloud.sh_rest[..9];
+    let rest = cloud.sh_rest.row(0);
     assert_eq!(rest, [48.0, 49.0, 50.0, 56.0, 57.0, 58.0, 64.0, 65.0, 66.0]);
     assert_eq!(cloud.scales[0], before.scales[0], "not given: kept");
 

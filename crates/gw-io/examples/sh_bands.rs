@@ -43,7 +43,7 @@ fn main() {
     println!(
         "read {} splats, {} SH rest floats each, in {:.2?}",
         doc.splats().len(),
-        doc.splats().sh_rest_count,
+        doc.splats().sh_rest_count(),
         t.elapsed()
     );
 
@@ -96,7 +96,7 @@ fn main() {
         println!(
             "reduce layer {l} to SH 0: {:.2?}, layout now {} floats",
             t.elapsed(),
-            doc.splats().sh_rest_count
+            doc.splats().sh_rest_count()
         );
     }
     usage.mark(&doc.take_dirty());
@@ -106,6 +106,6 @@ fn main() {
     println!(
         "undo all: {:.2?}, layout {} floats",
         t.elapsed(),
-        doc.splats().sh_rest_count
+        doc.splats().sh_rest_count()
     );
 }

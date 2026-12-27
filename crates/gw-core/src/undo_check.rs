@@ -181,26 +181,29 @@ impl Snapshot {
     /// `Err` with the first difference found.
     fn compare(&self, other: &Self) -> Result<(), String> {
         let (a, b) = (&self.splats, &other.splats);
-        if a.sh_rest_count != b.sh_rest_count {
+        if a.sh_rest_count() != b.sh_rest_count() {
             return Err(format!(
                 "SH floats per splat differ: {} vs {}",
-                a.sh_rest_count, b.sh_rest_count
+                a.sh_rest_count(),
+                b.sh_rest_count()
             ));
         }
-        slices("positions", &a.positions, &b.positions, |x, y| {
+        lists("positions", &a.positions, &b.positions, |x, y| {
             close_all(x, y)
         })?;
-        slices("scales", &a.scales, &b.scales, close_all)?;
-        slices("rotations", &a.rotations, &b.rotations, |x, y| {
+        lists("scales", &a.scales, &b.scales, close_all)?;
+        lists("rotations", &a.rotations, &b.rotations, |x, y| {
             close_all(x, y) || close_all(x, &y.map(|v| -v))
         })?;
-        slices("opacities", &a.opacities, &b.opacities, |x, y| {
+        lists("opacities", &a.opacities, &b.opacities, |x, y| {
             close(*x, *y)
         })?;
-        slices("SH DC", &a.sh_dc, &b.sh_dc, close_all)?;
-        slices("SH rest", &a.sh_rest, &b.sh_rest, |x, y| close(*x, *y))?;
+        lists("SH DC", &a.sh_dc, &b.sh_dc, close_all)?;
+        lists("SH rest", a.sh_rest.values(), b.sh_rest.values(), |x, y| {
+            close(*x, *y)
+        })?;
         match (&a.filter_3d, &b.filter_3d) {
-            (Some(x), Some(y)) => slices("3D filter", x, y, |x, y| close(*x, *y))?,
+            (Some(x), Some(y)) => lists("3D filter", x, y, |x, y| close(*x, *y))?,
             (None, None) => {}
             (x, y) => {
                 return Err(format!(
@@ -210,9 +213,9 @@ impl Snapshot {
                 ));
             }
         }
-        slices("state", &self.state, &other.state, |x, y| x == y)?;
-        slices("layer ids", &self.layer_of, &other.layer_of, |x, y| x == y)?;
-        slices("layers", &self.layers, &other.layers, |x, y| x == y)?;
+        lists("state", &self.state, &other.state, |x, y| x == y)?;
+        lists("layer ids", &self.layer_of, &other.layer_of, |x, y| x == y)?;
+        lists("layers", &self.layers, &other.layers, |x, y| x == y)?;
         same("layer order", &self.layer_order, &other.layer_order)?;
         same("active layer", &self.active_layer, &other.active_layer)?;
         same(
@@ -266,18 +269,22 @@ fn same<T: PartialEq + Debug>(what: &str, a: &T, b: &T) -> Result<(), String> {
     }
 }
 
-fn slices<T: Debug>(
+fn lists<'a, T: Debug + 'a, L>(
     what: &str,
-    a: &[T],
-    b: &[T],
+    a: L,
+    b: L,
     eq: impl Fn(&T, &T) -> bool,
-) -> Result<(), String> {
+) -> Result<(), String>
+where
+    L: IntoIterator<Item = &'a T, IntoIter: ExactSizeIterator>,
+{
+    let (a, b) = (a.into_iter(), b.into_iter());
     if a.len() != b.len() {
         return Err(format!("{what}: {} entries vs {}", a.len(), b.len()));
     }
-    match a.iter().zip(b).position(|(x, y)| !eq(x, y)) {
+    match a.zip(b).enumerate().find(|(_, (x, y))| !eq(x, y)) {
         None => Ok(()),
-        Some(i) => Err(format!("{what}[{i}] differs: {:?} vs {:?}", a[i], b[i])),
+        Some((i, (x, y))) => Err(format!("{what}[{i}] differs: {x:?} vs {y:?}")),
     }
 }
 
@@ -287,7 +294,7 @@ fn unmarked(old: &Snapshot, new: &Snapshot, dirty: &Dirty) -> Result<(), String>
     let (a, b) = (&old.splats, &new.splats);
     let n = b.len();
     // A changed SH layout changes every splat's SH.
-    let sh_layout_changed = a.sh_rest_count != b.sh_rest_count;
+    let sh_layout_changed = a.sh_rest_count() != b.sh_rest_count();
     for i in 0..n {
         let added = i >= a.len();
         let data_changed = added
@@ -297,10 +304,7 @@ fn unmarked(old: &Snapshot, new: &Snapshot, dirty: &Dirty) -> Result<(), String>
             || bits(&a.rotations[i]) != bits(&b.rotations[i])
             || a.opacities[i].to_bits() != b.opacities[i].to_bits()
             || bits(&a.sh_dc[i]) != bits(&b.sh_dc[i])
-            || {
-                let k = b.sh_rest_count;
-                bits(&a.sh_rest[i * k..(i + 1) * k]) != bits(&b.sh_rest[i * k..(i + 1) * k])
-            }
+            || bits(a.sh_rest.row(i)) != bits(b.sh_rest.row(i))
             // A missing Mip-Splatting filter is the same as a zero one.
             || {
                 let filter = |c: &SplatCloud| c.filter_3d.as_ref().map_or(0.0, |f| f[i]);
@@ -434,8 +438,8 @@ mod tests {
         assert_undoes(&mut doc(), LeakyTint);
     }
 
-    /// A command that changes other splats than those it says it does (no
-    /// command can forget to say, but it can say the wrong ones).
+    /// A command that changes other splats' states than those it says it
+    /// does (no command can forget to say, but it can say the wrong ones).
     struct Unmarked;
 
     impl Command for Unmarked {
@@ -443,15 +447,15 @@ mod tests {
             "Unmarked"
         }
         fn apply(&mut self, doc: &mut Document) {
-            doc.edit_splats(&[0]).splats.opacities[2500] += 1.0;
+            doc.edit_states(&[0])[2500].set(SplatState::LOCKED, true);
         }
         fn revert(&mut self, doc: &mut Document) {
-            doc.edit_splats(&[0]).splats.opacities[2500] -= 1.0;
+            doc.edit_states(&[0])[2500].set(SplatState::LOCKED, false);
         }
     }
 
     #[test]
-    #[should_panic(expected = "apply: splat 2500's data changed but it isn't marked")]
+    #[should_panic(expected = "apply: splat 2500's state or layer changed but it isn't marked")]
     fn an_unmarked_change_is_caught() {
         assert_undoes(&mut doc(), Unmarked);
     }

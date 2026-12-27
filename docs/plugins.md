@@ -618,8 +618,8 @@ no egui. The app registers it as any other. The built-in formats are one, which 
 ## Editing the document
 
 Plugins never change the document directly. They read `ctx.document()` (a
-`gw_core::Document`: `splats()` as a structure of arrays, `states()` (per-splat flags),
-`layers()`, ...) and ask for changes, each of which goes in the undo history.
+`gw_core::Document`: `splats()` as a structure of arrays, each a `Column` to index or
+go over in `runs()`, `states()` (per-splat flags), `layers()`, ...) and ask for changes, each of which goes in the undo history.
 
 Each is an edit: a `gw_core::Edit`, plain data saying what to change, handed
 over with `ctx.edit(name, edit)`. The app applies it to the document as it is then and

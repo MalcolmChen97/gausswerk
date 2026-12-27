@@ -289,15 +289,12 @@ fn document_round_trips_without_deleted_splats_and_removed_layers() {
     // Splats 0, 2, 4, 5 are kept: 1 is deleted, 3 is in the removed layer.
     let kept = [0, 2, 4, 5];
     assert_eq!(back.splats().len(), 4);
-    assert_eq!(back.splats().sh_rest_count, 9);
+    assert_eq!(back.splats().sh_rest_count(), 9);
     assert_eq!(back.layer_of(), [0, 0, 2, 2]);
     for (j, &i) in kept.iter().enumerate() {
         assert_eq!(back.splats().positions[j], doc.splats().positions[i]);
         assert_eq!(back.splats().sh_dc[j], doc.splats().sh_dc[i]);
-        assert_eq!(
-            back.splats().sh_rest[j * 9..(j + 1) * 9],
-            doc.splats().sh_rest[i * 9..(i + 1) * 9]
-        );
+        assert_eq!(back.splats().sh_rest.row(j), doc.splats().sh_rest.row(i));
         assert_eq!(back.states()[j], doc.states()[i]);
     }
 
@@ -376,11 +373,11 @@ fn layers_keep_only_the_sh_bands_they_use() {
     // SH 0, layer 2 SH 3. They share an SH-3 layout.
     let mut c = cloud(5);
     c.set_sh_rest_count(45);
-    c.sh_rest[45 + 44] = 7.0;
+    c.sh_rest.row_mut(1)[44] = 7.0;
     for i in [2, 3] {
-        c.sh_rest[i * 45..(i + 1) * 45].fill(0.0);
+        c.sh_rest.row_mut(i).fill(0.0);
     }
-    c.sh_rest[4 * 45 + 14] = 5.0;
+    c.sh_rest.row_mut(4)[14] = 5.0;
     let mut doc = Document::new(c, "sh1");
     doc.add_layer(
         Layer::new("sh0"),
@@ -405,13 +402,13 @@ fn layers_keep_only_the_sh_bands_they_use() {
 
     // Read back into the widest layout, padded with zeros.
     let back = read_project(&bytes).unwrap().document;
-    assert_eq!(back.splats().sh_rest_count, 45);
+    assert_eq!(back.splats().sh_rest_count(), 45);
     assert_eq!(back.layer_of(), [0, 1, 1, 2]);
     for (j, i) in [0, 2, 3, 4].into_iter().enumerate() {
         assert_eq!(back.splats().positions[j], doc.splats().positions[i]);
         assert_eq!(
-            back.splats().sh_rest[j * 45..(j + 1) * 45],
-            doc.splats().sh_rest[i * 45..(i + 1) * 45],
+            back.splats().sh_rest.row(j),
+            doc.splats().sh_rest.row(i),
             "splat {i}"
         );
     }
@@ -420,9 +417,9 @@ fn layers_keep_only_the_sh_bands_they_use() {
     let mut doc = Arc::into_inner(doc).unwrap();
     doc.layer_mut(2).removed = true;
     let back = read_project(&written(&Arc::new(doc))).unwrap().document;
-    assert_eq!(back.splats().sh_rest_count, 9);
+    assert_eq!(back.splats().sh_rest_count(), 9);
     let first: Vec<f32> = (0..9).map(|k| k as f32).collect();
-    assert_eq!(back.splats().sh_rest[..9], first[..]);
+    assert_eq!(back.splats().sh_rest.row(0), first);
 }
 
 #[test]
@@ -636,7 +633,7 @@ fn real_project_round_trip() {
             .collect();
         let mut splats = doc.edit_splats(&rows).splats;
         for &i in &rows {
-            splats.sh_rest_of(i as usize).fill(0.01);
+            splats.sh_rest.row_mut(i as usize).fill(0.01);
         }
     }
     let live = doc.live_count();
@@ -644,7 +641,7 @@ fn real_project_round_trip() {
     let bands = sh_bands::layer_bands(&doc);
     eprintln!(
         "{live} splats, SH rest {}, layer bands {bands:?} in {:.2?}",
-        doc.splats().sh_rest_count,
+        doc.splats().sh_rest_count(),
         t.elapsed()
     );
 

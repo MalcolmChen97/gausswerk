@@ -55,7 +55,7 @@ impl SplatViews {
         let splats = renderer
             .upload(device, queue, cloud)
             .map_err(|e| e.to_string())?;
-        let degree = match cloud.sh_rest_count / 3 {
+        let degree = match cloud.sh_rest_count() / 3 {
             0 => 0,
             1..=7 => 1,
             8..=14 => 2,

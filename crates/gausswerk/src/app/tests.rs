@@ -576,7 +576,7 @@ fn gpu_size(harness: &Harness<'_, GausswerkApp>) -> (usize, usize) {
 }
 
 fn positions(harness: &Harness<'_, GausswerkApp>) -> Vec<[f32; 3]> {
-    doc(harness).splats().positions.clone()
+    doc(harness).splats().positions.to_vec()
 }
 
 fn axes(harness: &mut Harness<'_, GausswerkApp>) -> glam::Quat {

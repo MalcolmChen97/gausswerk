@@ -36,8 +36,15 @@ pub fn transformed_box(m: Mat4, min: Vec3, max: Vec3) -> (Vec3, Vec3) {
 
 /// Center and radius of the 2nd–98th percentile box of `points` on each axis.
 /// Splat scenes often have far-away floaters that would make a plain AABB useless.
-pub fn robust_bounds(points: &[[f32; 3]]) -> Option<(Vec3, f32)> {
-    if points.is_empty() {
+///
+/// Takes a slice, a `Vec` or a cloud's column by reference: anything that
+/// gives its points one by one, in any number of passes (`Clone`), and knows
+/// how many there are.
+pub fn robust_bounds<'a>(
+    points: impl IntoIterator<Item = &'a [f32; 3], IntoIter: ExactSizeIterator + Clone>,
+) -> Option<(Vec3, f32)> {
+    let points = points.into_iter();
+    if points.len() == 0 {
         return None;
     }
     // A strided sample is plenty for percentiles and keeps this fast.
@@ -46,7 +53,7 @@ pub fn robust_bounds(points: &[[f32; 3]]) -> Option<(Vec3, f32)> {
     let mut hi = [0.0; 3];
     for axis in 0..3 {
         let mut values: Vec<f32> = points
-            .iter()
+            .clone()
             .step_by(step)
             .map(|p| p[axis])
             .filter(|v| v.is_finite())

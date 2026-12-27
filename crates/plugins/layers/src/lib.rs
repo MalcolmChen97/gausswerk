@@ -386,7 +386,7 @@ impl LayersPanel {
 
     /// The highest SH band the document stores, for every splat.
     fn stored_band(ctx: &EditorContext<'_>) -> u8 {
-        let per = ctx.document().splats().sh_rest_count / 3;
+        let per = ctx.document().splats().sh_rest_count() / 3;
         (0..=sh_bands::MAX_BAND)
             .rev()
             .find(|&b| sh_bands::coefficients(b) <= per)

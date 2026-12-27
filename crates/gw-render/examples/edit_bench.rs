@@ -36,7 +36,7 @@ fn main() {
     println!(
         "{label}: {} splats, SH rest {}, {} of arrays, {repeats} runs each",
         cloud.len(),
-        cloud.sh_rest_count,
+        cloud.sh_rest_count(),
         mb(bytes_of(cloud)),
     );
 
@@ -361,7 +361,7 @@ fn median(mut times: Vec<f64>) -> f64 {
 }
 
 fn bytes_of(cloud: &SplatCloud) -> usize {
-    let floats = 14 + cloud.sh_rest_count + usize::from(cloud.filter_3d.is_some());
+    let floats = 14 + cloud.sh_rest_count() + usize::from(cloud.filter_3d.is_some());
     cloud.len() * floats * 4
 }
 

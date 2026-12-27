@@ -215,7 +215,7 @@ fn pack_range(
     sh_degree: u32,
 ) {
     let halves = sh_words(sh_degree) as usize * 2;
-    let rest_per_channel = cloud.sh_rest_count / 3;
+    let rest_per_channel = cloud.sh_rest_count() / 3;
     let coeffs = ((sh_degree + 1) * (sh_degree + 1)) as usize;
     for (j, (center, cov)) in centers.iter_mut().zip(covs.iter_mut()).enumerate() {
         let i = start + j;
@@ -225,7 +225,7 @@ fn pack_range(
         *cov = covariance(&drawn);
 
         let out = &mut sh[j * halves..][..coeffs * 3];
-        let rest = &cloud.sh_rest[i * cloud.sh_rest_count..][..cloud.sh_rest_count];
+        let rest = cloud.sh_rest.row(i);
         for c in 0..3 {
             out[c] = half::f16::from_f32(0.5 + SH_C0 * cloud.sh_dc[i][c]).to_bits();
             for k in 1..coeffs {
@@ -266,8 +266,8 @@ impl SplatRenderer {
                 max_splats,
             });
         }
-        let sh_degree = sh_degree_for(device, cloud.sh_rest_count, n);
-        let mut splats = self.allocate(device, n as u32, cloud.sh_rest_count, sh_degree);
+        let sh_degree = sh_degree_for(device, cloud.sh_rest_count(), n);
+        let mut splats = self.allocate(device, n as u32, cloud.sh_rest_count(), sh_degree);
         splats.set_count(n as u32);
         splats.write_splats(queue, cloud, &[0..n]);
         Ok(splats)
@@ -289,7 +289,7 @@ impl SplatRenderer {
         cloud: &SplatCloud,
     ) -> Result<bool, UploadError> {
         let n = cloud.len();
-        if cloud.sh_rest_count != splats.sh_rest_count {
+        if cloud.sh_rest_count() != splats.sh_rest_count {
             *splats = self.upload(device, queue, cloud)?;
             return Ok(true);
         }
@@ -306,7 +306,7 @@ impl SplatRenderer {
         }
         // Headroom, so pasting again doesn't reallocate again right away.
         let capacity = (n + n / 4).min(max_splats);
-        let sh_degree = sh_degree_for(device, cloud.sh_rest_count, capacity);
+        let sh_degree = sh_degree_for(device, cloud.sh_rest_count(), capacity);
         if sh_degree != splats.sh_degree {
             // Bigger buffers would need fewer SH degrees: start over at the
             // exact size instead.
@@ -322,7 +322,7 @@ impl SplatRenderer {
         // web the waits are no-ops and the browser frees them itself.)
         splats.free_working_buffers();
         let _ = device.poll(wgpu::PollType::wait_indefinitely());
-        let mut grown = self.allocate(device, capacity as u32, cloud.sh_rest_count, sh_degree);
+        let mut grown = self.allocate(device, capacity as u32, cloud.sh_rest_count(), sh_degree);
         let old = u64::from(splats.count);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("grow splat buffers"),

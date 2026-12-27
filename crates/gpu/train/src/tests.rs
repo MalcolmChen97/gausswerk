@@ -274,12 +274,13 @@ fn the_sh_degree_is_kept_and_faint_splats_dropped() {
     let mut cloud = grid();
     cloud.opacities[1] = gw_core::encoding::logit(0.001);
     let (back, kept) = to_cloud(&to_params(&cloud), 3);
-    assert_eq!(back.sh_rest_count, 9);
+    assert_eq!(back.sh_rest_count(), 9);
     assert_eq!(back.len(), cloud.len() - 1);
     assert_eq!(&kept[..3], &[0, 2, 3]);
     // Channel-major, as the cloud's: red's first three past the DC.
-    assert_eq!(back.sh_rest[..3], cloud.sh_rest[..3]);
-    assert_eq!(back.sh_rest[3..6], cloud.sh_rest[15..18]);
+    let (row, own) = (back.sh_rest.row(0), cloud.sh_rest.row(0));
+    assert_eq!(row[..3], own[..3]);
+    assert_eq!(row[3..6], own[15..18]);
 }
 
 #[test]

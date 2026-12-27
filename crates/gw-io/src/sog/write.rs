@@ -156,8 +156,8 @@ pub fn write_sog(
 
     // Scales and colors: one 256-entry codebook for all three axes or
     // channels each.
-    let (scale_codebook, scale_labels) = quantize_1d(cloud.scales.as_flattened());
-    let (color_codebook, color_labels) = quantize_1d(cloud.sh_dc.as_flattened());
+    let (scale_codebook, scale_labels) = quantize_1d(cloud.scales.to_vec().as_flattened());
+    let (color_codebook, color_labels) = quantize_1d(cloud.sh_dc.to_vec().as_flattened());
     let mut scales = Image::new("scales.webp", width, height);
     let mut sh0 = Image::new("sh0.webp", width, height);
     for (t, &i) in order.iter().enumerate() {
@@ -172,7 +172,7 @@ pub fn write_sog(
 
     // Higher-order SH: a palette of coefficient sets, each splat's index into
     // it, and a codebook for the palette's values.
-    let per_channel = cloud.sh_rest_count / 3;
+    let per_channel = cloud.sh_rest_count() / 3;
     let bands = SH_COEFFICIENTS
         .iter()
         .rposition(|&c| c <= per_channel)
@@ -183,7 +183,8 @@ pub fn write_sog(
         let dim = coefficients * 3;
         // The first `coefficients` of each channel, channel-major.
         let mut points = Vec::with_capacity(n * dim);
-        for rest in cloud.sh_rest.chunks_exact(cloud.sh_rest_count) {
+        for i in 0..n {
+            let rest = cloud.sh_rest.row(i);
             for c in 0..3 {
                 points.extend_from_slice(&rest[c * per_channel..c * per_channel + coefficients]);
             }

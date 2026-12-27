@@ -937,13 +937,12 @@ fn paint_previews_what_it_makes_on_relit_splats_with_sh() {
     // The grid with a view-dependent color that varies along it, relit by
     // a sun: the preview has to paint the base color the light falls on.
     let mut cloud = grid_cloud();
-    cloud.sh_rest_count = 9;
-    cloud.sh_rest = (0..cloud.len())
-        .flat_map(|i| {
-            let t = (i % 7) as f32 / 7.0;
-            [0.3 * t, -0.2, 0.1, 0.0, 0.2 * t, -0.1, 0.15, 0.0, -0.2 * t]
-        })
-        .collect();
+    cloud.set_sh_rest_count(9);
+    for i in 0..cloud.len() {
+        let t = (i % 7) as f32 / 7.0;
+        let row = [0.3 * t, -0.2, 0.1, 0.0, 0.2 * t, -0.1, 0.15, 0.0, -0.2 * t];
+        cloud.sh_rest.row_mut(i).copy_from_slice(&row);
+    }
     let mut harness = or_skip!(harness_with(cloud));
     light(harness.state_mut(), |lighting| {
         lighting.relight = true;

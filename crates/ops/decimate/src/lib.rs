@@ -611,7 +611,7 @@ pub fn decimate_cloud(
     let mut command = DecimateSource::of_cloud(&cloud).decimate_in(settings, progress)?;
     command.average_sh_rest(&cloud);
     cloud
-        .slices_mut()
+        .columns_mut()
         .set_subset(&command.reps, &command.merged);
     let mut merged_away = vec![false; cloud.len()];
     for group in command.groups() {
@@ -665,15 +665,12 @@ impl DecimateSplats {
 
     /// Averages the groups' view-dependent SH coefficients into `merged`.
     fn average_sh_rest(&mut self, splats: &SplatCloud) {
-        let n = splats.sh_rest_count;
-        let rest = splats.sh_rest_means(&self.members, &self.weights, &self.offsets);
-        self.merged.sh_rest = rest;
-        self.merged.sh_rest_count = n;
+        self.merged.sh_rest = splats.sh_rest_means(&self.members, &self.weights, &self.offsets);
         // The merged shape already includes the filter.
         self.merged.filter_3d = splats
             .filter_3d
             .as_ref()
-            .map(|_| vec![0.0; self.reps.len()]);
+            .map(|_| vec![0.0; self.reps.len()].into());
     }
 }
 

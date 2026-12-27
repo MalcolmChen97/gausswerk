@@ -4,6 +4,7 @@
 use rayon::prelude::*;
 
 use crate::cloud::SplatsMut;
+use crate::column::{Column, ColumnMut};
 use crate::edit::ensure;
 use crate::{Command, Document, EditError, SplatCloud, convert_sh_rest};
 
@@ -80,7 +81,7 @@ impl SetSplats {
                 *q = q.map(|c| c / length);
             }
         }
-        let n = doc.splats().sh_rest_count;
+        let n = doc.splats().sh_rest_count();
         // Most edits name each splat once, in order, all of them taken:
         // their values are already in place.
         let in_order = splats.par_windows(2).all(|w| w[0] < w[1])
@@ -158,13 +159,13 @@ impl SplatValues {
     fn read(cloud: &SplatCloud, indices: &[u32], kinds: &SplatValues) -> SplatValues {
         fn pick<T: Copy + Send + Sync>(
             of: &Option<Vec<T>>,
-            from: &[T],
+            from: &Column<T>,
             indices: &[u32],
         ) -> Option<Vec<T>> {
             of.as_ref()
                 .map(|_| indices.par_iter().map(|&i| from[i as usize]).collect())
         }
-        let n = cloud.sh_rest_count;
+        let n = cloud.sh_rest_count();
         SplatValues {
             positions: pick(&kinds.positions, &cloud.positions, indices),
             scales: pick(&kinds.scales, &cloud.scales, indices),
@@ -174,7 +175,7 @@ impl SplatValues {
             sh_rest: kinds.sh_rest.as_ref().map(|_| {
                 indices
                     .par_iter()
-                    .flat_map_iter(|&i| &cloud.sh_rest[i as usize * n..(i as usize + 1) * n])
+                    .flat_map_iter(|&i| cloud.sh_rest.row(i as usize))
                     .copied()
                     .collect()
             }),
@@ -207,8 +208,8 @@ impl SplatValues {
     }
 
     /// Writes its rows into `splats`' splats `indices`, a row each.
-    fn write(&self, splats: SplatsMut<'_>, indices: &[u32]) {
-        fn put<T: Copy>(list: &Option<Vec<T>>, to: &mut [T], indices: &[u32]) {
+    fn write(&self, mut splats: SplatsMut<'_>, indices: &[u32]) {
+        fn put<T: Copy>(list: &Option<Vec<T>>, mut to: ColumnMut<'_, T>, indices: &[u32]) {
             if let Some(list) = list {
                 for (&i, v) in indices.iter().zip(list) {
                     to[i as usize] = *v;
@@ -221,11 +222,11 @@ impl SplatValues {
         put(&self.opacities, splats.opacities, indices);
         put(&self.sh_dc, splats.sh_dc, indices);
         if let Some(rest) = &self.sh_rest {
-            let n = splats.sh_rest_count;
+            let n = splats.sh_rest.width();
             assert_eq!(self.sh_rest_count, n, "SH layout changed");
             for (&i, row) in indices.iter().zip(rest.chunks_exact(n.max(1))) {
                 let i = i as usize;
-                splats.sh_rest[i * n..(i + 1) * n].copy_from_slice(&row[..n]);
+                splats.sh_rest.row_mut(i).copy_from_slice(&row[..n]);
             }
         }
     }

@@ -289,23 +289,23 @@ fn sh_rest(
     palette: usize,
     value: impl Fn(u8) -> f32,
 ) {
+    let mut rest = vec![0.0; coefficients * 3];
     for i in 0..count {
         let [r, g, _, _] = labels.pixel(i);
         let label = r as usize | (g as usize) << 8;
         let (row, column) = (label / PALETTE_ROW, label % PALETTE_ROW * coefficients);
-        let start = cloud.sh_rest.len();
-        cloud.sh_rest.resize(start + coefficients * 3, 0.0);
         if label >= palette || row >= centroids.height || column + coefficients > centroids.width {
+            cloud.sh_rest.extend(std::iter::repeat_n(0.0, rest.len()));
             continue;
         }
         // Channel-major, as in PLY: all red coefficients, then green, then blue.
-        let rest = &mut cloud.sh_rest[start..];
         for j in 0..coefficients {
             let p = centroids.pixel(row * centroids.width + column + j);
             for c in 0..3 {
                 rest[c * coefficients + j] = value(p[c]);
             }
         }
+        cloud.sh_rest.extend_from_slice(&rest);
     }
 }
 
@@ -521,11 +521,11 @@ mod tests {
         assert_eq!(cloud.scales[0], [-4.5, codebook[100], codebook[200]]);
         assert_eq!(cloud.sh_dc[0], [codebook[100], codebook[150], -4.5]);
         assert!(cloud.opacities[0] > 10.0 && cloud.opacities[1] < -10.0);
-        assert_eq!(cloud.sh_rest_count, 9);
+        assert_eq!(cloud.sh_rest_count(), 9);
         // Channel-major: red coefficients 0..3, then green, then blue.
         let expected = [10, 11, 12, 20, 21, 22, 30, 31, 32].map(|i| codebook[i]);
-        assert_eq!(&cloud.sh_rest[..9], &expected);
-        assert_eq!(&cloud.sh_rest[9..], &[codebook[0]; 9]);
+        assert_eq!(cloud.sh_rest.row(0), expected);
+        assert_eq!(cloud.sh_rest.row(1), [codebook[0]; 9]);
     }
 
     #[test]
@@ -553,7 +553,7 @@ mod tests {
         assert_eq!(cloud.scales[0], [0.0, -10.0, -10.0]);
         assert_eq!(cloud.sh_dc[0], [1.0, 0.0, 0.0]);
         assert_eq!(cloud.opacities[0], 5.0);
-        assert_eq!(cloud.sh_rest, vec![1.0; 9]);
+        assert_eq!(cloud.sh_rest.row(0), [1.0; 9]);
     }
 
     fn test_cloud(n: usize, sh_rest_count: usize) -> SplatCloud {
@@ -586,7 +586,7 @@ mod tests {
         assert!(is_sog(&bytes));
         let (back, antialiased) = read_sog(&bytes).unwrap();
         assert!(antialiased);
-        assert_eq!((back.len(), back.sh_rest_count), (cloud.len(), 45));
+        assert_eq!((back.len(), back.sh_rest_count()), (cloud.len(), 45));
         // The writer puts splats in Morton order.
         let order = cloud.morton_order();
         let (a, b) = (&cloud, &back);
@@ -606,7 +606,7 @@ mod tests {
             let dot: f32 = (0..4).map(|k| a.rotations[i][k] * b.rotations[t][k]).sum();
             assert!(dot.abs() > 0.999, "rotation {i}");
             for k in 0..45 {
-                let (x, y) = (a.sh_rest[i * 45 + k], b.sh_rest[t * 45 + k]);
+                let (x, y) = (a.sh_rest.row(i)[k], b.sh_rest.row(t)[k]);
                 assert!((x - y).abs() < 0.005, "sh {i}/{k}: {x} vs {y}");
             }
         }
@@ -620,7 +620,7 @@ mod tests {
             write_sog(&cloud, false, &mut bytes).unwrap();
             let (back, antialiased) = read_sog(&bytes).unwrap();
             assert!(!antialiased);
-            assert_eq!((back.len(), back.sh_rest_count), (n, 0));
+            assert_eq!((back.len(), back.sh_rest_count()), (n, 0));
         }
     }
 }

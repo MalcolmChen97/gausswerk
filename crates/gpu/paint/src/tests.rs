@@ -464,7 +464,7 @@ fn a_stamping_strokes_cells_come_back_with_its_hits() {
 /// The Paint plugin's Blend sums of `cloud` (every splat) in cells `cell`
 /// wide, blurred, for every cell within the blur's reach of a splat.
 fn blurred_sums(cloud: &SplatCloud, cell: f32) -> HashMap<IVec3, Vec<f32>> {
-    let n = cloud.sh_rest_count;
+    let n = cloud.sh_rest_count();
     let width = 4 + n;
     let mut sums: HashMap<IVec3, Vec<f32>> = Default::default();
     for i in 0..cloud.len() {
@@ -472,9 +472,7 @@ fn blurred_sums(cloud: &SplatCloud, cell: f32) -> HashMap<IVec3, Vec<f32>> {
         let sum = sums.entry(key).or_insert_with(|| vec![0.0; width]);
         let alpha = sigmoid(cloud.opacities[i]);
         sum[0] += alpha;
-        let values = cloud.sh_dc[i]
-            .iter()
-            .chain(&cloud.sh_rest[i * n..(i + 1) * n]);
+        let values = cloud.sh_dc[i].iter().chain(cloud.sh_rest.row(i));
         for (s, v) in sum[1..].iter_mut().zip(values) {
             *s += alpha * v;
         }

@@ -180,7 +180,7 @@ impl Host for State {
     }
 
     fn set_splats(&mut self, indices: Vec<u32>, values: Splats, label: String) -> HostResult {
-        let sh = with_document(|doc| doc.splats().sh_rest_count)?;
+        let sh = with_document(|doc| doc.splats().sh_rest_count())?;
         let len = self.edit.splats()?;
         let edit = checked(values, indices.len(), sh, false).map(|values| {
             let (splats, values) = rows_within(indices, values, len);

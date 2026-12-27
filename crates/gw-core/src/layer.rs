@@ -200,7 +200,7 @@ impl Layer {
 
 /// Bakes a color matrix and opacity factor into the splats at `indices`.
 pub(crate) fn bake_color(cloud: &mut SplatsMut<'_>, indices: &[u32], color: Mat3, opacity: f32) {
-    let n = cloud.sh_rest_count;
+    let n = cloud.sh_rest_count();
     let per_channel = n / 3;
     let gray = Vec3::splat(0.5);
     for &i in indices {
@@ -209,7 +209,7 @@ pub(crate) fn bake_color(cloud: &mut SplatsMut<'_>, indices: &[u32], color: Mat3
         // and every higher coefficient (an RGB triple) simply gets M.
         let base = gray + Vec3::from(cloud.sh_dc[i]) * SH_C0;
         cloud.sh_dc[i] = ((color * base - gray) / SH_C0).into();
-        let rest = &mut cloud.sh_rest[i * n..(i + 1) * n];
+        let rest = cloud.sh_rest.row_mut(i);
         for k in 0..per_channel {
             let v = Vec3::new(rest[k], rest[per_channel + k], rest[2 * per_channel + k]);
             let v = color * v;
@@ -239,14 +239,14 @@ pub fn extract_world(doc: &Snapshot, indices: &[u32]) -> SplatCloud {
         }
         if layer.adjust != ColorAdjust::IDENTITY {
             bake_color(
-                &mut out.slices_mut(),
+                &mut out.columns_mut(),
                 &members,
                 layer.adjust.matrix(),
                 layer.adjust.opacity,
             );
         }
         if layer.transform != Trs::IDENTITY {
-            transform_splats(&mut out.slices_mut(), &members, layer.transform.matrix());
+            transform_splats(&mut out.columns_mut(), &members, layer.transform.matrix());
         }
     }
     out
@@ -342,7 +342,7 @@ pub fn export_splats(doc: &Document, root: Mat4) -> Vec<PlacedSplats> {
         if layer.adjust != ColorAdjust::IDENTITY {
             let all: Vec<u32> = (0..cloud.len() as u32).collect();
             bake_color(
-                &mut cloud.slices_mut(),
+                &mut cloud.columns_mut(),
                 &all,
                 layer.adjust.matrix(),
                 layer.adjust.opacity,

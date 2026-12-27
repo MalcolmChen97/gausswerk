@@ -264,14 +264,14 @@ pub fn write_spz(
     out: &mut impl Write,
 ) -> Result<(), IoError> {
     let n = cloud.len();
-    let degree: u8 = match cloud.sh_rest_count / 3 {
+    let degree: u8 = match cloud.sh_rest_count() / 3 {
         15.. => 3,
         8.. => 2,
         3.. => 1,
         _ => 0,
     };
     let dim = sh_dim(degree);
-    let per_channel = cloud.sh_rest_count / 3;
+    let per_channel = cloud.sh_rest_count() / 3;
     // 12 fractional bits (1/4096 units) unless the scene needs more range.
     let extent = cloud
         .positions
@@ -310,7 +310,7 @@ pub fn write_spz(
         buf.extend(pack_quat_smallest_three(Quat::from_xyzw(x, y, z, w)));
     }
     for i in 0..n {
-        let rest = &cloud.sh_rest[i * cloud.sh_rest_count..(i + 1) * cloud.sh_rest_count];
+        let rest = cloud.sh_rest.row(i);
         for j in 0..dim {
             for c in 0..3 {
                 buf.push(byte(rest[c * per_channel + j] * 128.0 + 128.0));
@@ -359,7 +359,7 @@ mod tests {
         let (back, antialiased) = read_spz(&bytes).unwrap();
         assert!(antialiased);
         assert_eq!(back.len(), 2);
-        assert_eq!(back.sh_rest_count, 9);
+        assert_eq!(back.sh_rest_count(), 9);
         for i in 0..2 {
             for k in 0..3 {
                 assert!((back.positions[i][k] - cloud.positions[i][k]).abs() < 1e-3);
@@ -372,7 +372,7 @@ mod tests {
             let dot = w * w0 + x * x0 + y * y0 + z * z0;
             assert!(dot.abs() > 0.999, "rotation {i}");
             for k in 0..9 {
-                assert!((back.sh_rest[i * 9 + k] - cloud.sh_rest[i * 9 + k]).abs() < 0.01);
+                assert!((back.sh_rest.row(i)[k] - cloud.sh_rest.row(i)[k]).abs() < 0.01);
             }
         }
     }

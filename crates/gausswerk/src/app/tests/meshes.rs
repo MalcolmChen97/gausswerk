@@ -329,7 +329,7 @@ fn mesh_layers_bake_into_splats() {
     // 2.4 × 2.4 at 0.02 apart.
     let n = d.splats().len();
     assert!((n as f32 / 14_400.0 - 1.0).abs() < 0.02, "{n}");
-    assert_eq!(d.splats().sh_rest_count, 45);
+    assert_eq!(d.splats().sh_rest_count(), 45);
     let status = harness.state().toasts.status.clone();
     assert!(
         status.starts_with("Baked")
@@ -371,7 +371,7 @@ fn mesh_layers_bake_into_splats() {
     let d = doc(&harness);
     assert_eq!(d.layers().len(), 2);
     assert_eq!(d.splats().len(), 3_000);
-    assert_eq!(d.splats().sh_rest_count, 45);
+    assert_eq!(d.splats().sh_rest_count(), 45);
     let status = harness.state().toasts.status.clone();
     let merged = format!(
         "{} splats, from",

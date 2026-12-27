@@ -49,7 +49,6 @@ impl Blend {
     /// their world positions.
     pub(crate) fn add_sources(&mut self, cloud: &SplatCloud, splats: &[(u32, Vec3)]) {
         let width = self.width();
-        let n = self.rest;
         let cell = self.cell;
         // Each run of splats in the same cell summed first, in parallel,
         // then added to the cell's sums once. Splats come in index order,
@@ -72,7 +71,7 @@ impl Blend {
                     for (s, c) in run[1..4].iter_mut().zip(cloud.sh_dc[i]) {
                         *s += alpha * c;
                     }
-                    for (s, c) in run[4..].iter_mut().zip(&cloud.sh_rest[i * n..(i + 1) * n]) {
+                    for (s, c) in run[4..].iter_mut().zip(cloud.sh_rest.row(i)) {
                         *s += alpha * c;
                     }
                 }

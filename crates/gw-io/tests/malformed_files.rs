@@ -250,7 +250,7 @@ fn cloud() -> SplatCloud {
             .sh_rest
             .extend((0..9).map(|k| (k as f32 - 4.0) * 0.05 * t));
     }
-    cloud.filter_3d = Some(vec![0.01; n]);
+    cloud.filter_3d = Some(vec![0.01; n].into());
     cloud
 }
 
@@ -305,7 +305,8 @@ fn ksplat_file() -> Vec<u8> {
     let cloud = cloud();
     let n = cloud.len();
     let bucket = 24;
-    let buckets: Vec<&[[f32; 3]]> = cloud.positions.chunks(bucket).collect();
+    let positions = cloud.positions.to_vec();
+    let buckets: Vec<&[[f32; 3]]> = positions.chunks(bucket).collect();
     let mut out = vec![0u8; 4096 + 1024];
     let put =
         |out: &mut Vec<u8>, at: usize, v: u32| out[at..at + 4].copy_from_slice(&v.to_le_bytes());
@@ -351,7 +352,7 @@ fn ksplat_file() -> Vec<u8> {
         }
         out.extend([200, 100, 50, 128]);
         for k in 0..9 {
-            out.extend(half(cloud.sh_rest[i * 9 + k]));
+            out.extend(half(cloud.sh_rest.row(i)[k]));
         }
     }
     out

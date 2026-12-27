@@ -269,12 +269,12 @@ impl<'a> Compressed<'a> {
                         *value = unpack_sh(sh.bytes::<1>(i, k)[0]);
                     }
                 }
-                if rest.len() == cloud.sh_rest_count {
+                if rest.len() == cloud.sh_rest_count() {
                     cloud.sh_rest.extend_from_slice(&rest);
                 } else {
                     cloud
                         .sh_rest
-                        .extend(convert_sh_rest(&rest, cloud.sh_rest_count));
+                        .extend(convert_sh_rest(&rest, cloud.sh_rest_count()));
                 }
                 if let Some(filter) = cloud.filter_3d.as_mut() {
                     filter.push(0.0);
@@ -448,7 +448,7 @@ fn written_sh_count(cloud: &SplatCloud) -> usize {
     SH_COUNTS
         .into_iter()
         .rev()
-        .find(|&n| n <= cloud.sh_rest_count)
+        .find(|&n| n <= cloud.sh_rest_count())
         .unwrap_or(0)
 }
 
@@ -548,13 +548,12 @@ pub fn write_compressed_ply(
     }
 
     if sh_count > 0 {
-        let have = cloud.sh_rest_count;
         let mut block = Vec::with_capacity(CHUNK * sh_count);
         for chunk in &chunks {
             block.clear();
             for &i in *chunk {
                 let i = i as usize;
-                let rest = &cloud.sh_rest[i * have..(i + 1) * have];
+                let rest = cloud.sh_rest.row(i);
                 block.extend(convert_sh_rest(rest, sh_count).map(pack_sh));
             }
             out.write_all(&block)?;
@@ -639,8 +638,8 @@ mod tests {
                 near(&color(cloud.sh_dc[i]), &color(back.sh_dc[j]), 3e-3),
                 "color {i}"
             );
-            let rest = |c: &SplatCloud, k: usize| c.sh_rest[k * 45..(k + 1) * 45].to_vec();
-            assert!(near(&rest(&cloud, i), &rest(&back, j), 0.02), "SH {i}");
+            let (want, got) = (cloud.sh_rest.row(i), back.sh_rest.row(j));
+            assert!(near(want, got, 0.02), "SH {i}");
         }
     }
 
@@ -695,14 +694,14 @@ mod tests {
         assert_eq!(cloud.sh_dc[0], [-0.5 / SH_C0; 3]);
         assert_eq!(cloud.sh_dc[1], [0.5 / SH_C0; 3]);
         assert!(cloud.opacities[1] > 10.0, "alpha 1 is opaque");
-        assert_eq!(&cloud.sh_rest[..9], &[-4.0; 9]);
-        assert_eq!(&cloud.sh_rest[9..], &[4.0; 9]);
+        assert_eq!(cloud.sh_rest.row(0), [-4.0; 9]);
+        assert_eq!(cloud.sh_rest.row(1), [4.0; 9]);
     }
 
     #[test]
     fn says_antialiased_and_bakes_the_3d_filter() {
         let mut cloud = cloud(3, 0);
-        cloud.filter_3d = Some(vec![0.05; 3]);
+        cloud.filter_3d = Some(vec![0.05; 3].into());
         let bytes = written(&cloud, true);
         let ply = SplatPly::parse(&bytes).unwrap();
         assert!(ply.antialiased() && !ply.has_filter_3d());
@@ -726,9 +725,9 @@ mod tests {
         assert_eq!(written_sh_count(&cloud(1, 9)), 9);
         assert_eq!(written_sh_count(&cloud(1, 72)), 45);
         let back = read_splat_ply(&written(&cloud(2, 72), false)).unwrap();
-        assert_eq!(back.sh_rest_count, 45);
+        assert_eq!(back.sh_rest_count(), 45);
         let none = read_splat_ply(&written(&cloud(2, 0), false)).unwrap();
-        assert_eq!(none.sh_rest_count, 0);
+        assert_eq!(none.sh_rest_count(), 0);
     }
 
     #[test]

@@ -119,7 +119,7 @@ fn add_layer((layer, content): (Layer, NewLayer)) -> Edit {
 
 fn transform_all(cloud: &mut SplatCloud, transform: Mat4) {
     let all: Vec<u32> = (0..cloud.len() as u32).collect();
-    transform_splats(&mut cloud.slices_mut(), &all, transform);
+    transform_splats(&mut cloud.columns_mut(), &all, transform);
 }
 
 /// `m` as a layer's transform, if it is one: `None` for a shear (a

@@ -99,7 +99,7 @@ impl PaintStroke {
         // A stroke that ended before its radius came takes it from all its hits.
         let radius = radius.or_else(|| self.blend_radius_from(hits, doc))?;
         let cloud = doc.splats();
-        let n = cloud.sh_rest_count;
+        let n = cloud.sh_rest_count();
         let sources = hit_splats(hits, doc);
         let brush = self.brush();
         let strength = self.paint.strength;
@@ -148,7 +148,7 @@ impl PaintStroke {
             .par_iter()
             .flat_map_iter(|&k| {
                 let i = targets[k].0 as usize;
-                let own = &cloud.sh_rest[i * n..(i + 1) * n];
+                let own = cloud.sh_rest.row(i);
                 let average = &averages[k * stride + 3..(k + 1) * stride];
                 let t = amounts[k];
                 own.iter().zip(average).map(move |(a, b)| a + (b - a) * t)

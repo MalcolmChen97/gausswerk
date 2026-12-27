@@ -774,7 +774,7 @@ fn mip_filtered_splats_are_dimmed_as_rendered() {
     cloud.append(&specks);
     let mut filter = vec![0.0; 20_000];
     filter.extend([0.05; 20_000]);
-    cloud.filter_3d = Some(filter);
+    cloud.filter_3d = Some(filter.into());
     let m = mesh(cloud, EmptySpace::Outside);
     let mean = m
         .colors

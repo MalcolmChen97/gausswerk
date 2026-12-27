@@ -2,7 +2,7 @@
 //! long as they should be, indices within the document's splats.
 
 use gw_plugin_api::glam::{Quat, Vec3};
-use gw_plugin_api::gw_core::{SplatCloud, SplatValues, StateChange as Change, Trs};
+use gw_plugin_api::gw_core::{Rows, SplatCloud, SplatValues, StateChange as Change, Trs};
 
 use crate::bindings::gausswerk::plugin::editing::StateChange;
 use crate::bindings::gausswerk::plugin::splat_io::Splats;
@@ -186,13 +186,12 @@ pub(crate) fn normalize(q: &mut [f32; 4]) -> Result<(), String> {
 /// The `n` splats of `values`, every value there.
 pub(super) fn into_cloud(values: SplatValues, n: usize) -> SplatCloud {
     SplatCloud {
-        positions: values.positions.unwrap_or_default(),
-        scales: values.scales.unwrap_or_default(),
-        rotations: values.rotations.unwrap_or_default(),
-        opacities: values.opacities.unwrap_or_default(),
-        sh_dc: values.sh_dc.unwrap_or_default(),
-        sh_rest: values.sh_rest.unwrap_or_default(),
-        sh_rest_count: values.sh_rest_count,
+        positions: values.positions.unwrap_or_default().into(),
+        scales: values.scales.unwrap_or_default().into(),
+        rotations: values.rotations.unwrap_or_default().into(),
+        opacities: values.opacities.unwrap_or_default().into(),
+        sh_dc: values.sh_dc.unwrap_or_default().into(),
+        sh_rest: Rows::from_vec(values.sh_rest_count, values.sh_rest.unwrap_or_default()),
         ..SplatCloud::with_capacity(n, 0)
     }
 }

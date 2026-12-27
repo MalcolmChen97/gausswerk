@@ -69,7 +69,7 @@ impl LightTask {
             phase: LightPhase::Waiting,
             frame,
             layers,
-            sh_rest_count: doc.splats().sh_rest_count,
+            sh_rest_count: doc.splats().sh_rest_count(),
         })
     }
 

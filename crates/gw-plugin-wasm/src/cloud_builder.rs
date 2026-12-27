@@ -66,10 +66,10 @@ impl CloudBuilder {
         let cloud = self
             .cloud
             .get_or_insert_with(|| SplatCloud::with_capacity(0, sh));
-        if cloud.sh_rest_count != sh {
+        if cloud.sh_rest_count() != sh {
             return Err(format!(
                 "{sh} higher SH coefficients per splat, after {}",
-                cloud.sh_rest_count
+                cloud.sh_rest_count()
             ));
         }
         self.held.take(n * (BASE_VALUES + sh) * size_of::<f32>())?;

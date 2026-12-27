@@ -51,16 +51,15 @@ impl MergeSplats {
             .map(|&o| splats[o as usize])
             .collect();
         let cloud = doc.splats();
-        if merged.sh_rest_count != cloud.sh_rest_count {
+        if merged.sh_rest_count() != cloud.sh_rest_count() {
             merged.sh_rest = cloud.sh_rest_means(&splats, weights, &offsets);
-            merged.sh_rest_count = cloud.sh_rest_count;
         }
         // The merged shape includes the filter, unless it says otherwise.
         merged.filter_3d = cloud.filter_3d.as_ref().map(|_| {
             merged
                 .filter_3d
                 .take()
-                .unwrap_or_else(|| vec![0.0; kept.len()])
+                .unwrap_or_else(|| vec![0.0; kept.len()].into())
         });
         let states = doc.states();
         let before_states = others(&splats, &offsets)
@@ -119,7 +118,7 @@ fn consistent(cloud: &SplatCloud) -> bool {
     ]
     .iter()
     .all(|&l| l == n)
-        && cloud.sh_rest.len() == n * cloud.sh_rest_count
+        && cloud.sh_rest.value_count() == n * cloud.sh_rest_count()
         && cloud.filter_3d.as_ref().is_none_or(|f| f.len() == n)
 }
 

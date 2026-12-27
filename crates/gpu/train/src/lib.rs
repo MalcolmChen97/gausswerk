@@ -283,7 +283,7 @@ fn sizes(cloud: &SplatCloud) -> Vec<f32> {
 
 /// `cloud` as [`PARAMS`] floats a splat. SH beyond what it has are zero.
 fn to_params(cloud: &SplatCloud) -> Vec<f32> {
-    let rest = cloud.sh_rest_count / 3;
+    let rest = cloud.sh_rest_count() / 3;
     let mut params = vec![0.0f32; cloud.len() * PARAMS];
     params
         .par_chunks_mut(PARAMS)
@@ -294,7 +294,7 @@ fn to_params(cloud: &SplatCloud) -> Vec<f32> {
             p[ROTATION..ROTATION + 4].copy_from_slice(&cloud.rotations[i]);
             p[OPACITY] = cloud.opacities[i];
             p[SH..SH + 3].copy_from_slice(&cloud.sh_dc[i]);
-            let own = &cloud.sh_rest[i * cloud.sh_rest_count..(i + 1) * cloud.sh_rest_count];
+            let own = cloud.sh_rest.row(i);
             for k in 1..COEFFICIENTS.min(rest + 1) {
                 for c in 0..3 {
                     // The cloud's are channel-major.
@@ -308,7 +308,7 @@ fn to_params(cloud: &SplatCloud) -> Vec<f32> {
 /// SH coefficients per channel besides the DC that `cloud`'s splats have,
 /// as many as training keeps.
 fn rest_of(cloud: &SplatCloud) -> usize {
-    (cloud.sh_rest_count / 3).min(COEFFICIENTS - 1)
+    (cloud.sh_rest_count() / 3).min(COEFFICIENTS - 1)
 }
 
 /// Splats made of [`PARAMS`] floats each, with `rest` SH coefficients per

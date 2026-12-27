@@ -715,8 +715,10 @@ fn a_sandboxed_plugins_job_softens_view_dependent_color_in_the_app() {
     };
     let mut cloud = grid_cloud();
     cloud.set_sh_rest_count(9);
-    for (k, v) in cloud.sh_rest.iter_mut().enumerate() {
-        *v = (k % 9) as f32 * 0.1;
+    for i in 0..cloud.len() {
+        for (k, v) in cloud.sh_rest.row_mut(i).iter_mut().enumerate() {
+            *v = k as f32 * 0.1;
+        }
     }
     let before = cloud.sh_rest.clone();
     let mut harness = or_skip!(harness_with(cloud));
@@ -733,8 +735,8 @@ fn a_sandboxed_plugins_job_softens_view_dependent_color_in_the_app() {
     harness.step();
 
     assert_eq!(harness.state().toasts.status, "10,000 splats softened");
-    let halved: Vec<f32> = before.iter().map(|v| v * 0.5).collect();
-    assert_eq!(doc(&harness).splats().sh_rest, halved);
+    let softened = doc(&harness).splats().sh_rest.values();
+    assert!(softened.eq(before.values().map(|v| v * 0.5).collect::<Vec<_>>().iter()));
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).splats().sh_rest, before);

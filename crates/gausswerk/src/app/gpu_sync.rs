@@ -106,7 +106,7 @@ impl super::GausswerkApp {
         let Some(doc) = self.session.document() else {
             return;
         };
-        let stored = stored_degree(doc.splats().sh_rest_count);
+        let stored = stored_degree(doc.splats().sh_rest_count());
         let lost = (shown < stored).then(|| (doc.id(), shown));
         if lost.is_some() && lost != self.synced.warned {
             self.toasts.push(

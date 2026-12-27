@@ -142,7 +142,7 @@ impl HostCloud for State {
     }
 
     fn sh_rest_count(&mut self, _: Resource<Writing>) -> engine::Result<u32> {
-        with_cloud(|cloud| cloud.sh_rest_count as u32)
+        with_cloud(|cloud| cloud.sh_rest_count() as u32)
     }
 
     fn antialiased(&mut self, _: Resource<Writing>) -> engine::Result<bool> {
@@ -152,14 +152,13 @@ impl HostCloud for State {
     fn splats(&mut self, _: Resource<Writing>, start: u32, count: u32) -> engine::Result<Splats> {
         with_cloud(|cloud| {
             let span = span(start, count, cloud.len());
-            let sh = cloud.sh_rest_count;
             Splats {
-                positions: cloud.positions[span.clone()].as_flattened().to_vec(),
-                scales: cloud.scales[span.clone()].as_flattened().to_vec(),
-                rotations: cloud.rotations[span.clone()].as_flattened().to_vec(),
-                opacities: cloud.opacities[span.clone()].to_vec(),
-                colors: cloud.sh_dc[span.clone()].as_flattened().to_vec(),
-                sh_rest: cloud.sh_rest[span.start * sh..span.end * sh].to_vec(),
+                positions: cloud.positions.copy_of(span.clone()).into_flattened(),
+                scales: cloud.scales.copy_of(span.clone()).into_flattened(),
+                rotations: cloud.rotations.copy_of(span.clone()).into_flattened(),
+                opacities: cloud.opacities.copy_of(span.clone()),
+                colors: cloud.sh_dc.copy_of(span.clone()).into_flattened(),
+                sh_rest: cloud.sh_rest.copy_of(span),
             }
         })
     }

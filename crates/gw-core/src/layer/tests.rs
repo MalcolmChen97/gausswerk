@@ -21,7 +21,7 @@ fn added_splats_go_in_in_morton_order() {
     let mut doc = Document::new(cloud(2), "a");
     // Along x, from the far end back.
     let mut added = cloud(4);
-    added.positions.reverse();
+    added.positions = added.positions.iter().rev().copied().collect();
     let mut history = History::default();
     history.execute(
         &mut doc,
@@ -48,7 +48,7 @@ fn add_layer_hands_its_splats_to_the_document_and_back() {
         plain.sh_dc.push([0.1; 3]);
     }
     let mut filtered = cloud(3);
-    filtered.filter_3d = Some(vec![0.01, 0.02, 0.03]);
+    filtered.filter_3d = Some(vec![0.01, 0.02, 0.03].into());
 
     for (base, added) in [(filtered.clone(), plain.clone()), (plain, filtered)] {
         let mut doc = Document::new(base, "a");
@@ -63,7 +63,7 @@ fn add_layer_hands_its_splats_to_the_document_and_back() {
         add.revert(&mut doc);
         let back = &add.data;
         assert_eq!(back.positions, added.positions);
-        assert_eq!(back.sh_rest_count, added.sh_rest_count);
+        assert_eq!(back.sh_rest_count(), added.sh_rest_count());
         assert_eq!(back.sh_rest, added.sh_rest);
         assert_eq!(back.filter_3d, added.filter_3d);
     }

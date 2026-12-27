@@ -14,10 +14,10 @@ use super::*;
 /// unrelit: how far off it is from how it looked relit (the worst pixel
 /// and the mean, 0–255). `None` without a GPU.
 fn baked_scene_error(rest: usize) -> Option<(u8, f32)> {
-    let mut cloud = SplatCloud::with_capacity(0, rest);
+    let mut cloud = SplatCloud::default();
     splat_sheet(&mut cloud, 1, -2.0, [-6.0, 6.0], [-14.0, -2.0], 0.1);
     splat_sheet(&mut cloud, 1, -1.2, [-1.5, 1.5], [-8.5, -5.5], 0.05);
-    cloud.sh_rest = vec![0.0; cloud.len() * rest];
+    cloud.set_sh_rest_count(rest);
     for (i, dc) in cloud.sh_dc.iter_mut().enumerate() {
         *dc = [0.3, (i as f32 * 0.37).sin() * 0.3, -0.2];
     }
@@ -34,7 +34,7 @@ fn baked_scene_error(rest: usize) -> Option<(u8, f32)> {
         cloud.sh_dc[i] = [b[0], b[1], b[2]];
         for c in 0..3 {
             for k in 1..=per_channel {
-                cloud.sh_rest[i * rest + c * per_channel + k - 1] = b[3 * k + c];
+                cloud.sh_rest.row_mut(i)[c * per_channel + k - 1] = b[3 * k + c];
             }
         }
     }
@@ -141,7 +141,7 @@ fn baked_light_looks_as_relit() {
             cloud.sh_dc[0] = [baked[0], baked[1], baked[2]];
             for c in 0..3 {
                 for k in 1..16 {
-                    cloud.sh_rest[c * 15 + k - 1] = baked[3 * k + c];
+                    cloud.sh_rest.row_mut(0)[c * 15 + k - 1] = baked[3 * k + c];
                 }
             }
             let scene = Lighting::default();

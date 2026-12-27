@@ -149,11 +149,10 @@ fn a_sample_is_what_the_camera_sees_first() {
     // Two opaque splats on the view axis: red in front, green behind.
     let (red, green) = (Vec3::new(0.9, 0.1, 0.1), Vec3::new(0.1, 0.9, 0.1));
     let mut d = doc(&[green, red], &[[0.0; 3], [0.0; 3]]);
-    let splats = d.edit_splats(Touch::All).splats;
-    splats
-        .positions
-        .copy_from_slice(&[[0.0, 0.0, -10.0], [0.0, 0.0, -2.0]]);
-    splats.opacities.fill(6.0);
+    let mut splats = d.edit_splats(Touch::All).splats;
+    splats.positions[0] = [0.0, 0.0, -10.0];
+    splats.positions[1] = [0.0, 0.0, -2.0];
+    splats.opacities.iter_mut().for_each(|o| *o = 6.0);
     let seen = Sample::seen(&d, &[0, 1], Mat4::IDENTITY).unwrap();
     assert!(seen.color.abs_diff_eq(red, 0.01), "{}", seen.color);
     assert!(seen.position.z > -2.1);
@@ -171,7 +170,7 @@ fn histograms_count_splats_and_find_their_bulk() {
     // 1000 splats at heights 0..1, and one far away.
     let n = 1001;
     let mut d = doc(&vec![Vec3::splat(0.5); n], &vec![[0.0; 3]; n]);
-    let positions = d.edit_splats(Touch::All).splats.positions;
+    let mut positions = d.edit_splats(Touch::All).splats.positions;
     for (i, p) in positions.iter_mut().enumerate() {
         *p = [0.0, i as f32 / 1000.0, 0.0];
     }

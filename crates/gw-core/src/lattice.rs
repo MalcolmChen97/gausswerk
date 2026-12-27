@@ -469,7 +469,7 @@ mod tests {
             cloud.sh_rest.extend((0..9).map(|k| k as f32 * 0.1 - 0.4));
         }
         let mut expected = cloud.clone();
-        transform_splats(&mut expected.slices_mut(), &[0, 1], m);
+        transform_splats(&mut expected.columns_mut(), &[0, 1], m);
 
         let mut doc = Document::new(cloud, "t");
         let mut lattice = Lattice::around(
@@ -491,7 +491,7 @@ mod tests {
             assert!(s.abs_diff_eq(expected.scales[i].into(), 1e-3), "{s}");
         }
         // SH is rotated with a rounded rotation, so only roughly equal.
-        for (g, e) in got.sh_rest.iter().zip(&expected.sh_rest) {
+        for (g, e) in got.sh_rest.values().zip(expected.sh_rest.values()) {
             assert!((g - e).abs() < 0.02, "{g} vs {e}");
         }
     }

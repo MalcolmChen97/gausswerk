@@ -762,7 +762,7 @@ mod tests {
         cloud.rotations.push([0.0; 4]);
         cloud.opacities.push(0.0);
         cloud.sh_dc.push([0.0; 3]);
-        cloud.filter_3d = Some(vec![1.0]);
+        cloud.filter_3d = Some(vec![1.0].into());
         let sources = gather(&all_selected(cloud), Quat::IDENTITY);
         let Source { cov, alpha, .. } = &sources[0];
         // Both variances 1 + 1, and the opacity spread over √2³ the volume.

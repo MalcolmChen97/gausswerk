@@ -272,11 +272,11 @@ fn baked_colors_become_splats() {
     let style = SplatStyle::default();
     let cloud = to_cloud(&placement, &baked, &style);
     assert_eq!(cloud.len(), 3);
-    assert_eq!(cloud.sh_rest_count, 45);
+    assert_eq!(cloud.sh_rest_count(), 45);
     assert_eq!(cloud.positions[1], placement.samples[2].position.to_array());
     // DC from coefficient 0; rest channel-major: R1..R15, G1..G15, B1..B15.
     assert_eq!(cloud.sh_dc[1], [200.0, 201.0, 202.0]);
-    let rest = &cloud.sh_rest[45..90];
+    let rest = cloud.sh_rest.row(1);
     assert_eq!(rest[0], 203.0);
     assert_eq!(rest[1], 206.0);
     assert_eq!(rest[15], 204.0);

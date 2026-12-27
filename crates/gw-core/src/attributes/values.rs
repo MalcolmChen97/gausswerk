@@ -92,8 +92,7 @@ impl<'a> Evaluator<'a> {
         v[Attribute::Height.index()] = p.dot(self.references.up);
         v[Attribute::Distance.index()] = p.distance(self.references.center);
 
-        let n = cloud.sh_rest_count;
-        let rest = &cloud.sh_rest[i * n..(i + 1) * n];
+        let rest = cloud.sh_rest.row(i);
         v[Attribute::ViewDependence.index()] = view_dependence(rest.iter().copied(), layer.color);
         SplatValues(v)
     }

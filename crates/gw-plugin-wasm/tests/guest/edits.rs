@@ -141,15 +141,15 @@ fn a_plugin_deletes_recolors_and_adds_splats_with_undo() {
 
     // Splat 1 is white, 2 grey; both selected.
     doc.set_sh_rest_count(9);
-    doc.edit_splats(&[1]).splats.sh_rest_of(1).fill(0.5);
+    doc.edit_splats(&[1]).splats.sh_rest.row_mut(1).fill(0.5);
     doc.set_flags(&[1, 2], SplatState::SELECTED, true);
     let (done, _) = edit_in_app(&mut registry, "Grey Out Selection", &mut doc);
     assert_eq!(doc.splats().sh_dc[1], [0.0; 3]);
-    assert_eq!(doc.splats().sh_rest[9..18], [0.0; 9]);
+    assert_eq!(doc.splats().sh_rest.row(1), [0.0; 9]);
     assert_eq!(doc.splats().sh_dc[4], [0.0; 3], "the rest as they were");
     undo(done, &mut doc);
     assert_eq!(doc.splats().sh_dc[1], [1.8; 3]);
-    assert_eq!(doc.splats().sh_rest[9..18], [0.5; 9]);
+    assert_eq!(doc.splats().sh_rest.row(1), [0.5; 9]);
 
     let (done, _) = edit_in_app(&mut registry, "Add Axis Splats", &mut doc);
     assert_eq!(doc.splats().len(), SPLATS + 60);
@@ -158,11 +158,9 @@ fn a_plugin_deletes_recolors_and_adds_splats_with_undo() {
     assert_eq!(doc.active_layer(), 1);
     // The red row: along x, with red's coefficient up. Found by position,
     // since `AddLayer` puts the layer's splats in Morton order.
-    let red = SPLATS
-        + doc.splats().positions[SPLATS..]
-            .iter()
-            .position(|&p| p == [0.1, 0.0, 0.0])
-            .expect("a splat at x = 0.1");
+    let red = (SPLATS..doc.splats().len())
+        .find(|&i| doc.splats().positions[i] == [0.1, 0.0, 0.0])
+        .expect("a splat at x = 0.1");
     assert!(doc.splats().sh_dc[red][0] > 0.0 && doc.splats().sh_dc[red][1] < 0.0);
     undo(done, &mut doc);
     assert_eq!(doc.splats().len(), SPLATS);
@@ -193,7 +191,7 @@ fn a_plugin_makes_a_layer_from_a_sample_of_the_selection() {
     );
     assert_eq!(status, Some(said));
     assert_eq!(doc.layers()[1].name, "Beads");
-    let beads = &doc.splats().positions[SPLATS..];
+    let beads = doc.splats().positions.copy_of(SPLATS..doc.splats().len());
     assert_eq!(beads.len(), n);
     let selected = |p: &[f32; 3]| [1, 2].iter().any(|&i| doc.splats().positions[i] == *p);
     assert!(beads.iter().all(selected));
@@ -410,13 +408,13 @@ fn a_plugin_merges_splats() {
     let mut registry = Registry::default();
     registry.register(plugin);
     let mut doc = document();
-    let before = doc.splats().positions[1..3].to_vec();
+    let before = doc.splats().positions.copy_of(1..3);
     let (done, _) = edit_in_app(&mut registry, "Merge Two", &mut doc);
     let mid = (Vec3::from(before[0]) + Vec3::from(before[1])) / 2.0;
     assert_eq!(Vec3::from(doc.splats().positions[1]), mid);
     assert!(doc.states()[2].is_deleted());
     undo(done, &mut doc);
-    assert_eq!(&doc.splats().positions[1..3], &before[..]);
+    assert_eq!(doc.splats().positions.copy_of(1..3), before);
     assert!(!doc.states()[2].is_deleted());
 }
 
@@ -469,24 +467,21 @@ fn a_plugin_paints_bends_and_edits_sets_of_splats() {
 fn document_with_sh() -> Document {
     let mut doc = document();
     doc.set_sh_rest_count(9);
-    for (k, v) in doc
-        .edit_splats(Touch::All)
-        .splats
-        .sh_rest
-        .iter_mut()
-        .enumerate()
-    {
-        *v = k as f32;
+    let mut splats = doc.edit_splats(Touch::All).splats;
+    for i in 0..splats.len() {
+        for (k, v) in splats.sh_rest.row_mut(i).iter_mut().enumerate() {
+            *v = (i * 9 + k) as f32;
+        }
     }
     doc.set_flags(&[4, 5, 9], SplatState::SELECTED, true);
     doc
 }
 
 /// `sh_rest` of [`document_with_sh`] with the selected splats' halved.
-fn softened(sh_rest: &[f32]) -> Vec<f32> {
-    let mut out = sh_rest.to_vec();
+fn softened(sh_rest: &Rows<f32>) -> Rows<f32> {
+    let mut out = sh_rest.clone();
     for i in [4, 5, 9] {
-        out[i * 9..(i + 1) * 9].iter_mut().for_each(|v| *v *= 0.5);
+        out.row_mut(i).iter_mut().for_each(|v| *v *= 0.5);
     }
     out
 }

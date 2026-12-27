@@ -371,9 +371,9 @@ impl HostDocument for State {
     ) -> engine::Result<Vec<f32>> {
         with_document(|doc| {
             let positions = &doc.splats().positions;
-            positions[span(start, count, positions.len())]
-                .as_flattened()
-                .to_vec()
+            positions
+                .copy_of(span(start, count, positions.len()))
+                .into_flattened()
         })
     }
 
@@ -423,7 +423,7 @@ impl HostDocument for State {
     ) -> engine::Result<Vec<f32>> {
         with_document(|doc| {
             let opacities = &doc.splats().opacities;
-            opacities[span(start, count, opacities.len())].to_vec()
+            opacities.copy_of(span(start, count, opacities.len()))
         })
     }
 
@@ -435,7 +435,7 @@ impl HostDocument for State {
     ) -> engine::Result<Vec<f32>> {
         with_document(|doc| {
             let dc = &doc.splats().sh_dc;
-            dc[span(start, count, dc.len())].as_flattened().to_vec()
+            dc.copy_of(span(start, count, dc.len())).into_flattened()
         })
     }
 
@@ -512,9 +512,9 @@ impl HostDocument for State {
     ) -> engine::Result<Vec<f32>> {
         with_document(|doc| {
             let scales = &doc.splats().scales;
-            scales[span(start, count, scales.len())]
-                .as_flattened()
-                .to_vec()
+            scales
+                .copy_of(span(start, count, scales.len()))
+                .into_flattened()
         })
     }
 
@@ -526,14 +526,14 @@ impl HostDocument for State {
     ) -> engine::Result<Vec<f32>> {
         with_document(|doc| {
             let rotations = &doc.splats().rotations;
-            rotations[span(start, count, rotations.len())]
-                .as_flattened()
-                .to_vec()
+            rotations
+                .copy_of(span(start, count, rotations.len()))
+                .into_flattened()
         })
     }
 
     fn sh_rest_count(&mut self, _: Resource<LentDocument>) -> engine::Result<u32> {
-        with_document(|doc| doc.splats().sh_rest_count as u32)
+        with_document(|doc| doc.splats().sh_rest_count() as u32)
     }
 
     fn sh_rest(
@@ -547,15 +547,15 @@ impl HostDocument for State {
         }
         with_document(|doc| {
             let cloud = doc.splats();
-            let n = cloud.sh_rest_count;
+            let n = cloud.sh_rest_count();
             // A job's copy made without them keeps the count but no values
             // (see `job::snapshot`): there are none to read.
-            if cloud.sh_rest.len() != cloud.len() * n {
+            if cloud.sh_rest.value_count() != cloud.len() * n {
                 return Vec::new();
             }
             // Each splat's are together, as `set-splats` takes them.
             let span = span(start, count, cloud.len());
-            cloud.sh_rest[span.start * n..span.end * n].to_vec()
+            cloud.sh_rest.copy_of(span)
         })
     }
 

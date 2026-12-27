@@ -54,7 +54,7 @@ fn main() {
         "{path}: {} splats, {} shown, SH rest {}, {width}×{height}, SH ≤ {max_sh_degree}, mip {mip_filter}, {}",
         doc.splats().len(),
         shown.len(),
-        doc.splats().sh_rest_count,
+        doc.splats().sh_rest_count(),
         view.how()
     );
 

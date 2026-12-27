@@ -24,5 +24,5 @@ fn push_gray_splat(cloud: &mut SplatCloud, position: [f32; 3]) {
     cloud.sh_dc.push([0.0; 3]);
     cloud
         .sh_rest
-        .extend(std::iter::repeat_n(0.0, cloud.sh_rest_count));
+        .extend(std::iter::repeat_n(0.0, cloud.sh_rest_count()));
 }
