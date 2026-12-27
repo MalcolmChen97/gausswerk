@@ -257,6 +257,8 @@ the blending of the fragments in front, at low ones taking in the triangles.
 - Memory: wasm memory never shrinks, so the tab keeps its largest size for good, out of the 4 GB there
   are. PLYs and projects are read a part at a time (`SourceFile::open`); the other formats' files are
   held whole while they're read.
+- Plugins' own file and folder pickers read files a part at a time too, as opening and dropping one
+  do, but haven't been tried in a browser that way.
 - Opening a big scene still ends in two long frames, of about a quarter of a second each: in the
   app, counting states, the Layers panel's first frame and the environment's upload; then the
   browser's GPU process, taking in the scene's new buffers and textures.
