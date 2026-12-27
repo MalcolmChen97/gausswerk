@@ -1964,6 +1964,7 @@ dependencies = [
  "glam 0.34.3",
  "gw-core",
  "gw-gpu-bake",
+ "gw-gpu-paint",
  "gw-gpu-train",
  "gw-io",
  "gw-op-collision",
@@ -2335,6 +2336,19 @@ dependencies = [
  "gw-gpu",
  "gw-gpu-train",
  "gw-render",
+ "wgpu",
+]
+
+[[package]]
+name = "gw-gpu-paint"
+version = "0.8.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.34.3",
+ "gw-core",
+ "gw-gpu",
+ "gw-render",
+ "log",
  "wgpu",
 ]
 

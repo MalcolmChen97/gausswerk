@@ -1,6 +1,7 @@
 //! What's drawn: colors, previews and tints, rings, relighting, plugins'
 //! colors, layers, how far faint splats reach, and what resizing keeps.
 
+use super::preview::ColorGoal;
 use super::*;
 
 /// Draws one big splat at the center of a 64 px target and returns the
@@ -65,7 +66,7 @@ fn render_center(
 
 /// What a frame previews, for [`render_center_with`].
 #[derive(Default)]
-struct Previews {
+struct Previews<'a> {
     /// Moves the selected splats.
     transform: Option<Mat4>,
     /// Bends the selected splats.
@@ -82,8 +83,10 @@ struct Previews {
     selection_color: Option<Vec3>,
     /// The SH degree drawn (0 unless set).
     sh_degree: u32,
-    /// Paints `stroke`'s hits (which then aren't a selection to show).
-    paint: Option<gw_core::paint::PaintPreview>,
+    /// Recolors `stroke`'s hits (which then aren't a selection to show).
+    recolor: Option<Recolor>,
+    /// A feature's passes.
+    preview: Option<&'a mut dyn SplatPreview>,
 }
 
 /// Side of the image [`render_image`] draws, in pixels.
@@ -96,7 +99,7 @@ fn render_center_with(
     renderer: &SplatRenderer,
     splats: &mut GpuSplats,
     layer: LayerParams,
-    previews: Previews,
+    previews: Previews<'_>,
 ) -> [u8; 4] {
     let pixels = render_image(device, queue, renderer, splats, layer, previews);
     let i = ((TEST_SIZE / 2 * TEST_SIZE + TEST_SIZE / 2) * 4) as usize;
@@ -111,7 +114,7 @@ fn render_image(
     renderer: &SplatRenderer,
     splats: &mut GpuSplats,
     layer: LayerParams,
-    previews: Previews,
+    previews: Previews<'_>,
 ) -> Vec<u8> {
     let Previews {
         transform: selection_transform,
@@ -122,7 +125,8 @@ fn render_image(
         colors,
         selection_color,
         sh_degree,
-        paint,
+        recolor,
+        preview,
     } = previews;
     let format = TEST_FORMAT;
     let size = TEST_SIZE;
@@ -149,7 +153,7 @@ fn render_image(
         mip_filter: false,
         selection_preview: stroke
             .as_ref()
-            .filter(|_| paint.is_none())
+            .filter(|_| recolor.is_none())
             .map(|(_, mode)| *mode),
         selection: stroke.map(|(request, _)| request),
         tint_locked: true,
@@ -159,7 +163,7 @@ fn render_image(
         selection_soft: None,
         pick: None,
         depth_range: None,
-        paint_preview: paint,
+        recolor,
         tint_selected: true,
         selection_color: selection_color.unwrap_or(crate::DEFAULT_SELECTION_COLOR),
         only_selected: false,
@@ -171,7 +175,12 @@ fn render_image(
         colors,
     };
     let mut encoder = device.create_command_encoder(&Default::default());
-    renderer.prepare(device, queue, &mut encoder, splats, &frame);
+    match preview {
+        Some(preview) => {
+            renderer.prepare_previewed(device, queue, &mut encoder, splats, &frame, preview);
+        }
+        None => renderer.prepare(device, queue, &mut encoder, splats, &frame),
+    }
     {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None,
@@ -485,203 +494,169 @@ fn plugin_colors_replace_the_drawn_color_and_keep_the_selection_tint() {
     assert!(renderer.take_filter_error().is_none());
 }
 
-#[test]
-fn a_blend_preview_mixes_toward_the_colors_around() {
-    use gw_core::encoding::{logit, rgb_to_sh_dc};
-    use gw_core::paint::{Paint, PaintPreview};
-    let Some((device, queue)) = device() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
-    // A wall of red splats meeting a wall of blue ones down the middle of
-    // the view, a splat every 0.25.
-    let n = 24;
-    let mut cloud = SplatCloud::with_capacity(n * n, 0);
-    for k in 0..n * n {
-        let at = |v: usize| (v as f32 - (n - 1) as f32 / 2.0) * 0.25;
-        let (x, y) = (at(k % n), at(k / n));
-        cloud.positions.push([x, y, -10.0]);
-        cloud.scales.push([0.15f32.ln(); 3]);
-        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
-        cloud.opacities.push(logit(0.99));
-        let red = if x < 0.0 { 1.0 } else { 0.0 };
-        cloud
-            .sh_dc
-            .push(rgb_to_sh_dc(Vec3::new(red, 0.0, 1.0 - red)));
-    }
-    let renderer = SplatRenderer::new(&device, TEST_FORMAT);
-    let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
-    let states = vec![SplatState::default(); n * n];
-    splats.write_state(&queue, &states, &vec![0; n * n], &[0..n * n]);
-    // A stroke down the seam, blending over 1 world unit (about 6 px),
-    // with a capsule twice as wide to take in the splats around it.
-    let middle = TEST_SIZE as f32 / 2.0;
-    let pixel = 2.0 * 10.0 * 0.5f32.tan() / TEST_SIZE as f32;
-    let radius_px = 1.0 / pixel;
-    let previews = |blend: Option<f32>, step: Option<bool>| Previews {
-        stroke: step.map(|begin| {
-            (
-                SelectionRequest {
-                    shape: SelectionShape::Capsule {
-                        a: [middle, 4.0],
-                        b: [middle, TEST_SIZE as f32 - 4.0],
-                        radius: 2.0 * radius_px,
-                    },
-                    whole_gaussian: false,
-                    depth: DepthLimit::Off,
-                    begin,
-                    finish: false,
-                    live: false,
-                    layer: None,
-                    falloff: Some(crate::Falloff {
-                        hardness: 1.0,
-                        span: 0.5,
-                    }),
-                },
-                SelectionMode::Set,
-            )
-        }),
-        paint: Some(PaintPreview {
-            hardness: Some(1.0),
-            falloff_span: 0.5,
-            blend,
-            ..PaintPreview::new(Paint {
-                strength: 1.0,
-                ..Default::default()
-            })
-        }),
-        ..Default::default()
-    };
-    let at = |image: &[u8], column: f32| {
-        let i = ((TEST_SIZE / 2 * TEST_SIZE + column as u32) * 4) as usize;
-        [image[i], image[i + 1], image[i + 2]]
-    };
-    // Left of the seam, between splats the plugin's averages make about
-    // 3 % and 30 % blue, and far left of the stroke.
-    let (near, far) = (middle - 0.25 / pixel, middle - 2.5 / pixel);
-    let mut draw = |blend, step| {
-        let image = render_image(
-            &device,
-            &queue,
-            &renderer,
-            &mut splats,
-            LayerParams::default(),
-            previews(blend, step),
-        );
-        (at(&image, near), at(&image, far))
-    };
-    // The radius not known yet: drawn as they are.
-    let (red, far_red) = draw(Some(0.0), Some(true));
-    assert!(red[0] > 2 * red[2], "{red:?}");
-    // Known: the splats near the seam take some of the blue across it, in
-    // a frame with a step and in one without; those far off don't.
-    for step in [Some(false), None] {
-        let (mixed, far) = draw(Some(1.0), step);
-        assert!(
-            mixed[2] > red[2] + 10 && mixed[0] < red[0] - 10,
-            "{mixed:?} vs {red:?}"
-        );
-        assert_eq!(far, far_red);
+/// A preview whose pass gives every splat hit a color of its own: green for
+/// even ones, and none for odd ones.
+struct EvenGreen {
+    pipeline: wgpu::ComputePipeline,
+}
+
+impl EvenGreen {
+    fn new(device: &wgpu::Device, renderer: &SplatRenderer) -> Self {
+        let source = [
+            preview::SOURCE,
+            "@compute @workgroup_size(256)
+            fn paint(
+                @builtin(local_invocation_index) lid: u32,
+                @builtin(workgroup_id) wg: vec3<u32>,
+                @builtin(num_workgroups) groups: vec3<u32>,
+            ) {
+                let i = invocation(lid, wg, groups);
+                if i >= stage.splats.x || i % 2u == 1u || !is_target(i) {
+                    return;
+                }
+                let green = pack_color(vec3<f32>(0.0, 1.0, 0.0));
+                hits[stage.hits_at.y + i] = green;
+                hits[stage.hits_at.z + i] = green;
+            }",
+        ]
+        .concat();
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(renderer.preview_layout())],
+            immediate_size: 0,
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some("paint"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        Self { pipeline }
     }
 }
 
+impl SplatPreview for EvenGreen {
+    fn encode(&mut self, stage: &mut PreviewStage<'_>) -> bool {
+        let inputs = stage.inputs();
+        let mut pass = stage.encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &inputs, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+        true
+    }
+}
+
+/// The splats a stroke hit are drawn recolored, and only those: toward one
+/// color, a tint, another opacity, or colors a preview's pass gives each.
 #[test]
-fn a_stamp_preview_copies_the_colors_at_its_offset() {
-    use glam::Vec2;
-    use gw_core::encoding::{logit, rgb_to_sh_dc};
-    use gw_core::paint::{Paint, PaintPreview};
+fn a_stroke_recolors_the_splats_it_hit() {
     let Some((device, queue)) = device() else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    // A wall of red splats left of x = 0 and blue ones right of it, a
-    // splat every 0.25.
-    let n = 24;
-    let mut cloud = SplatCloud::with_capacity(n * n, 0);
-    for k in 0..n * n {
-        let at = |v: usize| (v as f32 - (n - 1) as f32 / 2.0) * 0.25;
-        let (x, y) = (at(k % n), at(k / n));
-        cloud.positions.push([x, y, -10.0]);
-        cloud.scales.push([0.15f32.ln(); 3]);
-        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
-        cloud.opacities.push(logit(0.99));
-        let red = if x < 0.0 { 1.0 } else { 0.0 };
-        cloud
-            .sh_dc
-            .push(rgb_to_sh_dc(Vec3::new(red, 0.0, 1.0 - red)));
+    // Three gray splats side by side, 16 pixels apart; the stroke takes the
+    // left two.
+    let pixel = 2.0 * 10.0 * 0.5f32.tan() / TEST_SIZE as f32;
+    let mut cloud = SplatCloud::with_capacity(3, 0);
+    for k in 0..3 {
+        push_gray_splat(&mut cloud, [(k as f32 - 1.0) * 16.0 * pixel, 0.0, -10.0]);
+        cloud.scales[k] = [(4.0 * pixel).ln(); 3];
     }
     let renderer = SplatRenderer::new(&device, TEST_FORMAT);
     let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
-    let states = vec![SplatState::default(); n * n];
-    splats.write_state(&queue, &states, &vec![0; n * n], &[0..n * n]);
-    // A stroke down x = -1.5 (red), half a world unit wide, copying from
-    // 3 world units to the right (blue).
-    let pixel = 2.0 * 10.0 * 0.5f32.tan() / TEST_SIZE as f32;
+    splats.write_state(&queue, &[SplatState::default(); 3], &[0; 3], &[0..3]);
+    let mut even_green = EvenGreen::new(&device, &renderer);
     let middle = TEST_SIZE as f32 / 2.0;
-    let column = middle - 1.5 / pixel;
-    let previews = |stamp: Option<Vec2>, step: Option<bool>| Previews {
-        stroke: step.map(|begin| {
-            (
-                SelectionRequest {
-                    shape: SelectionShape::Capsule {
-                        a: [column, 4.0],
-                        b: [column, TEST_SIZE as f32 - 4.0],
-                        radius: 0.5 / pixel,
-                    },
-                    whole_gaussian: false,
-                    depth: DepthLimit::Off,
-                    begin,
-                    finish: false,
-                    live: false,
-                    layer: None,
-                    falloff: Some(crate::Falloff {
-                        hardness: 1.0,
-                        span: 1.0,
-                    }),
-                },
-                SelectionMode::Set,
-            )
+    let stroke = SelectionRequest {
+        shape: SelectionShape::Capsule {
+            a: [middle - 16.0, middle],
+            b: [middle, middle],
+            radius: 6.0,
+        },
+        whole_gaussian: false,
+        depth: DepthLimit::Off,
+        begin: true,
+        finish: false,
+        live: false,
+        layer: None,
+        falloff: Some(crate::Falloff {
+            hardness: 1.0,
+            span: 1.0,
         }),
-        paint: Some(PaintPreview {
-            hardness: Some(1.0),
-            stamp,
-            ..PaintPreview::new(Paint {
-                strength: 1.0,
-                ..Default::default()
-            })
-        }),
-        ..Default::default()
     };
-    let at = |image: &[u8], column: f32| {
-        let i = ((TEST_SIZE / 2 * TEST_SIZE + column as u32) * 4) as usize;
-        [image[i], image[i + 1], image[i + 2]]
+    // The splats' centers, from the left.
+    let mut draw = |recolor: Recolor, preview: Option<&mut dyn SplatPreview>| {
+        let previews = Previews {
+            stroke: Some((stroke.clone(), SelectionMode::Set)),
+            recolor: Some(recolor),
+            preview,
+            ..Default::default()
+        };
+        let layer = LayerParams::default();
+        let image = render_image(&device, &queue, &renderer, &mut splats, layer, previews);
+        [16, 32, 48].map(|x| {
+            let i = ((TEST_SIZE / 2 * TEST_SIZE + x) * 4) as usize;
+            [image[i], image[i + 1], image[i + 2], image[i + 3]]
+        })
     };
-    let far = middle - 2.5 / pixel;
-    let mut draw = |stamp, step| {
-        let image = render_image(
-            &device,
-            &queue,
-            &renderer,
-            &mut splats,
-            LayerParams::default(),
-            previews(stamp, step),
-        );
-        (at(&image, column), at(&image, far))
+    let none = Recolor {
+        strength: 1.0,
+        weighted: true,
+        only_selected: false,
+        color: None,
+        opacity: None,
     };
-    let offset = Vec2::new(3.0 / pixel, 0.0);
-    // Copying from the red side itself changes nothing.
-    let (red, far_red) = draw(Some(Vec2::new(-0.5 / pixel, 0.0)), Some(true));
-    assert!(red[0] > 200 && red[2] < 30, "{red:?}");
-    // From the blue side: blue, in a frame with a step and in one without;
-    // splats off the stroke stay red.
-    for (step, begin) in [(Some(true), true), (None, false)] {
-        let (stamped, far) = draw(Some(offset), step);
-        assert!(stamped[2] > 200 && stamped[0] < 30, "{stamped:?} ({begin})");
-        assert_eq!(far, far_red);
-    }
-    // From off the viewport: as they are.
-    let (off, _) = draw(Some(Vec2::new(-200.0, 0.0)), Some(true));
-    assert_eq!(off, red);
+    let [plain, middle, right] = draw(none, None);
+    assert!(
+        plain == middle && plain == right,
+        "{plain:?}, {middle:?}, {right:?}"
+    );
+    assert!(
+        plain[0].abs_diff(plain[1]) < 2 && plain[0] > 90,
+        "{plain:?}"
+    );
+
+    let red = Vec3::new(1.0, 0.0, 0.0);
+    let goal = |color| Recolor {
+        color: Some(color),
+        ..none
+    };
+    let flatten = 0.0;
+    let color = goal(ColorGoal::Color {
+        color: red,
+        flatten,
+    });
+    let [a, b, c] = draw(color, None);
+    assert!(a[0] > 200 && a[1] < 30 && a == b, "{a:?}, {b:?}");
+    assert_eq!(c, plain);
+
+    // A tint keeps the brightness: a paler red.
+    let tint = goal(ColorGoal::Tint {
+        color: red,
+        flatten,
+    });
+    let [a, b, c] = draw(tint, None);
+    assert!(a[0] > 200 && a[1] > 60 && a == b, "{a:?}, {b:?}");
+    assert_eq!(c, plain);
+
+    let faint = Recolor {
+        opacity: Some(0.25),
+        ..none
+    };
+    let [a, _, c] = draw(faint, None);
+    assert!(a[3].abs_diff(64) < 12, "{a:?}");
+    assert_eq!(c, plain);
+
+    // Splat 1 is given no color, and splat 2 isn't hit.
+    let [a, b, c] = draw(goal(ColorGoal::PerSplat), Some(&mut even_green));
+    assert!(a[1] > 200 && a[0] < 30, "{a:?}");
+    assert_eq!([b, c], [plain; 2]);
 }
 
 #[test]

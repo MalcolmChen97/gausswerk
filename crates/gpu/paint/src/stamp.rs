@@ -9,49 +9,47 @@
 
 use glam::{Mat4, Vec2};
 use gw_core::paint::StampCells;
-use gw_gpu::compute::{buffer_entry, dispatch_size, max_binding_bytes};
+use gw_gpu::compute::{buffer_entries, dispatch_size, max_binding_bytes};
 use gw_gpu::readback::{Readback, padded_row};
+use gw_render::splat::preview::{self, PreviewStage};
 
-use crate::blend::{PreviewInputs, PreviewParams};
+use crate::passes::{own_layout, pipelines};
 
 /// The WGSL of the stamp passes.
-pub(crate) const SOURCE: &str = concat!(
-    include_str!("project.wgsl"),
-    include_str!("paint_preview.wgsl"),
-    include_str!("stamp.wgsl")
-);
+pub(crate) fn source() -> String {
+    [
+        preview::SOURCE,
+        include_str!("coefficients.wgsl"),
+        include_str!("stamp.wgsl"),
+    ]
+    .concat()
+}
+
+/// Mirrors `StampParams` in `stamp.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct StampParams {
+    offset: [f32; 4],
+    screen: [u32; 4],
+}
 
 /// The stamp passes, made once per renderer.
 pub(crate) struct StampPipelines {
+    layout: wgpu::BindGroupLayout,
     keep: wgpu::ComputePipeline,
     colors: wgpu::ComputePipeline,
 }
 
 impl StampPipelines {
-    /// The passes, on Blend's bind group layout (`BlendPipelines::layout`).
-    pub(crate) fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> Self {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("stamp.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("stamp"),
-            bind_group_layouts: &[Some(layout)],
-            immediate_size: 0,
-        });
-        let pass = |entry_point| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(entry_point),
-                layout: Some(&pipeline_layout),
-                module: &module,
-                entry_point: Some(entry_point),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        };
+    /// The passes, on the renderer's group 0 (`SplatRenderer::preview_layout`).
+    pub(crate) fn new(device: &wgpu::Device, stage: &wgpu::BindGroupLayout) -> Self {
+        let layout = own_layout(device, "stamp");
+        let entries = ["keep", "colors"];
+        let [keep, colors] = pipelines(device, "stamp.wgsl", source(), [stage, &layout], entries);
         Self {
-            keep: pass("keep"),
-            colors: pass("colors"),
+            layout,
+            keep,
+            colors,
         }
     }
 }
@@ -59,24 +57,22 @@ impl StampPipelines {
 /// What a frame stamps: a stroke's offset, and what the sources and the
 /// colors seen depend on.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct StampFrame {
+struct StampFrame {
     /// From a splat to its source, viewport pixels.
-    pub offset: Vec2,
-    pub view: Mat4,
-    pub proj: Mat4,
-    pub viewport_px: [f32; 2],
-    /// The selection's surface image's size (`SelectFrame::size`).
-    pub size: [u32; 2],
+    offset: Vec2,
+    view: Mat4,
+    proj: Mat4,
+    viewport_px: [f32; 2],
     /// The SH degree drawn.
-    pub degree: u32,
-    pub only_selected: bool,
+    degree: u32,
+    only_selected: bool,
     /// The layer whose splats are sources (the one the stroke hits);
     /// `None`: any.
-    pub layer: Option<u16>,
+    layer: Option<u16>,
 }
 
-/// A stroke's cells (`grid` in `stamp.wgsl`), a pixel each of the
-/// selection's surface image.
+/// A stroke's cells (`grid` in `stamp.wgsl`), a pixel of the
+/// viewport each.
 pub(crate) struct StampGrid {
     grid: wgpu::Buffer,
     /// Cells across and down.
@@ -91,18 +87,14 @@ pub(crate) struct StampGrid {
 }
 
 impl StampGrid {
-    /// Cells for `inputs` across a surface image `size` big; `None` if
-    /// they don't fit in one binding, a word per pixel (with WebGPU's
-    /// default limits, a render area past about 33M pixels).
-    pub(crate) fn new(
-        device: &wgpu::Device,
-        layout: &wgpu::BindGroupLayout,
-        inputs: &PreviewInputs<'_>,
-        size: [u32; 2],
-    ) -> Option<Self> {
+    /// Cells across the viewport of `stage`; `None` if they don't fit in one
+    /// binding, a word per pixel (with WebGPU's default limits, a render
+    /// area past about 33M pixels).
+    pub(crate) fn new(passes: &StampPipelines, stage: &PreviewStage<'_>) -> Option<Self> {
+        let (device, size) = (stage.device, stage.size());
         let stride = padded_row(size[0], 4) / 4;
         let cells = u64::from(stride) * u64::from(size[1]);
-        let bytes = (cells + u64::from(inputs.hit_words())) * 4;
+        let bytes = (cells + u64::from(stage.hit_words())) * 4;
         if bytes > max_binding_bytes(device) {
             log::warn!("no stamp preview: {size:?} cells don't fit in a binding");
             return None;
@@ -117,22 +109,14 @@ impl StampGrid {
         });
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("stamp params"),
-            size: size_of::<PreviewParams>() as u64,
+            size: size_of::<StampParams>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("stamp"),
-            layout,
-            entries: &[
-                buffer_entry(0, &params),
-                buffer_entry(1, inputs.layers),
-                buffer_entry(2, inputs.centers),
-                buffer_entry(3, inputs.sh),
-                buffer_entry(4, inputs.state),
-                buffer_entry(5, inputs.hits),
-                buffer_entry(6, &grid),
-            ],
+            layout: &passes.layout,
+            entries: &buffer_entries(&[(0, &params), (1, &grid)]),
         });
         Some(Self {
             grid,
@@ -144,45 +128,47 @@ impl StampGrid {
         })
     }
 
-    /// Whether the cells are for a surface image `size` big.
+    /// Whether the cells are for a viewport `size` big.
     pub(crate) fn fits(&self, size: [u32; 2]) -> bool {
         self.size == size
     }
 
-    /// The layer the cells were last filled from, if they were.
-    pub(crate) fn layer(&self) -> Option<Option<u16>> {
-        self.filled_for.map(|f| f.layer)
-    }
-
-    /// Records this frame's stamp passes, if there's anything to do: on a
-    /// frame that took a stroke's step (`stepped`), or that fills the
-    /// cells again (a new stroke, `begin`, or another offset, view or
-    /// layer) from `ids`, the selection's surface image's splats, drawn
-    /// for this frame. Returns whether it recorded them.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the GPU handles, the splats' buffers and the frame's stamp"
-    )]
+    /// Records this frame's passes for stamping from `offset`, if there's
+    /// anything to do: on a frame that took a stroke's step, or that fills
+    /// the cells again (a new stroke, or another offset, view or layer) from
+    /// the splats seen at each pixel. Returns whether it recorded them.
     pub(crate) fn encode(
         &mut self,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        pipelines: &StampPipelines,
-        inputs: &PreviewInputs<'_>,
-        stamp: StampFrame,
-        ids: &wgpu::Texture,
-        stepped: bool,
-        begin: bool,
+        passes: &StampPipelines,
+        stage: &mut PreviewStage<'_>,
+        offset: Vec2,
     ) -> bool {
-        let fills = begin || self.filled_for != Some(stamp);
-        if !fills && !stepped {
+        let frame = stage.frame;
+        let step = frame.selection.as_ref();
+        let stamp = StampFrame {
+            offset,
+            view: frame.view,
+            proj: frame.proj,
+            viewport_px: frame.viewport_px,
+            degree: frame.max_sh_degree,
+            only_selected: frame.recolor.is_some_and(|r| r.only_selected),
+            // A step says which layer the stroke hits; between steps, the
+            // last one's.
+            layer: match step {
+                Some(step) => step.layer,
+                None => self.filled_for.and_then(|f| f.layer),
+            },
+        };
+        let fills = step.is_some_and(|s| s.begin) || self.filled_for != Some(stamp);
+        if !fills && step.is_none() {
             return false;
         }
         if fills {
+            let seen = stage.seen();
             // (Also forgets which splats have colors: the hits' are theirs.)
-            encoder.clear_buffer(&self.grid, 0, None);
-            encoder.copy_texture_to_buffer(
-                ids.as_image_copy(),
+            stage.encoder.clear_buffer(&self.grid, 0, None);
+            stage.encoder.copy_texture_to_buffer(
+                seen.as_image_copy(),
                 wgpu::TexelCopyBufferInfo {
                     buffer: &self.grid,
                     layout: wgpu::TexelCopyBufferLayout {
@@ -191,39 +177,36 @@ impl StampGrid {
                         rows_per_image: None,
                     },
                 },
-                ids.size(),
+                seen.size(),
             );
             self.filled_for = Some(stamp);
         }
-        let [vw, vh] = stamp.viewport_px;
-        let params = PreviewParams {
-            stamp: [stamp.offset.x, stamp.offset.y, vw, vh],
+        let params = StampParams {
+            offset: [offset.x, offset.y, 0.0, 0.0],
             screen: [
                 self.size[0],
                 self.size[1],
                 stamp.layer.map_or(u32::MAX, u32::from),
                 self.stride,
             ],
-            ..PreviewParams::new(
-                inputs,
-                stamp.view,
-                stamp.proj,
-                stamp.degree,
-                stamp.only_selected,
-            )
         };
-        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        stage
+            .queue
+            .write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        let inputs = stage.inputs();
         let cells = dispatch_size((self.stride * self.size[1]).div_ceil(256));
-        let words = dispatch_size(inputs.hit_words().div_ceil(256));
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("stamp"),
-            timestamp_writes: None,
-        });
-        pass.set_bind_group(0, &self.bind_group, &[]);
-        let keep = (&pipelines.keep, cells);
-        let colors = (&pipelines.colors, words);
-        let passes = [keep].into_iter().filter(|_| fills).chain([colors]);
-        for (pipeline, (x, y)) in passes {
+        let words = dispatch_size(stage.hit_words().div_ceil(256));
+        let mut pass = stage
+            .encoder
+            .begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("stamp"),
+                timestamp_writes: None,
+            });
+        pass.set_bind_group(0, &inputs, &[]);
+        pass.set_bind_group(1, &self.bind_group, &[]);
+        let keep = (&passes.keep, cells);
+        let colors = (&passes.colors, words);
+        for (pipeline, (x, y)) in [keep].into_iter().filter(|_| fills).chain([colors]) {
             pass.set_pipeline(pipeline);
             pass.dispatch_workgroups(x, y, 1);
         }
@@ -232,15 +215,11 @@ impl StampGrid {
 
     /// Records reading back the cells' splats, which a finished stroke's
     /// edit copies from.
-    pub(crate) fn read_cells(
-        &self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-    ) -> Option<StampReadback> {
+    pub(crate) fn read_cells(&self, stage: &mut PreviewStage<'_>) -> Option<StampReadback> {
         self.filled_for?;
         let cells = u64::from(self.stride) * u64::from(self.size[1]) * 4;
-        let mut readback = Readback::new(device, "stamp cells readback", cells);
-        readback.copy_part(encoder, &self.grid, 0, 0, cells);
+        let mut readback = Readback::new(stage.device, "stamp cells readback", cells);
+        readback.copy_part(stage.encoder, &self.grid, 0, 0, cells);
         Some(StampReadback {
             readback,
             size: self.size,

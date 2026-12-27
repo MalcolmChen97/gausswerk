@@ -11,12 +11,17 @@ pub(super) fn root() -> PathBuf {
 
 /// The Rust files under `dir`, recursively, in order.
 pub(super) fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    files_with(dir, &["rs"])
+}
+
+/// The files under `dir` with one of `extensions`, recursively, in order.
+pub(super) fn files_with(dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            files.extend(rust_files(&path));
-        } else if path.extension().is_some_and(|e| e == "rs") {
+            files.extend(files_with(&path, extensions));
+        } else if (path.extension()).is_some_and(|e| extensions.iter().any(|x| e == *x)) {
             files.push(path);
         }
     }

@@ -31,22 +31,21 @@ struct Uniforms {
     // x: selection preview mode: 0 = none, else 1 + SelectionMode (Set, Add,
     //    Subtract, Intersect), combining `hits` with the current selection.
     // y: 1 = tint locked splats.
-    // z: paint preview mode: 0 = none, else 1 + PaintMode (Paint, Tint),
-    //    applied to the splats in `hits`.
-    // w: bit 0 = don't highlight selected splats; bit 1 = paint only selected ones;
+    // z: 1 = recolor the splats in `hits` (`recolor_goal`).
+    // w: bit 0 = don't highlight selected splats; bit 1 = recolor only selected ones;
     //    bit 2 = draw only selected ones; bit 3 = draw rings at their edges (`RINGS`).
     selection: vec4<u32>,
     // Depth range to show: x = near, y = far, z = 1 if on.
     range: vec4<f32>,
-    // Paint preview: rgb = color, a = strength.
-    paint: vec4<f32>,
-    // Paint preview: x = target opacity, y = 1 to paint opacity, z = 1 to paint
-    // color, 2 to move it toward each splat's own (`own_color`), w = 1 to
-    // paint each hit splat at its brush weight (`brush_weight`).
-    paint_opacity: vec4<f32>,
-    // Paint preview: x = how much of the view-dependent color a fully
-    // painted splat loses (`Paint::flatten`).
-    paint_rest: vec4<f32>,
+    // The stroke's recoloring (`Recolor` in preview.rs): rgb = color, a =
+    // strength.
+    recolor: vec4<f32>,
+    // x = the opacity to go toward, below 0 to leave it; y = the color to go
+    // toward: 0 = none, 1 = `recolor`, 2 = its hue and saturation, 3 = each
+    // splat's own (`own_color`); z = 1 to change each hit splat by its brush
+    // weight (`brush_weight`); w = how much of the view-dependent color a
+    // splat all the way there loses (y = 1 or 2).
+    recolor_goal: vec4<f32>,
     // rgb: the color selected splats are tinted with (sRGB).
     selection_color: vec4<f32>,
     // x: strength of the contact shadows in `contact_shade` (0 = off).
@@ -258,7 +257,8 @@ fn is_hit(i: u32) -> bool {
 
 const LUMA = vec3<f32>(0.2126, 0.7152, 0.0722);
 
-// `color`'s hue and saturation at `base`'s luma (gw_core::paint::tint).
+// `color`'s hue and saturation at `base`'s luma, desaturated as needed to
+// stay displayable (as gw-core's `tint`).
 fn tint(base: vec3<f32>, color: vec3<f32>) -> vec3<f32> {
     let luma = clamp(dot(base, LUMA), 0.0, 1.0);
     let color_luma = dot(color, LUMA);
@@ -273,20 +273,20 @@ fn tint(base: vec3<f32>, color: vec3<f32>) -> vec3<f32> {
     return luma + (t - luma) * ((1.0 - luma) / max(m - luma, 1e-6));
 }
 
-// How strongly the paint stroke in progress paints splat `i`: its strength,
-// times its brush weight if the stroke has a falloff, if the splat was hit
-// (and may be painted), else 0.
-fn paint_weight(i: u32, flags: u32) -> f32 {
+// How far the stroke in progress recolors splat `i`: its strength, times the
+// splat's brush weight if the stroke has a falloff, if the splat was hit (and
+// may change), else 0.
+fn recolor_weight(i: u32, flags: u32) -> f32 {
     if u.selection.z == 0u || (flags & (HIDDEN | LOCKED)) != 0u || !is_hit(i) {
         return 0.0;
     }
     if (u.selection.w & 2u) != 0u && (flags & SELECTED) == 0u {
         return 0.0;
     }
-    if u.paint_opacity.w == 0.0 {
-        return u.paint.a;
+    if u.recolor_goal.z == 0.0 {
+        return u.recolor.a;
     }
-    return u.paint.a * brush_weight(i);
+    return u.recolor.a * brush_weight(i);
 }
 
 // Splat `i`'s brush weight, a byte per splat after the hit bits, which are
@@ -296,21 +296,21 @@ fn brush_weight(i: u32) -> f32 {
     return f32((hits[at] >> ((i % 4u) * 8u)) & 255u) / 255.0;
 }
 
-// A color `blend.wgsl` wrote: 10 bits a channel over -0.5..1.5 (SH colors
+// A color a preview's pass wrote (`pack_color` in preview.wgsl): 10 bits a channel over -0.5..1.5 (SH colors
 // stray a little out of 0..1), and a = 1 if there is one.
 fn unpack_own(c: u32) -> vec4<f32> {
     let q = vec3<f32>(f32(c & 1023u), f32((c >> 10u) & 1023u), f32((c >> 20u) & 1023u));
     return vec4<f32>(q / 1023.0 * 2.0 - 0.5, f32((c >> 30u) & 1u));
 }
 
-// Splat `i`'s own color for a blend stroke in progress (`blend.wgsl`), an
+// Splat `i`'s own color in the stroke in progress (`ColorGoal::PerSplat`), an
 // SH color as `eval_sh` gives it, a word per splat after the weights.
 fn own_color(i: u32) -> vec4<f32> {
     let n = u.prepass.z;
     return unpack_own(hits[max((n + 31u) / 32u, 1u) + (n + 3u) / 4u + i]);
 }
 
-// Splat `i`'s own base color (from SH coefficient 0) for a blend stroke in
+// Splat `i`'s own base color (from SH coefficient 0) in the stroke in
 // progress, a word per splat after the colors.
 fn own_base(i: u32) -> vec3<f32> {
     let n = u.prepass.z;
@@ -325,22 +325,23 @@ struct Colors {
     rest: vec3<f32>,
 };
 
-// Splat `i`'s colors as the paint stroke in progress would leave them, at
-// weight `w`: the stroke's edit (gw_core's `Paint::paint_splat`) on the
-// coefficients, so relighting and shading see the painted base.
-fn painted(i: u32, c: Colors, w: f32, layer_color: mat3x3<f32>) -> Colors {
+// Splat `i`'s colors as the stroke in progress would leave them, at weight
+// `w`: changed as an edit of its coefficients would, so relighting and
+// shading see the new base.
+fn recolored(i: u32, c: Colors, w: f32, layer_color: mat3x3<f32>) -> Colors {
     if w == 0.0 {
         return c;
     }
     var out = c;
-    if u.paint_opacity.z == 1.0 {
-        var goal = u.paint.rgb;
-        if u.selection.z == 2u {
+    let kind = u.recolor_goal.y;
+    if kind == 1.0 || kind == 2.0 {
+        var goal = u.recolor.rgb;
+        if kind == 2.0 {
             goal = tint(c.base, goal);
         }
         out.base = mix(c.base, goal, w);
-        out.rest = c.rest * (1.0 - clamp(w * u.paint_rest.x, 0.0, 1.0));
-    } else if u.paint_opacity.z == 2.0 {
+        out.rest = c.rest * (1.0 - clamp(w * u.recolor_goal.w, 0.0, 1.0));
+    } else if kind == 3.0 {
         // Toward the splat's own colors: its coefficients move toward
         // those that give them.
         let own = own_color(i);
@@ -352,12 +353,12 @@ fn painted(i: u32, c: Colors, w: f32, layer_color: mat3x3<f32>) -> Colors {
     return out;
 }
 
-// An opacity (as seen) as the paint stroke in progress would leave it.
-fn painted_alpha(alpha: f32, w: f32) -> f32 {
-    if w == 0.0 || u.paint_opacity.y == 0.0 {
+// An opacity (as seen) as the stroke in progress would leave it.
+fn recolored_alpha(alpha: f32, w: f32) -> f32 {
+    if w == 0.0 || u.recolor_goal.x < 0.0 {
         return alpha;
     }
-    return mix(alpha, u.paint_opacity.x, w);
+    return mix(alpha, u.recolor_goal.x, w);
 }
 
 fn sh_half(base: u32, h: u32) -> f32 {
@@ -576,7 +577,7 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
     s.depth = -(u.view * vec4<f32>(placed.center, 1.0)).z;
     s.front = dot(u.split.xyz, placed.center) + u.split.w > 0.0;
     if !colored {
-        s.color = vec4<f32>(vec3<f32>(0.0), painted_alpha(f.alpha * layer.params.x, paint_weight(idx, flags)));
+        s.color = vec4<f32>(vec3<f32>(0.0), recolored_alpha(f.alpha * layer.params.x, recolor_weight(idx, flags)));
         s.visible = true;
         return s;
     }
@@ -584,12 +585,12 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
     // with the view direction mapped back into it.
     let world_dir = view_dir(u.view, u.proj, u.eye.xyz, placed.center);
     let dir = normalize(placed.to_local * world_dir);
-    let paint_w = paint_weight(idx, flags);
-    // The layer's color adjustment is linear, so it applies before painting
+    let recolor_w = recolor_weight(idx, flags);
+    // The layer's color adjustment is linear, so it applies before recoloring
     // and clamping.
     let base = layer.color * sh_coeff(idx * u.flags.z, 0u);
     var colors = Colors(base, layer.color * eval_sh(idx, dir) - base);
-    colors = painted(idx, colors, paint_w, layer.color);
+    colors = recolored(idx, colors, recolor_w, layer.color);
     var rgb = clamp(colors.base + colors.rest, vec3<f32>(0.0), vec3<f32>(1.0));
     // Occlusion (contact shadows) takes light away: a factor of linear light.
     var contact = 1.0;
@@ -641,7 +642,7 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
         // 3DGS colors are sRGB-encoded; an sRGB target expects linear output.
         rgb = pow(rgb, vec3<f32>(2.2));
     }
-    s.color = vec4<f32>(rgb, painted_alpha(f.alpha * layer.params.x, paint_w));
+    s.color = vec4<f32>(rgb, recolored_alpha(f.alpha * layer.params.x, recolor_w));
     s.visible = true;
     return s;
 }
@@ -1070,7 +1071,7 @@ struct SurfaceIdsOut {
 };
 
 // `fs_surface`, and which splat the kept fragment is of: the splat each
-// pixel shows, which Stamp copies from (`stamp.wgsl`).
+// pixel shows, for previews (`PreviewStage::seen`).
 @fragment
 fn fs_surface_ids(in: VsOut) -> SurfaceIdsOut {
     if !on_surface(in) {

@@ -319,9 +319,8 @@ impl SplatRenderer {
             flags: [0, 0, sh_words, frame.mip_filter as u32],
             selection: [0, 0, 0, 1],
             range: [0.0; 4],
-            paint: [0.0; 4],
-            paint_opacity: [0.0; 4],
-            paint_rest: [0.0; 4],
+            recolor: [0.0; 4],
+            recolor_goal: [0.0; 4],
             selection_color: [0.0; 4],
             // All casting layers.
             sky: [0.0, 1.0 / view.far, 3.0, view.seed as f32],

@@ -69,7 +69,7 @@ fn select_request(
         selection_soft: None,
         pick: None,
         depth_range: None,
-        paint_preview: None,
+        recolor: None,
         tint_selected: true,
         selection_color: crate::DEFAULT_SELECTION_COLOR,
         only_selected: false,
@@ -138,7 +138,7 @@ fn pick_finds_the_depth_of_what_is_seen() {
             selection_soft: None,
             pick: Some(pixel),
             depth_range: None,
-            paint_preview: None,
+            recolor: None,
             tint_selected: true,
             selection_color: crate::DEFAULT_SELECTION_COLOR,
             only_selected: false,
@@ -695,7 +695,7 @@ fn a_live_stroke_reads_its_hits_back_as_it_goes() {
         selection_soft: None,
         pick: None,
         depth_range: None,
-        paint_preview: None,
+        recolor: None,
         tint_selected: true,
         selection_color: crate::DEFAULT_SELECTION_COLOR,
         only_selected: false,
@@ -737,10 +737,10 @@ fn a_live_stroke_reads_its_hits_back_as_it_goes() {
     assert_eq!(splats.poll_selection(&device).map(hit), Some(vec![0, 1]));
 }
 
-/// A paint stroke's capsules weigh the splats they hit by the brush falloff
+/// A stroke's capsules with a falloff weigh the splats they hit by the brush falloff
 /// at their center's distance from the stroke, the highest over its steps.
 #[test]
-fn a_paint_stroke_weighs_its_hits_by_the_falloff() {
+fn a_stroke_weighs_its_hits_by_the_falloff() {
     let Some((device, queue)) = device() else {
         eprintln!("no GPU adapter; skipping");
         return;
@@ -783,7 +783,7 @@ fn a_paint_stroke_weighs_its_hits_by_the_falloff() {
         selection_soft: None,
         pick: None,
         depth_range: None,
-        paint_preview: None,
+        recolor: None,
         tint_selected: true,
         selection_color: crate::DEFAULT_SELECTION_COLOR,
         only_selected: false,
@@ -832,305 +832,4 @@ fn a_paint_stroke_weighs_its_hits_by_the_falloff() {
         );
     }
     assert_eq!(weight(6), 1.0);
-}
-
-#[test]
-fn a_blending_strokes_cells_come_back_with_its_hits() {
-    use gw_core::encoding::{logit, rgb_to_sh_dc};
-    use gw_core::paint::{Paint, PaintPreview};
-    let Some((device, queue)) = device() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
-    // Red splats left of x = 0, blue ones right, a splat every 0.25, with
-    // SH degree 1: each rest coefficient of its own, a channel at a time.
-    let n = 12;
-    let mut cloud = SplatCloud::with_capacity(n * n, 9);
-    for k in 0..n * n {
-        let at = |v: usize| (v as f32 - (n - 1) as f32 / 2.0) * 0.25;
-        let (x, y) = (at(k % n), at(k / n));
-        cloud.positions.push([x, y, -10.0]);
-        cloud.scales.push([0.1f32.ln(); 3]);
-        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
-        cloud.opacities.push(logit(0.5 + 0.04 * (k % 10) as f32));
-        let red = if x < 0.0 { 1.0 } else { 0.0 };
-        cloud
-            .sh_dc
-            .push(rgb_to_sh_dc(Vec3::new(red, 0.25, 1.0 - red)));
-        let sign = if x < 0.0 { 1.0 } else { -1.0 };
-        cloud
-            .sh_rest
-            .extend((0..9).map(|j| sign * 0.05 * (j + 1) as f32));
-    }
-    let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-    let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
-    splats.write_state(
-        &queue,
-        &vec![SplatState::default(); n * n],
-        &vec![0; n * n],
-        &[0..n * n],
-    );
-    // One stroke over everything, blending over 1 world unit.
-    let request = SelectionRequest {
-        shape: gw_core::SelectionShape::Capsule {
-            a: [50.0, 0.0],
-            b: [50.0, 100.0],
-            radius: 100.0,
-        },
-        whole_gaussian: false,
-        depth: DepthLimit::Off,
-        begin: true,
-        finish: true,
-        live: false,
-        layer: None,
-        falloff: Some(crate::Falloff {
-            hardness: 1.0,
-            span: 0.5,
-        }),
-    };
-    let mut frame = FrameParams {
-        view: Mat4::IDENTITY,
-        proj: test_perspective(),
-        viewport_px: [100.0, 100.0],
-        max_sh_degree: 1,
-        mip_filter: false,
-        selection: Some(request),
-        selection_preview: None,
-        tint_locked: true,
-        layers: vec![LayerParams::default()],
-        selection_transform: None,
-        selection_lattice: None,
-        selection_soft: None,
-        pick: None,
-        depth_range: None,
-        paint_preview: Some(PaintPreview {
-            hardness: Some(1.0),
-            falloff_span: 0.5,
-            blend: Some(1.0),
-            ..PaintPreview::new(Paint {
-                strength: 1.0,
-                ..Default::default()
-            })
-        }),
-        tint_selected: true,
-        selection_color: crate::DEFAULT_SELECTION_COLOR,
-        only_selected: false,
-        rings: false,
-        mesh_occlusion: false,
-        exposure: 1.0,
-        relight: None,
-        split_plane: None,
-        colors: None,
-    };
-    for _ in 0..2 {
-        let mut encoder = device.create_command_encoder(&Default::default());
-        renderer.prepare(&device, &queue, &mut encoder, &mut splats, &frame);
-        queue.submit([encoder.finish()]);
-        frame.selection = None;
-    }
-    let done = loop {
-        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        if let Some(done) = splats.poll_finished_stroke(&device) {
-            break done;
-        }
-    };
-    let (hits, cells) = (done.hits, done.blend);
-    assert!(hits.iter().map(|w| w.count_ones()).sum::<u32>() as usize == n * n);
-    let cells = cells.expect("the table had room");
-    assert_eq!((cells.cell, cells.sh_rest_count), (0.25, 9));
-
-    let width = 13;
-    let expected = blurred_sums(&cloud, 0.25);
-    // Every cell a splat is in came back, with what the CPU makes of it
-    // (but for the GPU's halves and fixed point).
-    for p in &cloud.positions {
-        let key = (Vec3::from(*p) / 0.25).floor().as_ivec3();
-        assert!(cells.cells.contains(&key), "{key} missing");
-    }
-    for (c, gpu) in cells.cells.iter().zip(cells.sums.chunks(width)) {
-        let cpu = &expected[c];
-        for (j, (g, e)) in gpu.iter().zip(cpu).enumerate() {
-            assert!(
-                (g - e).abs() <= 2e-3 * cpu[0] + 1e-3,
-                "cell {c}, float {j}: {g} vs {e}\n{gpu:?}\n{cpu:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_stamping_strokes_cells_come_back_with_its_hits() {
-    use glam::Vec2;
-    use gw_core::encoding::{logit, rgb_to_sh_dc};
-    use gw_core::paint::{Paint, PaintPreview};
-    let Some((device, queue)) = device() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
-    // Behind: small splats every 0.1 over 4 × 2.4 world units, faint ones
-    // (which can't be sources) on every third column. In front of their
-    // left part: a big one (splat 0), with their centers in its pixels.
-    let (columns, rows) = (40, 24);
-    let mut cloud = SplatCloud::with_capacity(1 + columns * rows, 0);
-    let front = [-0.4, 0.0, -2.0];
-    let mut add = |p: [f32; 3], scale: f32, alpha: f32| {
-        cloud.positions.push(p);
-        cloud.scales.push([scale.ln(); 3]);
-        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
-        cloud.opacities.push(logit(alpha));
-        cloud.sh_dc.push(rgb_to_sh_dc(Vec3::splat(0.5)));
-    };
-    add(front, 0.4, 0.99);
-    for k in 0..columns * rows {
-        let at = |v: usize, n: usize| (v as f32 - (n - 1) as f32 / 2.0) * 0.1;
-        let alpha = if k % 3 == 0 { 0.2 } else { 0.9 };
-        add(
-            [at(k % columns, columns), at(k / columns, rows), -4.0],
-            0.05,
-            alpha,
-        );
-    }
-    let n = cloud.len();
-    let faint = |i: usize| i > 0 && (i - 1).is_multiple_of(3);
-    let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-    let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
-    splats.write_state(
-        &queue,
-        &vec![SplatState::default(); n],
-        &vec![0; n],
-        &[0..n],
-    );
-    let request = SelectionRequest {
-        shape: gw_core::SelectionShape::Capsule {
-            a: [40.0, 30.0],
-            b: [40.0, 70.0],
-            radius: 6.0,
-        },
-        whole_gaussian: false,
-        depth: DepthLimit::Off,
-        begin: true,
-        finish: true,
-        live: false,
-        layer: None,
-        falloff: Some(crate::Falloff {
-            hardness: 1.0,
-            span: 1.0,
-        }),
-    };
-    let offset = Vec2::new(17.0, -3.0);
-    let viewport = [100.0, 80.0];
-    let mut frame = FrameParams {
-        view: Mat4::IDENTITY,
-        proj: test_perspective(),
-        viewport_px: viewport,
-        max_sh_degree: 0,
-        mip_filter: false,
-        selection: Some(request),
-        selection_preview: None,
-        tint_locked: true,
-        layers: vec![LayerParams::default()],
-        selection_transform: None,
-        selection_lattice: None,
-        selection_soft: None,
-        pick: None,
-        depth_range: None,
-        paint_preview: Some(PaintPreview {
-            hardness: Some(1.0),
-            stamp: Some(offset),
-            ..PaintPreview::new(Paint::default())
-        }),
-        tint_selected: true,
-        selection_color: crate::DEFAULT_SELECTION_COLOR,
-        only_selected: false,
-        rings: false,
-        mesh_occlusion: false,
-        exposure: 1.0,
-        relight: None,
-        split_plane: None,
-        colors: None,
-    };
-    for _ in 0..2 {
-        let mut encoder = device.create_command_encoder(&Default::default());
-        renderer.prepare(&device, &queue, &mut encoder, &mut splats, &frame);
-        queue.submit([encoder.finish()]);
-        frame.selection = None;
-    }
-    let done = loop {
-        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        if let Some(done) = splats.poll_finished_stroke(&device) {
-            break done;
-        }
-    };
-    assert!(done.blend.is_none());
-    let cells = done.stamp.expect("the cells came back");
-    assert_eq!(cells.size, [100, 80]);
-    // Where each splat is seen, in pixels.
-    let proj = test_perspective();
-    let px = |p: [f32; 3]| {
-        let clip = proj * Vec3::from(p).extend(1.0);
-        let ndc = clip.truncate() / clip.w;
-        Vec2::new(ndc.x + 1.0, 1.0 - ndc.y) * 0.5 * Vec2::from(viewport)
-    };
-    let at = |p: Vec2| cells.splats[p.y as usize * 100 + p.x as usize];
-    // Around the big splat's center, it's what's seen, though splats
-    // behind have their centers there.
-    let center = px(front);
-    let near = |i: usize| i > 0 && px(cloud.positions[i]).distance(center) < 3.0;
-    assert!((0..n).filter(|&i| near(i)).count() > 5);
-    for (x, y) in (-3..=3).flat_map(|x| (-3..=3).map(move |y| (x, y))) {
-        let p = center + Vec2::new(x as f32, y as f32);
-        assert_eq!(at(p), 0, "at {p}");
-    }
-    // Clear of it, the small splats are, the opaque ones.
-    let clear = (1..n)
-        .map(|i| px(cloud.positions[i]))
-        .filter(|p| p.x > center.x + 22.0 && p.x < 99.0);
-    for p in clear {
-        let splat = at(p) as usize;
-        assert!(splat > 0 && splat < n && !faint(splat), "at {p}: {splat}");
-    }
-    assert!(
-        cells
-            .splats
-            .iter()
-            .all(|&s| s == u32::MAX || !faint(s as usize))
-    );
-    // The stroke hit something to copy to.
-    assert!(done.hits.iter().any(|w| *w != 0));
-}
-
-/// The Paint plugin's Blend sums of `cloud` (every splat) in cells `cell`
-/// wide, blurred, for every cell within the blur's reach of a splat.
-fn blurred_sums(cloud: &SplatCloud, cell: f32) -> std::collections::HashMap<glam::IVec3, Vec<f32>> {
-    use gw_core::encoding::sigmoid;
-    let n = cloud.sh_rest_count;
-    let width = 4 + n;
-    let mut sums: std::collections::HashMap<glam::IVec3, Vec<f32>> = Default::default();
-    for i in 0..cloud.len() {
-        let key = (Vec3::from(cloud.positions[i]) / cell).floor().as_ivec3();
-        let sum = sums.entry(key).or_insert_with(|| vec![0.0; width]);
-        let alpha = sigmoid(cloud.opacities[i]);
-        sum[0] += alpha;
-        let values = cloud.sh_dc[i]
-            .iter()
-            .chain(&cloud.sh_rest[i * n..(i + 1) * n]);
-        for (s, v) in sum[1..].iter_mut().zip(values) {
-            *s += alpha * v;
-        }
-    }
-    let kernel: Vec<(glam::IVec3, f32)> = (0..125)
-        .map(|k| glam::IVec3::new(k % 5, (k / 5) % 5, k / 25) - 2)
-        .filter_map(|o| {
-            let d2 = o.length_squared() as f32 / 6.25;
-            (d2 < 1.0).then_some((o, (1.0 - d2) * (1.0 - d2)))
-        })
-        .collect();
-    let mut blurred: std::collections::HashMap<glam::IVec3, Vec<f32>> = Default::default();
-    for (&c, s) in &sums {
-        for &(o, w) in &kernel {
-            let out = blurred.entry(c - o).or_insert_with(|| vec![0.0; width]);
-            out.iter_mut().zip(s).for_each(|(a, s)| *a += w * s);
-        }
-    }
-    blurred
 }

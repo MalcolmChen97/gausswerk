@@ -233,7 +233,7 @@ fn frame() -> FrameParams {
         selection_soft: None,
         pick: None,
         depth_range: None,
-        paint_preview: None,
+        recolor: None,
         tint_selected: false,
         selection_color: crate::DEFAULT_SELECTION_COLOR,
         only_selected: false,

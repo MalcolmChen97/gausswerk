@@ -10,7 +10,7 @@ use crate::target::ViewportTarget;
 
 /// The pipelines keeping the nearest fragment: the surface image (the
 /// trainer's views), it with the splat at each pixel (depth-limited
-/// selection, Stamp's sources), and a sky direction's depth map of the
+/// selection and previews), and a sky direction's depth map of the
 /// splats (depth only).
 pub(super) fn nearest_pipelines(
     device: &wgpu::Device,
@@ -128,7 +128,7 @@ pub(super) fn draw_args_buffer(device: &wgpu::Device) -> wgpu::Buffer {
 
 impl SplatRenderer {
     /// Draws the surface image (see `selection.rs`) for depth-limited
-    /// selection and Stamp's sources, with the splat each pixel shows,
+    /// selection and previews (`PreviewStage::seen`), with the splat each pixel shows,
     /// unless it was drawn for `key` already. Uses the uniforms
     /// [`SplatRenderer::prepare`] wrote this frame.
     pub(super) fn draw_surface(

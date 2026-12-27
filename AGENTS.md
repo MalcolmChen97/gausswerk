@@ -42,7 +42,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-io` | Reading and writing files: PLY (custom parser, plain and compressed), `.splat`, `.spz`, SOG, `.ksplat` (read); glTF/OBJ meshes, glTF's splats; projects (`.gwproj`); COLMAP captures and their priors; pictures and MP4 video. Saves are atomic. |
 | `gw-gpu` | What GPU work builds on, whatever it's for: readback, the radix sort, dispatches; feature `testing`: the tests' shared device and every shader through FXC. **On wgpu alone.** |
 | `gw-render` | wgpu renderer: splat pipeline, depth sort, mesh pipeline. |
-| `gpu/*` | Features' work on the GPU, a crate each on `gw-gpu` and, where it needs one, the renderer, whose shading and light maps it can use (`scene::shading`, `scene::light_maps`, `splat::shading`): `gw-gpu-bake` (lit meshes into splats, relit splats' light into their colors), `gw-gpu-train` (fits splats to views, for Refine). The app runs it for the plugins that ask, and hands it the device. |
+| `gpu/*` | Features' work on the GPU, a crate each on `gw-gpu` and, where it needs one, the renderer, whose shading, light maps and preview stage it can use (`scene::shading`, `scene::light_maps`, `splat::shading`, `splat::preview`): `gw-gpu-bake` (lit meshes into splats, relit splats' light into their colors), `gw-gpu-paint` (what a Blend or Stamp stroke makes, drawn while it goes on), `gw-gpu-train` (fits splats to views, for Refine). The app runs it for the plugins that ask, and hands it the device. |
 | `gw-plugin-api` | The plugin contract: `Plugin` trait + `Registry`, contexts and requests. Every feature registers here. |
 | `gw-plugin-headless` | The part of the contract that needs no window: file formats, and which reads or writes a file; commands with their parameters, and recipes of them. **No GPU/UI deps.** `gw-plugin-api` re-exports it, and a plugin that adds these alone (a `HeadlessPlugin`) is built on it, so `gwcli` can load it. |
 | `gw-plugin-kit` | Helpers for plugins on the API's public items: widgets, surface pickers, gizmo and overlay helpers. |
@@ -63,7 +63,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   (gwcli, the app, another crate's tests), it becomes a crate in `crates/ops/`, on
   `gw-core` alone, which they all depend on. `gw-core` keeps the data model and what
   several crates share: a module there that one plugin uses belongs in that plugin. What a feature
-  does on the GPU by itself is a crate in `crates/gpu/`, never a module of `gw-render`.
+  does on the GPU by itself is a crate in `crates/gpu/`, never a module of `gw-render`,
+  which names no feature (a test checks): one that changes how splats are drawn before the
+  document changes gives the renderer passes to run (`gw_render::splat::preview`).
 - `GausswerkApp` and `SceneRenderer` hold the app's and the renderer's state in groups
   (`Toasts`, `Selecting`, `PluginState`; `PostPasses`, `Shadows`): a field a feature
   adds goes in the group it belongs to, or a new one, not loose beside them.

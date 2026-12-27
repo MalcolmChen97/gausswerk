@@ -3,7 +3,6 @@
 
 use gw_core::ShaderValues;
 use gw_core::attributes::{HistogramRequest, Histograms};
-use gw_core::paint::{BlendCells, StampCells};
 
 use super::{GpuSplats, SplatRenderer};
 use crate::filter::{self, FilterInputs};
@@ -76,55 +75,11 @@ impl SplatRenderer {
     }
 }
 
-/// A finished stroke, read back ([`GpuSplats::poll_finished_stroke`]).
-#[derive(Debug, Default)]
-pub struct FinishedStroke {
-    /// Bit `i % 32` of word `i / 32` is set if splat `i` was hit.
-    pub hits: Vec<u32>,
-    /// For a stroke whose preview blended
-    /// ([`gw_core::paint::PaintPreview::blend`]), the cells its averages
-    /// came from: `None` if the table had no room for all of them.
-    pub blend: Option<BlendCells>,
-    /// For a stroke whose preview stamped
-    /// ([`gw_core::paint::PaintPreview::stamp`]), the cells it copied from:
-    /// `None` if the renderer had no room for a cell per pixel.
-    pub stamp: Option<StampCells>,
-}
-
 impl GpuSplats {
     /// The hit bitset of the last finished selection, once it has been read
     /// back (usually a frame or two after it finished). Call every frame.
     pub fn poll_selection(&mut self, device: &wgpu::Device) -> Option<Vec<u32>> {
-        self.poll_finished_stroke(device).map(|done| done.hits)
-    }
-
-    /// [`Self::poll_selection`], with what a stroke's paint preview
-    /// worked out, read back with its hits. Call every frame.
-    pub fn poll_finished_stroke(&mut self, device: &wgpu::Device) -> Option<FinishedStroke> {
-        if self.finished_hits.is_none() {
-            self.finished_hits = Some(self.selection.poll(device)?);
-        }
-        let blend = match &mut self.blend_cells {
-            Some(readback) => {
-                let cells = readback.poll(device)?;
-                self.blend_cells = None;
-                cells
-            }
-            None => None,
-        };
-        let stamp = match &mut self.stamp_cells {
-            Some(readback) => {
-                let cells = readback.poll(device)?;
-                self.stamp_cells = None;
-                cells
-            }
-            None => None,
-        };
-        Some(FinishedStroke {
-            hits: self.finished_hits.take()?,
-            blend,
-            stamp,
-        })
+        self.selection.poll(device)
     }
 
     /// The hits so far of the live stroke in progress

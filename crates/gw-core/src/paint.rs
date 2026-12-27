@@ -209,7 +209,7 @@ impl BlendCells {
 
     /// How far a cell's sums are blurred, in cells: with the interpolation's
     /// cell, a splat's average reaches about `3.5 / CELLS_PER_RADIUS` of the
-    /// blend radius. `blend.wgsl`'s `BLUR` in the renderer mirrors it.
+    /// blend radius. `blend.wgsl`'s `BLUR` in gw-gpu-paint mirrors it.
     pub const BLUR: f32 = 2.5;
 }
 
@@ -244,7 +244,7 @@ impl StampCells {
     /// else of the nearest ring of cells around it that holds any, the one
     /// whose cell's center is nearest `px` (the first, a row at a time,
     /// on a tie), up to [`Self::REACH`] rings out. `None` off the
-    /// viewport or with none in reach. The renderer's `stamp.wgsl`
+    /// viewport or with none in reach. gw-gpu-paint's `stamp.wgsl`
     /// mirrors this.
     pub fn source_at(&self, px: Vec2) -> Option<u32> {
         let px = px + self.origin;

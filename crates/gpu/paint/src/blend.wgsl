@@ -19,8 +19,21 @@
 // `STALE`, and the frame its blur was last worked out in), the sums per
 // slot (fixed point, `SCALE`), the blurred sums per slot (f32), then a bit
 // per splat taken in as a source, and a bit per splat whose colors were
-// written. `project.wgsl` and `paint_preview.wgsl` are prepended to this
-// file.
+// written. The renderer's `preview.wgsl` and `coefficients.wgsl` are prepended
+// to this file.
+
+struct BlendParams {
+    // x: the cell width, world units.
+    cell: vec4<f32>,
+    // The cell the keys count from (`cell_key`).
+    origin: vec4<i32>,
+    // x: the slots in the table (a power of two); y: this frame's number,
+    // from 1 (`blurred_at`).
+    table: vec4<u32>,
+};
+
+@group(1) @binding(0) var<uniform> params: BlendParams;
+@group(1) @binding(1) var<storage, read_write> grid: array<atomic<u32>>;
 
 // Header words: [0] slots in use, [1] 1 if a cell found no slot.
 const HEADER: u32 = 16u;
@@ -60,7 +73,7 @@ fn seen_at(word: u32) -> u32 {
 }
 
 fn done_at(word: u32) -> u32 {
-    return seen_at(params.hits_at.w) + word;
+    return seen_at(stage.hits_at.w) + word;
 }
 
 fn cell_of(p: vec3<f32>) -> vec3<i32> {
@@ -189,7 +202,7 @@ fn take(
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
     let w = invocation(lid, wg, groups);
-    if w >= params.hits_at.w {
+    if w >= stage.hits_at.w {
         return;
     }
     let hit = hits[w];
@@ -206,7 +219,7 @@ fn take(
     while bits != 0u {
         let i = w * 32u + firstTrailingBit(bits);
         bits &= bits - 1u;
-        if i >= params.splats.x {
+        if i >= stage.splats.x {
             break;
         }
         let c = cell_of(world_center(i));
@@ -248,14 +261,14 @@ fn reach(
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
     let w = invocation(lid, wg, groups);
-    if w >= params.hits_at.w {
+    if w >= stage.hits_at.w {
         return;
     }
     var bits = hits[w] & ~atomicLoad(&grid[done_at(w)]);
     while bits != 0u {
         let i = w * 32u + firstTrailingBit(bits);
         bits &= bits - 1u;
-        if i >= params.splats.x || !is_target(i) {
+        if i >= stage.splats.x || !is_target(i) {
             continue;
         }
         let base = vec3<i32>(corner_base(world_center(i)));
@@ -348,7 +361,7 @@ fn blur(
     for (var j = 0u; j < n; j++) {
         atomicStore(&grid[at + j], bitcast<u32>(sum[j]));
     }
-    atomicStore(&grid[flags_at(s) + 1u], params.table.z);
+    atomicStore(&grid[flags_at(s) + 1u], params.table.y);
 }
 
 // The splats the brush reaches get the colors of their averages: new ones,
@@ -360,7 +373,7 @@ fn colors(
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
     let w = invocation(lid, wg, groups);
-    if w >= params.hits_at.w {
+    if w >= stage.hits_at.w {
         return;
     }
     let done = atomicLoad(&grid[done_at(w)]);
@@ -371,7 +384,7 @@ fn colors(
         let bit = firstTrailingBit(bits);
         let i = w * 32u + bit;
         bits &= bits - 1u;
-        if i >= params.splats.x || !is_target(i) {
+        if i >= stage.splats.x || !is_target(i) {
             continue;
         }
         let p = world_center(i);
@@ -384,7 +397,7 @@ fn colors(
         for (var k = 0u; k < 8u; k++) {
             let slot = find(cell_key(b + corner(k)));
             corners[k] = slot;
-            if slot != NONE && atomicLoad(&grid[flags_at(slot) + 1u]) == params.table.z {
+            if slot != NONE && atomicLoad(&grid[flags_at(slot) + 1u]) == params.table.y {
                 fresh = true;
             }
         }
@@ -414,13 +427,13 @@ fn colors(
             }
             // SH coefficients are in the splat's layer's frame.
             let layer = layer_entry(state_layer(state[i]));
-            let world_dir = view_dir(params.view, params.proj, params.eye.xyz, p);
+            let world_dir = view_dir(stage.view, stage.proj, stage.eye.xyz, p);
             let dir = normalize(upper3(layer.model_inv) * world_dir);
             seen = pack_color(eval_coeffs(&avg, dir));
             base_color = pack_color(coeff(&avg, 0u));
         }
-        hits[params.hits_at.y + i] = seen;
-        hits[params.hits_at.z + i] = base_color;
+        hits[stage.hits_at.y + i] = seen;
+        hits[stage.hits_at.z + i] = base_color;
         now_done |= 1u << bit;
     }
     if now_done != done {

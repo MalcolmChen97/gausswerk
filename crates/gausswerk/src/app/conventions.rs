@@ -497,6 +497,79 @@ fn plugins_read_environment_variables_in_tests_only() {
     }
 }
 
+/// The renderer names no feature, so it doesn't grow with every one: a
+/// feature's GPU work is a crate in `crates/gpu/`, on seams that say what they
+/// do and not for whom. Neither its code nor its comments (nor gw-gpu's) name a
+/// built-in plugin, or use a module of gw-core named as one.
+#[test]
+fn the_renderer_names_no_feature() {
+    // Plugins named as something the document has, each with why it's drawn.
+    let drawn = [
+        (
+            "attributes",
+            "what gw-core works out of a splat, which selections and histograms ask for",
+        ),
+        ("capture", "a layer's cameras, whose views are rendered"),
+        ("crop", "a layer's, cutting what's drawn of it"),
+        (
+            "lattice",
+            "an edit of gw-core's (`Edit::Deform`), which any plugin can preview: where a \
+             splat is has to be the same for drawing, selecting, picking and shadows",
+        ),
+        ("lighting", "the scene's, which everything is lit by"),
+    ];
+    assert!(names_feature("// as the Paint tool's edit does", "paint"));
+    assert!(!names_feature("// Paint the splats first", "paint"));
+    let root = root();
+    let names: Vec<String> = std::fs::read_dir(root.join("crates/plugins"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| !drawn.iter().any(|(d, _)| d == name))
+        .collect();
+    let mut found = Vec::new();
+    let mut read = 0;
+    for dir in ["crates/gw-render/src", "crates/gw-gpu/src"] {
+        for file in files_with(&root.join(dir), &["rs", "wgsl"]) {
+            if is_test_file(&file) {
+                continue;
+            }
+            read += 1;
+            let text = std::fs::read_to_string(&file).unwrap();
+            // Without the test module: as many lines as its code has.
+            let lines = code(&file).lines().count();
+            for (n, line) in text.lines().take(lines).enumerate() {
+                if names.iter().any(|name| names_feature(line, name)) {
+                    found.push(format!("{}:{}: {}", file.display(), n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(read > 60, "only {read} files read");
+    assert!(
+        found.is_empty(),
+        "the renderer names features (say what it does, not for whom; a feature's own \
+         passes go in `crates/gpu/`):\n{}",
+        found.join("\n")
+    );
+}
+
+/// Whether `line` names the plugin whose folder is `name`: by its module of
+/// gw-core, its crate, or as a title within a sentence ("the Paint tool"),
+/// where a capital isn't the sentence's own.
+fn names_feature(line: &str, name: &str) -> bool {
+    let module = name.replace('-', "_");
+    if has_word(line, &format!("gw_core::{module}")) || line.contains(&format!("gw-plugin-{name}"))
+    {
+        return true;
+    }
+    let mut title = name.replace('-', " ");
+    title[..1].make_ascii_uppercase();
+    line.match_indices(&title).any(|(at, _)| {
+        let before = line[..at].strip_suffix(' ').unwrap_or("");
+        before.ends_with(|c: char| c.is_alphanumeric() || c == ',') && has_word(&line[at..], &title)
+    })
+}
+
 /// A public module of gw-core (or gw-plugin-kit) that only one crate uses
 /// belongs in that crate (AGENTS.md, "Architecture rules"): gw-core is the
 /// data model and what several crates share, the kit what several plugins

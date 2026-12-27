@@ -10,7 +10,6 @@
 #![warn(clippy::excessive_nesting)]
 
 mod attributes;
-mod blend;
 pub mod camera;
 mod filter;
 #[cfg(all(test, windows))]
@@ -22,7 +21,6 @@ pub mod relight;
 pub mod scene;
 mod selection;
 pub mod splat;
-mod stamp;
 mod target;
 mod values;
 pub mod views;
@@ -40,7 +38,6 @@ pub use self::scene::{
 };
 pub use self::selection::{Falloff, SelectionRequest};
 pub use self::splat::{
-    DEFAULT_SELECTION_COLOR, FinishedStroke, FrameParams, GpuSplats, SplatRenderer, SplitPart,
-    UploadError,
+    DEFAULT_SELECTION_COLOR, FrameParams, GpuSplats, SplatRenderer, SplitPart, UploadError,
 };
 pub use self::target::{ViewportDraw, ViewportTarget};

@@ -9,7 +9,7 @@
 //!
 //! Two viewport-sized images help: the surface (view depth of the nearest
 //! fairly opaque splat per pixel, drawn by `SplatRenderer::prepare` for the
-//! Surface depth limit and Stamp, with the splat it is of beside it) and the
+//! Surface depth limit and previews, with the splat it is of beside it) and the
 //! lasso's mask (filled on the CPU).
 
 use gw_core::{DepthLimit, SelectionShape, rasterize_polygon};
@@ -40,21 +40,22 @@ pub struct SelectionRequest {
     /// Only splats of this layer are hit (the active one, where the selection
     /// lies); `None`: any layer's.
     pub layer: Option<u16>,
-    /// For a paint stroke's preview: a capsule also gives each splat it hits
+    /// For a stroke whose hits are recolored: a capsule also gives each splat it hits
     /// a weight, the brush falloff at its center's distance from the
     /// segment, the highest of the stroke's steps. The render shader reads
     /// it ([`SelectionBuffers::hits`]).
     pub falloff: Option<Falloff>,
 }
 
-/// How a paint stroke's capsule weighs the splats it hits
+/// How a stroke's capsule weighs the splats it hits
 /// ([`SelectionRequest::falloff`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Falloff {
-    /// The [`gw_core::paint::falloff`]'s hardness.
+    /// The fraction of `span` the weight stays 1 within, easing to 0 at its
+    /// edge.
     pub hardness: f32,
     /// The fraction of the capsule's radius the falloff spans: splats hit
-    /// farther out get weight 0 ([`gw_core::paint::PaintPreview::falloff_span`]).
+    /// farther out get weight 0.
     pub span: f32,
 }
 
@@ -156,7 +157,7 @@ pub(crate) struct SelectTargets {
     pub surface: wgpu::TextureView,
     pub surface_depth: wgpu::TextureView,
     /// The splat each pixel of the surface shows, as `u32::MAX - index`
-    /// (0: none), drawn with it: Stamp's sources (`stamp.rs`).
+    /// (0: none), drawn with it (`PreviewStage::seen`).
     pub ids: wgpu::Texture,
     mask: wgpu::Texture,
     bind_group: wgpu::BindGroup,
@@ -250,8 +251,8 @@ pub(crate) struct SelectionBuffers {
     /// ([`SelectionRequest::falloff`]), 0 if not weighed. The render shader
     /// reads both for the live preview; only the bits are read back. After
     /// the weights, from word `colors_at`, a word per splat: the color a
-    /// blend stroke moves it toward, as seen, then from `bases_at` its
-    /// base color (`blend.wgsl`).
+    /// preview moves it toward, as seen, then from `bases_at` its base color
+    /// (`splat/preview.wgsl`).
     pub hits: wgpu::Buffer,
     /// Where the weights start in `hits`, in words.
     pub weights_at: u32,
@@ -326,9 +327,9 @@ impl SelectionBuffers {
         count: u32,
     ) -> Self {
         // Must match `brush_weight`, `own_color` and `own_base` in splat.wgsl.
-        // The colors are made for every cloud, though only Blend and Stamp
-        // write them: made on the first such stroke, in a buffer of their
-        // own, they'd take another binding in the draw passes, and remaking
+        // The colors are made for every cloud, though only some previews'
+        // passes write them: made on the first such stroke, in a buffer of
+        // their own, they'd take another binding in the draw passes, and remaking
         // this one would remake every bind group that holds it (the draw
         // passes', the selection's, the attributes', the occluders'). They
         // add 8 bytes a splat to the tens its own buffers take (hundreds

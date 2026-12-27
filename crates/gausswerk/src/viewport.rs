@@ -5,7 +5,9 @@ use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use gw_core::SelectionMode;
 use gw_core::attributes::HistogramRequest;
+use gw_core::paint::PaintPreview;
 use gw_gpu_bake::mesh::Baker;
+use gw_gpu_paint::PaintPreviews;
 use gw_render::{
     FrameParams, GpuSplats, GridFrame, GridRenderer, LayerParams, Lighting, MeshDraw, OrbitCamera,
     SceneFrame, SceneRenderer, SelectionRequest, SplatRenderer, ViewportDraw, ViewportTarget, wgpu,
@@ -26,6 +28,8 @@ pub(crate) struct ViewportResources {
     pub grid: GridRenderer,
     /// Bakes meshes of `scene` into splats.
     pub baker: Baker,
+    /// What a paint stroke in progress makes of `splats`.
+    pub paints: PaintPreviews,
     /// What the renderers above draw into, drawn onto the window.
     pub target: ViewportTarget,
     /// To ask for more frames while contact shadows are worked out. Kept
@@ -42,6 +46,8 @@ pub(crate) use gw_plugin_api::ViewSettings;
 /// One frame's draw request. egui runs `prepare`/`paint` later, during rendering.
 struct ViewportCallback {
     frame: FrameParams,
+    /// What `frame.recolor` is of.
+    paint: Option<PaintPreview>,
     scene: SceneFrame,
     grid: Option<GridFrame>,
     histograms: Option<(HistogramRequest, Option<u16>)>,
@@ -65,6 +71,7 @@ impl CallbackTrait for ViewportCallback {
                 splats,
                 scene,
                 baker: _,
+                paints,
                 grid,
                 target,
                 ctx,
@@ -110,7 +117,9 @@ impl CallbackTrait for ViewportCallback {
                 grid.prepare(queue, frame);
             }
             if let Some(splats) = splats {
-                renderer.prepare(device, queue, encoder, splats, &self.frame);
+                let mut preview = paints.of(self.paint);
+                let frame = &self.frame;
+                renderer.prepare_previewed(device, queue, encoder, splats, frame, &mut preview);
                 if let Some((request, layer)) = &self.histograms {
                     renderer.histograms(queue, encoder, splats, request, *layer);
                 }
@@ -157,8 +166,8 @@ pub(crate) fn allocate(ui: &mut egui::Ui) -> egui::Response {
 pub(crate) struct FrameExtras {
     pub selection: Option<SelectionRequest>,
     pub selection_preview: Option<SelectionMode>,
-    /// See [`FrameParams::paint_preview`].
-    pub paint_preview: Option<gw_core::paint::PaintPreview>,
+    /// How the stroke in progress paints the splats it hit so far.
+    pub paint_preview: Option<PaintPreview>,
     /// Don't highlight selected splats (see [`FrameParams::tint_selected`]).
     pub hide_selection: bool,
     /// See [`FrameParams::selection_color`].
@@ -251,7 +260,7 @@ pub(crate) fn viewport_shape(
         mip_filter: settings.mip_filter,
         selection,
         selection_preview: extras.selection_preview,
-        paint_preview: extras.paint_preview,
+        recolor: extras.paint_preview.as_ref().map(gw_gpu_paint::recolor),
         tint_selected: !extras.hide_selection,
         selection_color,
         only_selected: false,
@@ -273,6 +282,7 @@ pub(crate) fn viewport_shape(
         render_rect,
         ViewportCallback {
             frame,
+            paint: extras.paint_preview,
             scene,
             grid,
             histograms,

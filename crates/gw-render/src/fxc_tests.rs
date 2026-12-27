@@ -14,8 +14,7 @@ fn modules() -> Vec<(&'static str, String)> {
         ("attributes", crate::attributes::SOURCE.into()),
         ("pick", crate::pick::SOURCE.into()),
         ("select", crate::selection::SOURCE.into()),
-        ("blend", crate::blend::SOURCE.into()),
-        ("stamp", crate::stamp::SOURCE.into()),
+        ("preview", crate::splat::preview::SOURCE.into()),
         (
             "contact_shadows",
             crate::splat::contact_shadows::SOURCE.into(),

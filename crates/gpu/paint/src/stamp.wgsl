@@ -1,6 +1,6 @@
 // Stamp's preview (`stamp.rs`): where a Stamp stroke goes, each splat it
 // reaches moves toward the SH coefficients of another splat, its source:
-// the splat seen `params.stamp.xy` pixels away on screen. The Paint tool's
+// the splat seen `params.offset.xy` pixels away on screen. The Paint tool's
 // edit copies from the same sources: the cells this reads come back to it
 // (`gw_core::paint::StampCells`, whose `source_at` the `source_at` here
 // mirrors). A cell is a viewport pixel, holding the splat the selection's
@@ -17,8 +17,19 @@
 // `grid` holds, per cell, its splat (`NONE - index`, so 0 is none), a row
 // of `params.screen.w` cells at a time (a texture copy's rows are whole
 // multiples of 256 bytes: the cells past the viewport's width are empty),
-// then a bit per splat whose colors were written. `project.wgsl` and
-// `paint_preview.wgsl` are prepended to this file.
+// then a bit per splat whose colors were The renderer's
+// `preview.wgsl` and `coefficients.wgsl` are prepended to this file.
+
+struct StampParams {
+    // xy: the offset from a splat to its source, in pixels.
+    offset: vec4<f32>,
+    // x and y: the cells across and down; z: the layer whose splats are
+    // sources (NONE: any); w: the cells a row holds.
+    screen: vec4<u32>,
+};
+
+@group(1) @binding(0) var<uniform> params: StampParams;
+@group(1) @binding(1) var<storage, read_write> grid: array<atomic<u32>>;
 
 // `StampCells::REACH`.
 const REACH: i32 = 2;
@@ -34,9 +45,9 @@ fn stamped_at(word: u32) -> u32 {
 // Where world point `p` is seen, in viewport pixels (as the Paint tool's
 // `to_px`), and its clip-space w (not above 0 behind the camera).
 fn to_px(p: vec3<f32>) -> vec3<f32> {
-    let clip = params.proj * params.view * vec4<f32>(p, 1.0);
+    let clip = stage.proj * stage.view * vec4<f32>(p, 1.0);
     let ndc = clip.xy / clip.w;
-    return vec3<f32>(vec2<f32>(ndc.x + 1.0, 1.0 - ndc.y) * 0.5 * params.stamp.zw, clip.w);
+    return vec3<f32>(vec2<f32>(ndc.x + 1.0, 1.0 - ndc.y) * 0.5 * stage.viewport.xy, clip.w);
 }
 
 // The cell at viewport pixel `px`, or (-1, -1) off the viewport.
@@ -66,7 +77,7 @@ fn keep(
         return;
     }
     let v = atomicLoad(&grid[cell]);
-    if v != 0u && (NONE - v >= params.splats.x || state_layer(state[NONE - v]) != params.screen.z) {
+    if v != 0u && (NONE - v >= stage.splats.x || state_layer(state[NONE - v]) != params.screen.z) {
         atomicStore(&grid[cell], 0u);
     }
 }
@@ -123,7 +134,7 @@ fn colors(
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
     let w = invocation(lid, wg, groups);
-    if w >= params.hits_at.w {
+    if w >= stage.hits_at.w {
         return;
     }
     let done = atomicLoad(&grid[stamped_at(w)]);
@@ -134,14 +145,14 @@ fn colors(
         let bit = firstTrailingBit(bits);
         let i = w * 32u + bit;
         bits &= bits - 1u;
-        if i >= params.splats.x || !is_target(i) {
+        if i >= stage.splats.x || !is_target(i) {
             continue;
         }
         let p = world_center(i);
         let px = to_px(p);
         var seen = 0u;
         var base = 0u;
-        let s = select(NONE, source_at(px.xy + params.stamp.xy), px.z > 0.0);
+        let s = select(NONE, source_at(px.xy + params.offset.xy), px.z > 0.0);
         if s != NONE {
             var c: array<f32, 49>;
             for (var h = 0u; h + 1u < n; h++) {
@@ -150,13 +161,13 @@ fn colors(
             // SH coefficients are in the layer's frame (the source's too:
             // a stroke hits one layer).
             let layer = layer_entry(state_layer(state[i]));
-            let world_dir = view_dir(params.view, params.proj, params.eye.xyz, p);
+            let world_dir = view_dir(stage.view, stage.proj, stage.eye.xyz, p);
             let dir = normalize(upper3(layer.model_inv) * world_dir);
             seen = pack_color(eval_coeffs(&c, dir));
             base = pack_color(coeff(&c, 0u));
         }
-        hits[params.hits_at.y + i] = seen;
-        hits[params.hits_at.z + i] = base;
+        hits[stage.hits_at.y + i] = seen;
+        hits[stage.hits_at.z + i] = base;
         now_done |= 1u << bit;
     }
     if now_done != done {

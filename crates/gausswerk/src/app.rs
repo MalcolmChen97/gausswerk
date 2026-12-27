@@ -193,6 +193,7 @@ impl GausswerkApp {
             let scene = SceneRenderer::new(&rs.device, &rs.queue, format);
             let grid = GridRenderer::new(&rs.device, format, renderer.occluder_layout());
             let target = ViewportTarget::new(&rs.device, rs.target_format);
+            let paints = gw_gpu_paint::PaintPreviews::new(&rs.device, &renderer);
             rs.renderer
                 .write()
                 .callback_resources
@@ -201,6 +202,7 @@ impl GausswerkApp {
                     splats: None,
                     scene,
                     baker: gw_gpu_bake::mesh::Baker::default(),
+                    paints,
                     grid,
                     target,
                     ctx: cc.egui_ctx.clone(),
@@ -308,14 +310,18 @@ impl GausswerkApp {
         &self,
         f: impl FnOnce(&mut GpuSplats, &egui_wgpu::RenderState) -> R,
     ) -> Option<R> {
+        self.with_viewport(|viewport, rs| Some(f(viewport.splats.as_mut()?, rs)))?
+    }
+
+    /// Runs `f` on what the viewport is drawn with, if there's a GPU.
+    fn with_viewport<R>(
+        &self,
+        f: impl FnOnce(&mut ViewportResources, &egui_wgpu::RenderState) -> R,
+    ) -> Option<R> {
         let rs = self.render_state.as_ref()?;
         let mut renderer = rs.renderer.write();
-        let splats = renderer
-            .callback_resources
-            .get_mut::<ViewportResources>()?
-            .splats
-            .as_mut()?;
-        Some(f(splats, rs))
+        let viewport = renderer.callback_resources.get_mut()?;
+        Some(f(viewport, rs))
     }
 
     /// The top bar, the column and the viewport.

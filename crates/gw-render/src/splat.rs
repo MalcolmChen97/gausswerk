@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use glam::{Mat4, Vec3, Vec4};
 use gw_core::lattice::Lattice;
-use gw_core::paint::PaintPreview;
 use gw_core::soft::SoftField;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape, ShaderColors};
 use gw_gpu::compute::dispatch_size;
@@ -14,7 +13,6 @@ use gw_gpu::radix_sort::{RadixSorter, SortBuffers};
 
 use self::draw::nearest_pipelines;
 use crate::attributes::{AttributeBuffers, AttributePipelines, SplatLayout};
-use crate::blend::{BlendGrid, BlendPipelines, CellsReadback};
 use crate::filter::{ColorDraw, FilterInputs, FilterPipelines};
 use crate::pick::{PickBuffers, PickPipeline};
 use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement, layer_table};
@@ -22,14 +20,13 @@ use crate::relight::{Relight, RelightGpu};
 use crate::selection::{
     SelectFrame, SelectPipeline, SelectionBuffers, SelectionRequest, SurfaceKey,
 };
-use crate::stamp::{StampGrid, StampPipelines, StampReadback};
 use crate::target::{UNDER, ViewportTarget};
 use crate::values::SplatValues;
 
 pub(crate) mod contact_shadows;
 mod draw;
 mod layouts;
-mod paint_previews;
+pub mod preview;
 mod queries;
 pub mod shading;
 pub(crate) mod sky_light;
@@ -39,7 +36,7 @@ mod upload;
 
 pub(crate) use self::contact_shadows::ContactShadowBatch;
 use self::layouts::{draw_layout, no_occluder, splat_layout};
-pub use self::queries::FinishedStroke;
+use self::preview::{PreviewInputs, PreviewStage, Recolor, RecolorGpu, SplatPreview};
 pub(crate) use self::sun::SUN_MAP_SIZE;
 use self::upload::StateHashes;
 pub use self::upload::UploadError;
@@ -79,8 +76,9 @@ impl SkyView {
 }
 
 impl GpuSplats {
-    /// Identifies this upload (see the `id` field).
-    pub(crate) fn id(&self) -> u64 {
+    /// Identifies this upload: unique among all of them, and another one
+    /// once the buffers are replaced.
+    pub fn id(&self) -> u64 {
         self.id
     }
 
@@ -137,9 +135,9 @@ pub struct FrameParams {
     /// Show this view-depth range (near, far) of a Range selection: splats
     /// in front of it are drawn cool gray, those beyond it warm gray.
     pub depth_range: Option<[f32; 2]>,
-    /// While a paint stroke is in progress, draw the splats it hit so far
-    /// painted (the hit set of [`FrameParams::selection`]).
-    pub paint_preview: Option<PaintPreview>,
+    /// While a stroke is in progress, draw the splats it hit so far (the hit
+    /// set of [`FrameParams::selection`]) with another color or opacity.
+    pub recolor: Option<Recolor>,
     /// Draw selected splats highlighted.
     pub tint_selected: bool,
     /// The color selected splats are highlighted in, and those a selection in
@@ -193,7 +191,7 @@ impl FrameParams {
             selection_soft: None,
             pick: None,
             depth_range: None,
-            paint_preview: None,
+            recolor: None,
             tint_selected: false,
             selection_color: DEFAULT_SELECTION_COLOR,
             only_selected,
@@ -229,12 +227,10 @@ struct Uniforms {
     selection: [u32; 4],
     // Depth range to show: near, far, 1 = on, unused.
     range: [f32; 4],
-    // Paint preview: color, strength.
-    paint: [f32; 4],
-    // Paint preview: target opacity, 1 = paint opacity, 1 = paint color, unused.
-    paint_opacity: [f32; 4],
-    // Paint preview: flatten, unused.
-    paint_rest: [f32; 4],
+    // The stroke's color, strength (`RecolorGpu`).
+    recolor: [f32; 4],
+    // Its opacity, kind of color, 1 = weighted, flatten.
+    recolor_goal: [f32; 4],
     // The selection's color (sRGB), unused.
     selection_color: [f32; 4],
     // Contact shadow strength; depth-map units per world unit (occluder pass).
@@ -299,10 +295,8 @@ pub struct SplatRenderer {
     attributes: AttributePipelines,
     /// Plugins' WGSL filters.
     filters: FilterPipelines,
-    /// Blend's preview.
-    blend: BlendPipelines,
-    /// Stamp's preview.
-    stamp: StampPipelines,
+    /// Group 0 of previews' passes.
+    preview_layout: wgpu::BindGroupLayout,
 }
 
 /// A splat cloud uploaded to the GPU, plus what's needed to keep it sorted.
@@ -375,18 +369,15 @@ pub struct GpuSplats {
     soft: Option<soft::SplatSoft>,
     /// The splats relighting's maps draw, made on first use.
     relight_list: Option<sky_light::RelightList>,
-    /// Blend's preview table while a paint stroke blends.
-    blend: Option<BlendGrid>,
-    /// The table of a finished blending stroke being read back, for its
-    /// hits to wait for ([`GpuSplats::poll_finished_stroke`]).
-    blend_cells: Option<CellsReadback>,
-    /// Stamp's cells while a paint stroke stamps.
-    stamp: Option<StampGrid>,
-    /// The cells of a finished stamping stroke being read back, as
-    /// `blend_cells`.
-    stamp_cells: Option<StampReadback>,
-    /// A finished stroke's hits, read back while its table is still being.
-    finished_hits: Option<Vec<u32>>,
+    /// What previews' passes read, made on first use.
+    preview: Option<PreviewInputs>,
+}
+
+/// What others do within [`SplatRenderer::prepare`].
+struct Hooks<'a> {
+    preview: Option<&'a mut dyn SplatPreview>,
+    /// See [`SplatRenderer::prepare_staged`].
+    between: &'a mut dyn FnMut(&mut wgpu::CommandEncoder),
 }
 
 /// Everything a frame's shading of the splats depends on: when the next
@@ -520,8 +511,6 @@ impl SplatRenderer {
         let (no_sun, no_sun_project) =
             stand_ins.groups(device, &sun_layout, &project_pipeline, &sun_sampler);
         let (no_soft, no_soft_project) = soft::stand_ins(device, &soft_layout, &project_pipeline);
-        let blend = BlendPipelines::new(device);
-        let stamp = StampPipelines::new(device, &blend.layout);
 
         Self {
             pipeline,
@@ -554,8 +543,7 @@ impl SplatRenderer {
             pick: PickPipeline::new(device),
             attributes: AttributePipelines::new(device),
             filters: FilterPipelines::new(device),
-            blend,
-            stamp,
+            preview_layout: preview::layout(device),
         }
     }
 
@@ -570,7 +558,29 @@ impl SplatRenderer {
         splats: &mut GpuSplats,
         frame: &FrameParams,
     ) {
-        self.prepare_staged(device, queue, encoder, splats, frame, |_| {});
+        let hooks = Hooks {
+            preview: None,
+            between: &mut |_| {},
+        };
+        self.prepare_hooked(device, queue, encoder, splats, frame, hooks);
+    }
+
+    /// [`SplatRenderer::prepare`], with a feature's passes that change how
+    /// the splats are drawn. `frame.recolor` says what's made of what they write.
+    pub fn prepare_previewed(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &mut GpuSplats,
+        frame: &FrameParams,
+        preview: &mut dyn SplatPreview,
+    ) {
+        let hooks = Hooks {
+            preview: Some(preview),
+            between: &mut |_| {},
+        };
+        self.prepare_hooked(device, queue, encoder, splats, frame, hooks);
     }
 
     /// [`SplatRenderer::prepare`], calling `between` with the encoder after
@@ -587,6 +597,23 @@ impl SplatRenderer {
         frame: &FrameParams,
         mut between: impl FnMut(&mut wgpu::CommandEncoder),
     ) {
+        let hooks = Hooks {
+            preview: None,
+            between: &mut between,
+        };
+        self.prepare_hooked(device, queue, encoder, splats, frame, hooks);
+    }
+
+    fn prepare_hooked(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &mut GpuSplats,
+        frame: &FrameParams,
+        hooks: Hooks<'_>,
+    ) {
+        let Hooks { preview, between } = hooks;
         let (place, lattice) = Placement::new(
             frame.selection_transform,
             frame.selection_lattice.as_ref(),
@@ -604,15 +631,6 @@ impl SplatRenderer {
         splats.selection.copy_live(encoder);
         splats.pick.start_readback();
         splats.attributes.start_readback();
-        if let Some(blend) = &mut splats.blend {
-            blend.start_readback();
-        }
-        if let Some(cells) = &mut splats.blend_cells {
-            cells.start();
-        }
-        if let Some(cells) = &mut splats.stamp_cells {
-            cells.start();
-        }
         if let Some(values) = &mut splats.values {
             values.start_readback();
         }
@@ -627,7 +645,7 @@ impl SplatRenderer {
             count: splats.count,
             groups,
         };
-        // What the surface image is drawn for, when a selection or a stamp
+        // What the surface image is drawn for, when a selection or a preview
         // needs it.
         let generation = splats.generation;
         let surface_key = || SurfaceKey {
@@ -704,9 +722,18 @@ impl SplatRenderer {
         if splats.count == 0 {
             return;
         }
-        let blended = self.encode_blend(device, queue, encoder, splats, frame);
-        let surface = (&select_frame, surface_key);
-        let stamped = self.encode_stamp(device, queue, encoder, splats, frame, surface);
+        let previewed = preview.is_some_and(|preview| {
+            preview.encode(&mut PreviewStage {
+                device,
+                queue,
+                encoder,
+                frame,
+                renderer: self,
+                splats,
+                select_frame: &select_frame,
+                surface_key: &surface_key,
+            })
+        });
         // A selection made this frame changes the hits, which the colors show.
         let key = ProjectKey {
             uniforms: bytemuck::bytes_of(&uniforms).to_vec(),
@@ -714,11 +741,7 @@ impl SplatRenderer {
             generation: splats.generation,
             colors: frame.colors.clone(),
         };
-        if frame.selection.is_none()
-            && !blended
-            && !stamped
-            && splats.projected_for.as_ref() == Some(&key)
-        {
+        if frame.selection.is_none() && !previewed && splats.projected_for.as_ref() == Some(&key) {
             return;
         }
         splats.projected_for = Some(key);
@@ -741,6 +764,8 @@ impl SplatRenderer {
         groups: (u32, u32),
     ) -> Uniforms {
         let eye = frame.view.inverse().w_axis;
+        let recolor = frame.recolor.as_ref().map(RecolorGpu::from);
+        let recolor = recolor.unwrap_or_default();
         Uniforms {
             view: frame.view.to_cols_array_2d(),
             proj: frame.proj.to_cols_array_2d(),
@@ -757,38 +782,17 @@ impl SplatRenderer {
             selection: [
                 frame.selection_preview.map_or(0, |m| m as u32 + 1),
                 frame.tint_locked as u32,
-                // 0 = no paint preview, else 1 + the mode.
-                frame.paint_preview.map_or(0, |p| p.paint.mode as u32 + 1),
+                recolor.on as u32,
                 (!frame.tint_selected) as u32
-                    | (frame.paint_preview.is_some_and(|p| p.only_selected) as u32) << 1
+                    | (recolor.only_selected as u32) << 1
                     | (frame.only_selected as u32) << 2
                     | (frame.rings as u32) << 3,
             ],
             range: frame
                 .depth_range
                 .map_or([0.0; 4], |[near, far]| [near, far, 1.0, 0.0]),
-            paint: frame.paint_preview.map_or([0.0; 4], |p| {
-                let c = p.paint.color;
-                [c.x, c.y, c.z, p.paint.strength]
-            }),
-            paint_opacity: frame.paint_preview.map_or([0.0; 4], |p| {
-                let on = |b: bool| b as u32 as f32;
-                [
-                    p.paint.opacity,
-                    on(p.paint.set_opacity),
-                    // 2: toward each splat's own color (`blend.wgsl`,
-                    // `stamp.wgsl`).
-                    if p.blend.is_some() || p.stamp.is_some() {
-                        2.0
-                    } else {
-                        on(p.paint.recolor)
-                    },
-                    on(p.hardness.is_some()),
-                ]
-            }),
-            paint_rest: frame
-                .paint_preview
-                .map_or([0.0; 4], |p| [p.paint.flatten, 0.0, 0.0, 0.0]),
+            recolor: recolor.color,
+            recolor_goal: recolor.goal,
             selection_color: frame.selection_color.extend(0.0).to_array(),
             sky: [splats.contact_strength, 0.0, 0.0, 0.0],
             prepass: [splats.count, groups.0, splats.capacity, groups.0 * groups.1],
@@ -892,6 +896,12 @@ impl SplatRenderer {
     /// An `occluder` bind group with no meshes in it (a 1 × 1 stand-in).
     pub fn no_occluder(&self) -> &wgpu::BindGroup {
         &self.no_occluder
+    }
+
+    /// The layout of [`PreviewStage::inputs`], group 0 of a preview's
+    /// pipelines.
+    pub fn preview_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.preview_layout
     }
 
     /// The format of the targets [`SplatRenderer::paint`] draws into.

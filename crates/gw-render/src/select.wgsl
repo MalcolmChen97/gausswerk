@@ -35,7 +35,7 @@ struct SelectParams {
     behind: u32,
     // Only splats of this layer are hit; ANY_LAYER: any layer's.
     layer: u32,
-    // A paint stroke's brush falloff hardness, to weigh capsule hits by
+    // The brush falloff's hardness, to weigh a stroke's capsule hits by
     // (`mark_hit`); < 0: they aren't weighed.
     hardness: f32,
     // Where the weights start in `hits`, in words.
@@ -452,7 +452,7 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     }
 }
 
-// Brush falloff (gw_core::paint::falloff): 1 within `hardness` of the radius,
+// Brush falloff (as gw-core's `falloff`): 1 within `hardness` of the radius,
 // easing to 0 at `d` = 1 (`d` = distance from the stroke / radius).
 fn brush_falloff(d: f32, hardness: f32) -> f32 {
     let h = clamp(hardness, 0.0, 1.0);
@@ -466,9 +466,9 @@ fn brush_falloff(d: f32, hardness: f32) -> f32 {
     return 1.0 - t * t * (3.0 - 2.0 * t);
 }
 
-// Marks splat `i`, centered at pixel `c`, hit. A paint stroke's capsule also
-// raises its weight to the falloff at its center's distance from the segment:
-// over a stroke's steps, the nearest segment's, as the Paint tool weighs it.
+// Marks splat `i`, centered at pixel `c`, hit. A stroke's capsule with a falloff
+// also raises its weight to the falloff at its center's distance from the
+// segment: over the stroke's steps, the nearest segment's.
 fn mark_hit(i: u32, c: vec2<f32>) {
     atomicOr(&hits[i / 32u], 1u << (i % 32u));
     if params.kind != 1u || params.hardness < 0.0 {

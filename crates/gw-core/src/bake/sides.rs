@@ -2,7 +2,7 @@
 //!
 //! A splat shows from both sides, and a bake gives its back the mirror
 //! image of its front, which keeps the light smooth across the disc's
-//! horizon (`bake.wgsl` in gw-render). A closed surface's back is its
+//! horizon (`bake.wgsl` in gw-gpu-bake). A closed surface's back is its
 //! inside, seen only edge on at the outline, where lighting it apart (dark,
 //! as an inside is) would darken the outline. But an open surface with a
 //! double-sided material, such as a leaf, a sheet or a sign, shows its back
