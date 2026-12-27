@@ -43,6 +43,10 @@ only.
   to the surroundings. An object's own edges stop it less than where it meets the floor. A
   stroke on a part with a clear edge around it, such as a pocket, can take that part alone:
   another stroke adds the rest.
+- Moving, turning and painting many splats, and undoing it, takes a fraction of the time.
+- **Editing goes on smoothly beside jobs and sandboxed plugins** that read the scene: an edit made
+  meanwhile copies the splats around those it changes, not the whole scene, which took a tenth of a
+  second and the scene's memory again on big ones.
 - Locked splats and faces show gray and darker, rather than tinted blue, so they aren't taken
   for a selection.
 - Edit → Hide Unselected, Unhide All and Unlock All work in the active layer, as the other
@@ -111,8 +115,8 @@ only.
 - **Breaking: `set_tool`, `active_tool`, `show_panel` and `AppEvent::ToolChanged` go by id**,
   the plugin's and the item's: `ctx.set_tool(Some("gausswerk.select/box-select"))` rather
   than `Some("Box Select")`. Settings are saved by id too: those saved by name are dropped.
-- **Breaking: a `SplatCloud`'s arrays are columns** rather than `Vec`s, so that they needn't stay in
-  one piece each: `Column<T>`, and `Rows<f32>` for `sh_rest`. `cloud.positions[i]`, `push`, `extend`,
+- **Breaking: a `SplatCloud`'s arrays are columns** rather than `Vec`s, stored in blocks that clones
+  share until they're written to, so a copy of a cloud costs next to nothing: `Column<T>`, and `Rows<f32>` for `sh_rest`. `cloud.positions[i]`, `push`, `extend`,
   `iter`, `len` and the like are as they were, and `vec.into()` makes one. Where you took a slice,
   `&cloud.positions[a..b]`, go over `runs_in(a..b)` or copy with `copy_of(a..b)`, and for all of it
   `runs()`, `par_runs()` or `to_vec()`. A splat's higher SH coefficients are `cloud.sh_rest.row(i)`, and

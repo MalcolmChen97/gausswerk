@@ -92,8 +92,6 @@ Docs: `docs/plugins.md`.
 - Edits merged into one undo step and one apply: a brush stroke's dabs, a row of changes
   to one layer property.
 - See-through geometry is drawn over all splats (there's no splat depth to test it against).
-- An edit made while a sandboxed call or job holds its snapshot copies the whole cloud for
-  one changed splat: an `Arc` per block of splats would copy only the blocks it changes.
 - The lattice preview (`ctx.preview` of an `Edit::Deform`, its WGSL in `project.wgsl`) moves into the
   lattice plugin once a second feature previews a deformation (a bend, twist or warp
   tool), which shows which seam fits: a WGSL snippet `fn deform(i: u32, p: vec3<f32>) ->

@@ -9,8 +9,7 @@
 //! The second makes a scene of its own: splats on a bumpy sphere, in one
 //! layer. The splats are put in Morton order, as the app opens files. Each
 //! time is the median of 5 runs, or of as many as the variable `REPEATS`
-//! says. With a snapshot held, adding a layer can take three times the
-//! scene's memory.
+//! says.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;

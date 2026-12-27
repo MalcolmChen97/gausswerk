@@ -441,26 +441,34 @@ impl Command for PaintSplats {
             opacities: Vec::with_capacity(count),
             faded: Vec::new(),
         };
-        for (&i, &w) in self.indices.iter().zip(&self.weights) {
+        for &i in &self.indices {
             let i = i as usize;
             before.dc.push(cloud.sh_dc[i]);
             before.opacities.push(cloud.opacities[i]);
-            let coeffs = cloud.sh_rest.row_mut(i);
-            before.rest.extend_from_slice(coeffs);
-            let look = &looks[layer_of[i] as usize];
-            let painted = self
-                .paint
-                .paint_splat(look, cloud.sh_dc[i], cloud.opacities[i], w);
-            cloud.sh_dc[i] = painted.sh_dc;
-            if painted.rest_factor != 1.0 {
-                coeffs.iter_mut().for_each(|c| *c *= painted.rest_factor);
-            }
-            if painted.faded {
-                before.faded.push((i as u32, states[i]));
-            } else {
-                cloud.opacities[i] = painted.opacity;
-            }
+            before.rest.extend_from_slice(cloud.sh_rest.row(i));
         }
+        let faded = cloud.par_change(&self.indices, |cloud, range| {
+            let mut faded = Vec::new();
+            for (&i, &w) in self.indices[range.clone()].iter().zip(&self.weights[range]) {
+                let i = i as usize;
+                let look = &looks[layer_of[i] as usize];
+                let painted = self
+                    .paint
+                    .paint_splat(look, cloud.sh_dc[i], cloud.opacities[i], w);
+                cloud.sh_dc[i] = painted.sh_dc;
+                if painted.rest_factor != 1.0 {
+                    let coeffs = cloud.sh_rest.row_mut(i);
+                    coeffs.iter_mut().for_each(|c| *c *= painted.rest_factor);
+                }
+                if painted.faded {
+                    faded.push((i as u32, states[i]));
+                } else {
+                    cloud.opacities[i] = painted.opacity;
+                }
+            }
+            faded
+        });
+        before.faded = faded.concat();
         // Faded-out splats get deleted (and so deselected).
         let faded: Vec<u32> = before.faded.iter().map(|&(i, _)| i).collect();
         if !faded.is_empty() {
@@ -480,15 +488,17 @@ impl Command for PaintSplats {
         };
         let mut cloud = doc.edit_splats(&self.indices).splats;
         let n = cloud.sh_rest_count();
-        for (k, &i) in self.indices.iter().enumerate() {
-            let i = i as usize;
-            cloud.sh_dc[i] = before.dc[k];
-            cloud
-                .sh_rest
-                .row_mut(i)
-                .copy_from_slice(&before.rest[k * n..(k + 1) * n]);
-            cloud.opacities[i] = before.opacities[k];
-        }
+        cloud.par_change(&self.indices, |cloud, range| {
+            for k in range {
+                let i = self.indices[k] as usize;
+                cloud.sh_dc[i] = before.dc[k];
+                cloud
+                    .sh_rest
+                    .row_mut(i)
+                    .copy_from_slice(&before.rest[k * n..(k + 1) * n]);
+                cloud.opacities[i] = before.opacities[k];
+            }
+        });
         let faded: Vec<u32> = before.faded.iter().map(|&(i, _)| i).collect();
         if !faded.is_empty() {
             let states = doc.edit_states(&faded);

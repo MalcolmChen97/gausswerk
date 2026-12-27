@@ -72,19 +72,27 @@ pub(crate) fn gather<T: Copy + Send + Sync>(data: &mut Vec<T>, order: &[u32]) {
     *data = order.par_iter().map(|&i| data[i as usize]).collect();
 }
 
-/// Puts the rows of `data` (`row` items each) in `order`: row `t` becomes
-/// the old row `order[t]`. In place, a cycle of the permutation at a time,
+/// Puts the rows of `blocks` (`row` items each, `size` rows a block) in
+/// `order`: row `t` becomes the old row `order[t]`. In place, a cycle of the permutation at a time,
 /// so a big array (higher-order SH: 45 floats a splat) isn't held twice;
-/// it takes a bit per row to mark those placed, and one row. On one
+/// it takes a bit per row to mark those placed, and two rows. On one
 /// thread, a read from memory a row: [`gather`] is much faster where
 /// holding the array twice is affordable.
-pub(crate) fn permute_rows<T: Copy>(data: &mut [T], row: usize, order: &[u32]) {
-    assert_eq!(data.len(), order.len() * row, "one row per index");
+pub(crate) fn permute_rows<T: Copy>(
+    blocks: &mut [&mut [T]],
+    size: usize,
+    row: usize,
+    order: &[u32],
+) {
     if row == 0 {
         return;
     }
+    let place = |i: usize| (i / size, i % size * row..(i % size + 1) * row);
     let mut placed = vec![0u64; order.len().div_ceil(64)];
     let mut held = Vec::with_capacity(row);
+    // A row on its way: it may go to another block than it comes from, and
+    // two can't be borrowed at once.
+    let mut moved = Vec::with_capacity(row);
     for start in 0..order.len() {
         if placed[start / 64] & (1 << (start % 64)) != 0 {
             continue;
@@ -92,16 +100,21 @@ pub(crate) fn permute_rows<T: Copy>(data: &mut [T], row: usize, order: &[u32]) {
         // Row `start` is overwritten first, so hold it; each row then takes
         // the one it comes from, until the cycle comes back to `start`.
         held.clear();
-        held.extend_from_slice(&data[start * row..(start + 1) * row]);
+        let (block, at) = place(start);
+        held.extend_from_slice(&blocks[block][at]);
         let mut t = start;
         loop {
             placed[t / 64] |= 1 << (t % 64);
             let from = order[t] as usize;
+            let (to_block, to) = place(t);
             if from == start {
-                data[t * row..(t + 1) * row].copy_from_slice(&held);
+                blocks[to_block][to].copy_from_slice(&held);
                 break;
             }
-            data.copy_within(from * row..(from + 1) * row, t * row);
+            let (block, at) = place(from);
+            moved.clear();
+            moved.extend_from_slice(&blocks[block][at]);
+            blocks[to_block][to].copy_from_slice(&moved);
             t = from;
         }
     }
@@ -156,7 +169,9 @@ mod tests {
     fn rows_go_where_the_order_says() {
         let order = [3u32, 0, 4, 1, 2, 5];
         let mut data: Vec<u32> = (0..6).flat_map(|r| [r * 10, r * 10 + 1]).collect();
-        permute_rows(&mut data, 2, &order);
+        // In blocks of four rows.
+        let mut blocks: Vec<&mut [u32]> = data.chunks_mut(8).collect();
+        permute_rows(&mut blocks, 4, 2, &order);
         let want: Vec<u32> = order.iter().flat_map(|&r| [r * 10, r * 10 + 1]).collect();
         assert_eq!(data, want);
     }

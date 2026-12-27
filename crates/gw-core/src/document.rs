@@ -66,10 +66,11 @@ pub struct Document {
 /// (reference-counted pointers that threads can share), and a snapshot is
 /// another reference to each. An edit changes the document's data in place
 /// while no snapshot shares it, and otherwise copies the part it changes
-/// first ([`Arc::make_mut`]), leaving the snapshot's as it was: changing a
-/// splat copies the whole [`SplatCloud`] (up to about 250 bytes a splat),
-/// changing states only those (one byte a splat). So keep snapshots for as
-/// long as the work on them takes, not longer.
+/// first ([`Arc::make_mut`]), leaving the snapshot's as it was: changing
+/// splats copies the blocks of the [`Column`](crate::Column)s they're in,
+/// changing states all of those (one byte a splat). So a snapshot costs
+/// little to keep while a job works on it, but as edits go on, up to the
+/// scene's memory again.
 ///
 /// A [`Document`] derefs to its current snapshot, so it has all of these
 /// methods too, and code that only reads can take a `&Snapshot` and be

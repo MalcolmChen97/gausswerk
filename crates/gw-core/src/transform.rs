@@ -212,13 +212,15 @@ pub fn transform_splats(cloud: &mut SplatsMut<'_>, indices: &[u32], m: Mat4) {
         ShRotation::new(similarity.map_or_else(|| orthogonal_part(a), |(r, _)| Mat3::from_quat(r)))
     });
 
-    for &i in indices {
-        let i = i as usize;
-        cloud.positions[i] = m.transform_point3(cloud.positions[i].into()).into();
-        if !translation_only {
-            reshape_splat(cloud, i, a, similarity, sh_rotation.as_ref());
+    cloud.par_change(indices, |cloud, range| {
+        for &i in &indices[range] {
+            let i = i as usize;
+            cloud.positions[i] = m.transform_point3(cloud.positions[i].into()).into();
+            if !translation_only {
+                reshape_splat(cloud, i, a, similarity, sh_rotation.as_ref());
+            }
         }
-    }
+    });
 }
 
 /// Bends the splats at `indices` by a deformation of world space: `f`

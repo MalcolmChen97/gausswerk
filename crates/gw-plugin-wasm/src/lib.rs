@@ -68,8 +68,8 @@
 //!   size.
 //! - A slow call holds up only its plugin. On the web one is stopped by
 //!   ending its worker (`guard.rs`), a second or more after its limit.
-//! - An edit made while a call or job holds its snapshot copies what it
-//!   changes: the whole cloud for one changed splat.
+//! - An edit made while a call or job holds its snapshot copies the blocks of
+//!   splats it changes (`gw_core::Column`).
 //! - Edits are held twice while they're checked, and `set-splats` keeps
 //!   every touched splat's old data for undo; a mesh being read and a
 //!   fetched file are held twice at their peak.
