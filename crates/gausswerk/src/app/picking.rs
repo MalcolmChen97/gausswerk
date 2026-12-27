@@ -157,7 +157,7 @@ impl GausswerkApp {
         {
             if pick.splat_depth.is_none() {
                 pick.splat_depth = match &mut res.splats {
-                    Some(splats) => splats.poll_pick(&rs.device),
+                    Some(splats) => splats.sent_so_far().poll_pick(&rs.device),
                     None => Some(None),
                 };
             }

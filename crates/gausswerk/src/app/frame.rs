@@ -113,7 +113,7 @@ impl GausswerkApp {
         #[cfg(target_arch = "wasm32")]
         self.answer_picks();
         self.sync_gpu();
-        if self.session.count_sh_usage() {
+        if self.send_splats(false) || self.session.count_sh_usage() {
             ctx.request_repaint();
         }
         // After the sync, which shows the scene summary when splats change.
@@ -239,6 +239,10 @@ impl GausswerkApp {
         }
         if let Some(unsent) = self.selecting.unsent.take() {
             self.selecting.unsent = previews.selection.replace(unsent);
+        }
+        if previews.selection.is_some() || self.picking.request.is_some() {
+            // What's under the pointer is to be found among all the splats.
+            self.send_splats(true);
         }
         self.paint_viewport(ctx, previews, tint_selected);
     }
@@ -490,6 +494,16 @@ impl GausswerkApp {
             self.environment.irradiance.get(environment.as_deref()),
             shadow_region,
         );
+        // Of all the splats, so they wait until those are on the GPU.
+        let (histograms, values) = if self.splats_sent() {
+            let histograms = self.readbacks.take_histograms().map(|request| {
+                let layer = self.session.document().map(|d| d.active_layer());
+                (request, layer.and_then(|l| u16::try_from(l).ok()))
+            });
+            (histograms, self.readbacks.next_values())
+        } else {
+            (None, None)
+        };
         let extras = FrameExtras {
             selection,
             selection_preview: self
@@ -517,11 +531,8 @@ impl GausswerkApp {
             },
             splat_exposure: settings.splat_exposure(),
             relight,
-            histograms: self.readbacks.take_histograms().map(|request| {
-                let layer = self.session.document().map(|d| d.active_layer());
-                (request, layer.and_then(|l| u16::try_from(l).ok()))
-            }),
-            values: self.readbacks.next_values(),
+            histograms,
+            values,
             splat_colors: self.session.shared.splat_colors.clone(),
             geometry: self.viewport.scene_painter.take(),
         };

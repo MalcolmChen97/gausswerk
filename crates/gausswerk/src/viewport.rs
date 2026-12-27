@@ -9,9 +9,12 @@ use gw_core::paint::PaintPreview;
 use gw_gpu_bake::mesh::Baker;
 use gw_gpu_paint::PaintPreviews;
 use gw_render::{
-    FrameParams, GpuSplats, GridFrame, GridRenderer, LayerParams, Lighting, MeshDraw, OrbitCamera,
-    SceneFrame, SceneRenderer, SelectionRequest, SplatRenderer, ViewportDraw, ViewportTarget, wgpu,
+    FrameParams, GridFrame, GridRenderer, LayerParams, Lighting, MeshDraw, OrbitCamera, SceneFrame,
+    SceneRenderer, SelectionRequest, SplatRenderer, ViewportDraw, ViewportTarget, wgpu,
 };
+
+use crate::app::SceneSplats;
+
 mod navigation;
 mod scrolling;
 use self::navigation::GRID_REACH;
@@ -22,7 +25,7 @@ pub(crate) use self::scrolling::ScrollWith;
 /// only place a paint callback can reach long-lived GPU objects.
 pub(crate) struct ViewportResources {
     pub renderer: SplatRenderer,
-    pub splats: Option<GpuSplats>,
+    pub splats: Option<SceneSplats>,
     /// Meshes, environment lighting and the background.
     pub scene: SceneRenderer,
     pub grid: GridRenderer,
@@ -76,12 +79,13 @@ impl CallbackTrait for ViewportCallback {
                 target,
                 ctx,
             } = res;
+            let mut splats = splats.as_mut().map(SceneSplats::sent_so_far);
             let busy = scene.update_contact_shadows(
                 device,
                 queue,
                 encoder,
                 &self.scene,
-                splats.as_mut().map(|s| (&*renderer, s)),
+                splats.as_deref_mut().map(|s| (&*renderer, s)),
                 &self.frame,
             );
             if busy {
@@ -92,7 +96,7 @@ impl CallbackTrait for ViewportCallback {
                 queue,
                 encoder,
                 &self.scene,
-                splats.as_mut().map(|s| (&*renderer, s)),
+                splats.as_deref_mut().map(|s| (&*renderer, s)),
                 &self.frame,
             );
             let busy = scene.update_sky_light(
@@ -100,7 +104,7 @@ impl CallbackTrait for ViewportCallback {
                 queue,
                 encoder,
                 &self.scene,
-                splats.as_mut().map(|s| (&*renderer, s)),
+                splats.as_deref_mut().map(|s| (&*renderer, s)),
                 &self.frame,
             );
             if busy {
@@ -116,7 +120,7 @@ impl CallbackTrait for ViewportCallback {
             if let Some(frame) = &self.grid {
                 grid.prepare(queue, frame);
             }
-            if let Some(splats) = splats {
+            if let Some(splats) = &mut splats {
                 let mut preview = paints.of(self.paint);
                 let frame = &self.frame;
                 renderer.prepare_previewed(device, queue, encoder, splats, frame, &mut preview);
@@ -134,7 +138,7 @@ impl CallbackTrait for ViewportCallback {
             target.start(device, size);
             let draw = ViewportDraw {
                 renderer,
-                splats: splats.as_ref(),
+                splats: splats.as_deref(),
                 scene,
                 grid: self.grid.is_some().then_some(&*grid),
             };

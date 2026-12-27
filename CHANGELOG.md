@@ -41,7 +41,8 @@ only.
 - **Big scenes are faster, and keep their color.** Moving, turning and painting many splats, and
   undoing it, takes a fraction of the time, and an edit made while a job or a sandboxed plugin
   reads the scene no longer copies all of it. The web app opens a scene of 12 million splats some three times
-  faster, in three quarters of the memory. View-dependent color past what one GPU buffer holds (22
+  faster, in three quarters of the memory, and a big scene fills in as it reaches the GPU rather
+  than holding up the interface until it's all there. View-dependent color past what one GPU buffer holds (22
   million splats at SH degree 3 on many cards) is kept in several, where its degree was lowered.
 - **Separate needs fewer strokes**: a short one on the object and one on its surroundings
   usually take all of it, straps and undersides included. A stroke on a part with a clear edge

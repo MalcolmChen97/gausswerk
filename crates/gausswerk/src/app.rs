@@ -17,6 +17,7 @@ mod files;
 mod folding;
 mod frame;
 mod gpu_sync;
+pub(crate) use gpu_sync::SceneSplats;
 mod job_end;
 mod jobs;
 mod licenses;
@@ -310,7 +311,7 @@ impl GausswerkApp {
         &self,
         f: impl FnOnce(&mut GpuSplats, &egui_wgpu::RenderState) -> R,
     ) -> Option<R> {
-        self.with_viewport(|viewport, rs| Some(f(viewport.splats.as_mut()?, rs)))?
+        self.with_viewport(|viewport, rs| Some(f(viewport.splats.as_mut()?.sent_so_far(), rs)))?
     }
 
     /// Runs `f` on what the viewport is drawn with, if there's a GPU.
@@ -584,6 +585,22 @@ impl GausswerkApp {
             Ok(None) => {}
             Err(e) => self.notify(Notice::Error, e),
         }
+    }
+}
+
+impl GausswerkApp {
+    /// Sends the GPU more of a newly opened scene's splats, or (`all`) those
+    /// that are left. Whether there are more to send.
+    fn send_splats(&self, all: bool) -> bool {
+        self.session
+            .document()
+            .is_some_and(|doc| gpu_sync::send_splats(self.render_state.as_ref(), doc, all))
+    }
+
+    /// Whether the GPU has all of the scene's splats (or there are none).
+    fn splats_sent(&self) -> bool {
+        self.with_viewport(|viewport, _| viewport.splats.as_ref().is_none_or(SceneSplats::is_whole))
+            .unwrap_or(true)
     }
 }
 

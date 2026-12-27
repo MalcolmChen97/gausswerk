@@ -249,6 +249,21 @@ impl SplatRenderer {
         queue: &wgpu::Queue,
         cloud: &SplatCloud,
     ) -> Result<GpuSplats, UploadError> {
+        let mut splats = self.begin_upload(device, cloud)?;
+        splats.write_splats(queue, cloud, &[0..cloud.len()]);
+        Ok(splats)
+    }
+
+    /// [`Self::upload`], but for the splats themselves, which the caller
+    /// writes ([`GpuSplats::write_splats`]) a range at a time: a big cloud at
+    /// once keeps the GPU's queue, and on the web the browser, busy for many
+    /// frames. New buffers hold zeros, so splats not written yet have no
+    /// opacity and aren't drawn.
+    pub fn begin_upload(
+        &self,
+        device: &wgpu::Device,
+        cloud: &SplatCloud,
+    ) -> Result<GpuSplats, UploadError> {
         let n = cloud.len();
         let max_splats = max_splats(device);
         if n > max_splats {
@@ -260,7 +275,6 @@ impl SplatRenderer {
         let sh_degree = sh_degree_of(cloud.sh_rest_count());
         let mut splats = self.allocate(device, n as u32, cloud.sh_rest_count(), sh_degree);
         splats.set_count(n as u32);
-        splats.write_splats(queue, cloud, &[0..n]);
         Ok(splats)
     }
 
@@ -521,6 +535,11 @@ impl GpuSplats {
             self.count = count;
             self.moved();
         }
+    }
+
+    /// Bytes [`Self::write_splats`] and [`Self::write_state`] send per splat.
+    pub fn bytes_per_splat(&self) -> usize {
+        (16 + COV_BYTES) as usize + self.sh_words as usize * 4 + 4
     }
 
     /// Re-uploads splats `ranges` of `cloud` after edits. The cloud must

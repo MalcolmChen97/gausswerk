@@ -974,6 +974,16 @@ fn resize_keeps_uploaded_splats() {
     splats.write_state(&queue, &state, &[0, 0], &[1..2]);
     assert!(draw(&mut splats, 0.0) > 50);
 
+    // An upload that's begun shows the splats written so far.
+    let mut begun = renderer.begin_upload(&device, &cloud).unwrap();
+    begun.write_state(&queue, &state, &[0, 0], &[0..2]);
+    assert_eq!(draw(&mut begun, 0.0), 0);
+    begun.write_splats(&queue, &cloud, &[1..2]);
+    assert!(draw(&mut begun, 0.0) > 50);
+    assert_eq!(draw(&mut begun, -5.0), 0);
+    begun.write_splats(&queue, &cloud, &[0..1]);
+    assert!(draw(&mut begun, -5.0) > 50);
+
     // A different SH layout needs a full upload.
     cloud.set_sh_rest_count(9);
     assert!(

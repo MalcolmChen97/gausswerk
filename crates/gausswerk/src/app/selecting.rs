@@ -330,7 +330,7 @@ impl GausswerkApp {
         }
         self.receive_live_hits();
         let finished = self.with_viewport(|viewport, rs| {
-            let splats = viewport.splats.as_mut()?;
+            let splats = viewport.splats.as_mut()?.sent_so_far();
             viewport.paints.poll_finished_stroke(&rs.device, splats)
         });
         let Some(FinishedStroke { hits, blend, stamp }) = finished.flatten() else {

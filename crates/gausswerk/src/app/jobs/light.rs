@@ -115,7 +115,11 @@ impl LightTask {
             scene,
             ..
         } = res;
-        let splats = splats.as_ref().ok_or("There are no splats to bake.")?;
+        let splats = splats.as_mut().ok_or("There are no splats to bake.")?;
+        // A scene just opened is still on its way to the GPU.
+        let Some(splats) = splats.whole() else {
+            return Ok(None);
+        };
         match &mut self.phase {
             LightPhase::Waiting => {
                 // The viewport works sky occlusion out a few directions a

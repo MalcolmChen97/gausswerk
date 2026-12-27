@@ -2,12 +2,14 @@
 //! uploaded as they change, how each layer is drawn, the image of the
 //! faces seen for face strokes, and the summary of what's mirrored.
 
+use std::ops::Range;
+
 use eframe::egui_wgpu;
 use gw_core::mesh::{Id, MeshScene};
-use gw_core::{Dirty, Document, Layer, sh_bands};
+use gw_core::{Dirty, DirtyChunks, Document, Layer, sh_bands};
 use gw_plugin_api::Notice;
 use gw_plugin_kit::widgets::format_count;
-use gw_render::LayerParams;
+use gw_render::{GpuSplats, LayerParams, wgpu};
 
 use crate::viewport::ViewportResources;
 
@@ -29,6 +31,67 @@ pub(super) struct Synced {
     warned: Option<(Id, u32)>,
 }
 
+/// How much of a newly opened scene's splats goes to the GPU in a frame. More
+/// at once is hardly faster and holds the frame up: on the web, the browser's
+/// GPU process takes longer over the bytes than the app does.
+const SENT_PER_FRAME: usize = 32 << 20;
+
+/// The scene's splats on the GPU. A newly opened scene's are sent over some
+/// frames, so the interface doesn't freeze for all of them.
+pub(crate) struct SceneSplats {
+    gpu: GpuSplats,
+    /// The first splat not sent yet, while there are any.
+    unsent: Option<usize>,
+}
+
+impl SceneSplats {
+    fn new(gpu: GpuSplats) -> Self {
+        let unsent = (!gpu.is_empty()).then_some(0);
+        Self { gpu, unsent }
+    }
+
+    /// To draw the viewport with, or to read back what was asked of
+    /// [`Self::whole`]: the splats not sent yet aren't drawn.
+    pub(crate) fn sent_so_far(&mut self) -> &mut GpuSplats {
+        &mut self.gpu
+    }
+
+    /// All of the scene's splats, for what has to have them all (what's
+    /// rendered, baked or counted): `None` until they're sent.
+    pub(crate) fn whole(&mut self) -> Option<&mut GpuSplats> {
+        self.is_whole().then_some(&mut self.gpu)
+    }
+
+    pub(crate) fn is_whole(&self) -> bool {
+        self.unsent.is_none()
+    }
+
+    /// Sends the next splats, `bytes` of them or a little less.
+    fn send(&mut self, queue: &wgpu::Queue, doc: &Document, bytes: usize) {
+        let Some(first) = self.unsent else {
+            return;
+        };
+        let n = self.gpu.len();
+        // Whole chunks, which `write_state` can compare with later writes.
+        let chunks = bytes / self.gpu.bytes_per_splat() / DirtyChunks::CHUNK;
+        let end = (first.saturating_add(chunks.max(1) * DirtyChunks::CHUNK)).min(n);
+        self.write(queue, doc, &[first..end], &[first..end]);
+        self.unsent = (end < n).then_some(end);
+    }
+
+    fn write(
+        &mut self,
+        queue: &wgpu::Queue,
+        doc: &Document,
+        splats: &[Range<usize>],
+        state: &[Range<usize>],
+    ) {
+        self.gpu.write_splats(queue, doc.splats(), splats);
+        self.gpu
+            .write_state(queue, doc.states(), doc.layer_of(), state);
+    }
+}
+
 /// Frees the GPU copy of the document (its splats and meshes), so the next
 /// [`sync`] uploads afresh.
 pub(super) fn drop_gpu_copy(render_state: Option<&egui_wgpu::RenderState>) {
@@ -47,7 +110,8 @@ pub(super) fn drop_gpu_copy(render_state: Option<&egui_wgpu::RenderState>) {
 }
 
 /// Mirrors the `dirty` parts of `doc` to the GPU, or all of it if there is no
-/// GPU copy yet. Returns the uploaded SH degree if the number of splats on
+/// GPU copy yet: then the splats follow over the next frames
+/// ([`send_splats`]). Returns the uploaded SH degree if the number of splats on
 /// the GPU changed (or everything was uploaded), `None` if not.
 pub(super) fn sync(
     render_state: Option<&egui_wgpu::RenderState>,
@@ -64,28 +128,62 @@ pub(super) fn sync(
     // `res.renderer` and `res.splats` are different fields, so borrowing one
     // mutably and the other at the same time is fine.
     let Some(splats) = &mut res.splats else {
-        let mut splats = res
+        let gpu = res
             .renderer
-            .upload(&rs.device, &rs.queue, doc.splats())
+            .begin_upload(&rs.device, doc.splats())
             .map_err(|e| e.to_string())?;
-        splats.write_state(&rs.queue, doc.states(), doc.layer_of(), &[0..n]);
-        let degree = splats.sh_degree();
-        res.splats = Some(splats);
+        let degree = gpu.sh_degree();
+        res.splats = Some(SceneSplats::new(gpu));
         return Ok(Some(degree));
     };
-    let old_len = splats.len();
+    let old_len = splats.gpu.len();
     let uploaded = res
         .renderer
-        .resize(&rs.device, &rs.queue, splats, doc.splats())
+        .resize(&rs.device, &rs.queue, &mut splats.gpu, doc.splats())
         .map_err(|e| e.to_string())?;
-    let state_ranges = if uploaded {
-        vec![0..n]
+    if uploaded {
+        splats.unsent = None;
+        splats.write(&rs.queue, doc, &[], &[0..n]);
+    } else if old_len != n && !splats.is_whole() {
+        // Splats came or went before all were sent: which of them the GPU
+        // has isn't worth telling apart.
+        splats.unsent = None;
+        splats.write(&rs.queue, doc, &[0..n], &[0..n]);
     } else {
-        splats.write_splats(&rs.queue, doc.splats(), &dirty.splats.ranges(n));
-        dirty.state.ranges(n)
+        // Those not sent yet go out as they are then.
+        let sent = splats.unsent.unwrap_or(n);
+        let sent = |ranges: Vec<Range<usize>>| -> Vec<_> {
+            (ranges.into_iter())
+                .map(|r| r.start.min(sent)..r.end.min(sent))
+                .collect()
+        };
+        let (values, state) = (dirty.splats.ranges(n), dirty.state.ranges(n));
+        splats.write(&rs.queue, doc, &sent(values), &sent(state));
+    }
+    Ok((uploaded || old_len != n).then(|| splats.gpu.sh_degree()))
+}
+
+/// Sends the GPU splats of a newly opened `doc` that it hasn't yet, some of
+/// them or (`all`) every one. Whether there are more to send.
+pub(super) fn send_splats(
+    render_state: Option<&egui_wgpu::RenderState>,
+    doc: &Document,
+    all: bool,
+) -> bool {
+    let Some(rs) = render_state else {
+        return false;
     };
-    splats.write_state(&rs.queue, doc.states(), doc.layer_of(), &state_ranges);
-    Ok((uploaded || old_len != n).then(|| splats.sh_degree()))
+    let mut renderer = rs.renderer.write();
+    let Some(splats) = renderer
+        .callback_resources
+        .get_mut::<ViewportResources>()
+        .and_then(|res| res.splats.as_mut())
+    else {
+        return false;
+    };
+    let bytes = if all { usize::MAX } else { SENT_PER_FRAME };
+    splats.send(&rs.queue, doc, bytes);
+    !splats.is_whole()
 }
 
 /// The highest SH degree a layout of `sh_rest_count` floats per splat holds.

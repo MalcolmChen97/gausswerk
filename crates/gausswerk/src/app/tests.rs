@@ -64,6 +64,7 @@ mod layers;
 mod lighting;
 mod measure;
 mod meshes;
+mod opening;
 mod output;
 mod picked_files;
 mod rails;

@@ -14,6 +14,7 @@ use gw_render::scene::light_maps::ShownSplats;
 use gw_render::{FrameParams, LayerParams, Lighting, MeshDraw};
 
 use super::Background;
+use crate::app::SceneSplats;
 use crate::app::frame::MeshCaches;
 use crate::app::gpu_sync::layer_params;
 use crate::viewport::ViewportResources;
@@ -246,6 +247,8 @@ impl BakeTask {
             return Ok(Some(self.output(cloud, Some(report))));
         }
         match &mut self.phase {
+            // A scene just opened is still on its way to the GPU.
+            BakePhase::Placing(_) if splats.as_ref().is_some_and(|s| !s.is_whole()) => Ok(None),
             BakePhase::Placing(placing) => {
                 let Some(placement) = placing.poll() else {
                     return Ok(None);
@@ -272,10 +275,12 @@ impl BakeTask {
                         settings: &self.settings,
                         views,
                         drawn: &self.drawn,
-                        splats: splats.as_mut().map(|splats| ShownSplats {
-                            renderer: splat_renderer,
-                            splats,
-                            frame: &self.splat_frame,
+                        splats: splats.as_mut().and_then(SceneSplats::whole).map(|splats| {
+                            ShownSplats {
+                                renderer: splat_renderer,
+                                splats,
+                                frame: &self.splat_frame,
+                            }
                         }),
                     },
                 );

@@ -8,6 +8,7 @@ use gw_render::views::{ShownScene, ViewRenders};
 use gw_render::{FrameParams, SceneFrame};
 
 use super::Background;
+use crate::app::SceneSplats;
 use crate::app::gpu_sync::layer_params;
 use crate::viewport::ViewportResources;
 
@@ -122,10 +123,16 @@ impl ViewTask {
                     else {
                         return Some(Err("The viewport isn't set up yet.".into()));
                     };
+                    // A scene just opened is still on its way to the GPU: the
+                    // interface sends more of it every frame.
+                    if splats.as_ref().is_some_and(|s| !s.is_whole()) {
+                        return None;
+                    }
+                    let splats = splats.as_mut().and_then(SceneSplats::whole);
                     if let Some(scene_frame) = &r.scene {
                         let shown = ShownScene {
                             renderer,
-                            splats: splats.as_mut(),
+                            splats,
                             scene,
                             frame: &r.frame,
                             scene_frame,
