@@ -495,7 +495,16 @@ impl Loader {
             };
             let mut files = Vec::new();
             for file in picked {
-                files.push((file.file_name(), file.read().await));
+                let name = file.file_name();
+                match read_file(file.inner()).await {
+                    Ok(bytes) => files.push((name, bytes)),
+                    Err(e) => {
+                        let error = file_error("open", &name, e);
+                        let _ = tx.send((None, FileResult::Loaded(Err(error))));
+                        ctx.request_repaint();
+                        return;
+                    }
+                }
             }
             parse_in_background(&ctx, tx, files, mode, formats, 1, |results| {
                 vec![Self::batch_result(results)]
@@ -617,7 +626,11 @@ impl Loader {
                 let mut files = Vec::new();
                 for file in dropped {
                     let name = name(&file);
-                    match file.bytes_async().await {
+                    let bytes = match file.web_file() {
+                        Some(file) => read_file(file).await,
+                        None => file.bytes_async().await,
+                    };
+                    match bytes {
                         Ok(bytes) => files.push((name, bytes)),
                         Err(e) => log::warn!("{name}: {e}"),
                     }
@@ -867,6 +880,33 @@ impl Loader {
         };
         gw_plugin_api::FileTarget::new(name, Box::new(sink))
     }
+}
+
+/// The bytes of `file`, read a piece at a time: the browser hands over each in
+/// memory of its own, which it may keep for long after it's copied from.
+#[cfg(target_arch = "wasm32")]
+async fn read_file(file: &web_sys::File) -> Result<Vec<u8>, String> {
+    use eframe::wasm_bindgen::JsValue;
+    const PIECE: usize = 16 << 20;
+    let err = |e: JsValue| format!("the browser couldn't read it: {e:?}");
+    let too_big = |_| "it doesn't fit in the browser's memory".to_owned();
+    // Past `usize`, the cast gives its highest value, which doesn't fit either.
+    let size = file.size() as usize;
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(size).map_err(too_big)?;
+    while bytes.len() < size {
+        let start = bytes.len();
+        let end = size.min(start + PIECE);
+        let piece = file.slice_with_f64_and_f64(start as f64, end as f64);
+        let piece = wasm_bindgen_futures::JsFuture::from(piece.map_err(err)?.array_buffer());
+        let piece = js_sys::Uint8Array::new(&piece.await.map_err(err)?);
+        if piece.length() as usize != end - start {
+            return Err("it changed while it was read".into());
+        }
+        bytes.resize(end, 0);
+        piece.copy_to(&mut bytes[start..]);
+    }
+    Ok(bytes)
 }
 
 /// Makes the browser download `bytes` as a file called `name`.

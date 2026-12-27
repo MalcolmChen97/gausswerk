@@ -27,6 +27,9 @@
 #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
 compile_error!("the web app needs std built with atomics: build it with crates/gausswerk/web.sh");
 
+#[cfg(target_arch = "wasm32")]
+mod memory;
+
 /// The work handed to [`spawn`] panicked (on the web: or its worker failed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Crashed;

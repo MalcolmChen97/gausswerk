@@ -68,6 +68,8 @@ only.
   A call that runs on past its time limit is stopped, and its plugin switched off, where it
   froze the page. Their formats and jobs, on another worker each, read the scene and hand back
   what they made without copying it, and one cancelled is stopped whatever it's doing.
+- **Big scenes open faster in the web app**, some three times for one of 12 million splats, with less of the
+  processor and three quarters of the memory.
 - **One web build, with threads**: the slower single-threaded one in the web zip's
   `single-thread/` is gone. The page has to be served over https (or from localhost), as WebGPU
   asks for anyway, and hosts that can't send the isolation headers still get them from a

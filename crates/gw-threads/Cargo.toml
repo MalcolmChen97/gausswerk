@@ -10,6 +10,9 @@ repository.workspace = true
 rayon.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# The allocator std has on the web too, there without a say in how it asks the
+# browser for memory (`memory.rs`).
+dlmalloc = "0.2.14"
 # Its locks spin instead of waiting on the browser's UI thread, which traps
 # a wait.
 rayon = { workspace = true, features = ["web_spin_lock"] }

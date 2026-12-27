@@ -148,6 +148,8 @@ eframe = { version = "0.36.2", default-features = false, features = [
     "persistence",
 ] }
 wgpu = { workspace = true, features = ["webgpu", "webgl"] }
+# The browser's own handle of a picked file, to read it in pieces.
+rfd = { version = "0.17.2", features = ["file-handle-inner"] }
 wasm-bindgen-futures = "0.4.79"
 # See .cargo/config.toml.
 getrandom = { version = "0.3", features = ["wasm_js"] }
