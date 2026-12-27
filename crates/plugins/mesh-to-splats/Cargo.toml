@@ -19,6 +19,7 @@ gw-op-decimate.workspace = true
 # `tests` bakes a mesh with views on the GPU, refines it there, and draws the
 # trained splats with the splat renderer; its own device needs real backends.
 gw-render.workspace = true
+gw-gpu-bake.workspace = true
 wgpu = "30.0.1"
 pollster = "0.4.0"
 # `GAUSSWERK_TEST_REFINE_MESH`: a mesh file to bake instead of the box.

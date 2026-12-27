@@ -42,6 +42,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-io` | Reading and writing files: PLY (custom parser, plain and compressed), `.splat`, `.spz`, SOG, `.ksplat` (read); glTF/OBJ meshes, glTF's splats; projects (`.gwproj`); COLMAP captures and their priors; pictures and MP4 video. Saves are atomic. |
 | `gw-gpu` | What GPU work builds on, whatever it's for: readback, the radix sort, dispatches; feature `testing`: the tests' shared device and every shader through FXC. **On wgpu alone.** |
 | `gw-render` | wgpu renderer: splat pipeline, depth sort, mesh pipeline. |
+| `gpu/*` | Features' work on the GPU, a crate each on `gw-gpu` and, where it needs one, the renderer, whose shading and light maps it can use (`scene::shading`, `scene::light_maps`, `splat::shading`): `gw-gpu-bake` (lit meshes into splats, relit splats' light into their colors). The app runs it for the plugins that ask, and hands it the device. |
 | `gw-plugin-api` | The plugin contract: `Plugin` trait + `Registry`, contexts and requests. Every feature registers here. |
 | `gw-plugin-headless` | The part of the contract that needs no window: file formats, and which reads or writes a file; commands with their parameters, and recipes of them. **No GPU/UI deps.** `gw-plugin-api` re-exports it, and a plugin that adds these alone (a `HeadlessPlugin`) is built on it, so `gwcli` can load it. |
 | `gw-plugin-kit` | Helpers for plugins on the API's public items: widgets, surface pickers, gizmo and overlay helpers. |
@@ -52,7 +53,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-session` | The editing session: the open document, its undo history, whether it's saved, what happened to it, and the rules for what's selected and active and the context plugins get. **No window or GPU deps** (gw-core and the plugin API alone); the app holds one `Session` and draws around it, and plugins' tests run their code on one (`Session::run`). |
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell, a library whose `Gausswerk` builder runs it with more plugins (native and wasm entries in `lib.rs`), and its program (`main.rs`). |
-| `gw-cli` | `gwcli`, the headless command line (info, convert, SH, transforms, commands and recipes, batches) on `gw-core`, `gw-io` and the headless plugins (the file formats, the Edit menu, Decimate, Select by Attributes). Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/` and `crates/ops/` are picked up by a glob). |
+| `gw-cli` | `gwcli`, the headless command line (info, convert, SH, transforms, commands and recipes, batches) on `gw-core`, `gw-io` and the headless plugins (the file formats, the Edit menu, Decimate, Select by Attributes). Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/`, `crates/ops/` and `crates/gpu/` are picked up by a glob). |
 
 ## Architecture rules
 
@@ -61,7 +62,8 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   doesn't use egui (`crates/plugins/fill/src/fill.rs`). When more than the plugin runs one
   (gwcli, the app, another crate's tests), it becomes a crate in `crates/ops/`, on
   `gw-core` alone, which they all depend on. `gw-core` keeps the data model and what
-  several crates share: a module there that one plugin uses belongs in that plugin.
+  several crates share: a module there that one plugin uses belongs in that plugin. What a feature
+  does on the GPU by itself is a crate in `crates/gpu/`, never a module of `gw-render`.
 - `GausswerkApp` and `SceneRenderer` hold the app's and the renderer's state in groups
   (`Toasts`, `Selecting`, `PluginState`; `PostPasses`, `Shadows`): a field a feature
   adds goes in the group it belongs to, or a new one, not loose beside them.

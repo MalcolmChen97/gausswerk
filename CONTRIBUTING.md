@@ -74,6 +74,8 @@ flowchart LR
 - **It depends on `gw-plugin-api` and `gw-plugin-kit` only** (plus `gw-io` or `ops/*` crates if
   it needs them), never on another plugin or the app.
 - **An `ops/*` crate** is named `gw-op-<name>` and builds on `gw-core` alone.
+- **A `gpu/*` crate** is named `gw-gpu-<name>`: a feature's work on the GPU, on `gw-gpu` and
+  `gw-render`. The app runs it when a plugin asks, as plugins don't get the device.
 
 Tests in `crates/gausswerk/src/app/conventions.rs` check these rules and others, and their
 messages say what to do instead.

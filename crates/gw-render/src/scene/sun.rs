@@ -19,7 +19,7 @@ use super::shadows::{ShadowMap, draw_casters};
 use super::{SceneFrame, SceneRenderer};
 use crate::placement::LayerParams;
 use crate::relight::SunShadowParams;
-use crate::splat::sun::OccluderView;
+use crate::splat::sun::LightView;
 use crate::splat::{FrameParams, GpuSplats, OCCLUDER_FORMAT, SUN_MAP_SIZE, SplatRenderer};
 
 /// What the splats' map shows: when it changes, draw it again.
@@ -155,37 +155,12 @@ fn depth_map(device: &wgpu::Device, label: &str) -> wgpu::Texture {
 
 /// The sun's view of the sphere `center`, `radius`, looking along `dir`
 /// (a unit vector towards the sun).
-fn sun_view(center: Vec3, radius: f32, dir: Vec3) -> OccluderView {
-    region_view(center, radius, 0.0, dir, SUN_MAP_SIZE, SUN_SEED)
+fn sun_view(center: Vec3, radius: f32, dir: Vec3) -> LightView {
+    LightView::of_sphere(center, radius, 0.0, dir, SUN_MAP_SIZE, SUN_SEED)
 }
 
 /// The jitter seed of the sun's view, apart from the sky directions' (`0..`).
 const SUN_SEED: u32 = 1000;
-
-/// An orthographic `size`² view of the sphere `center`, `radius`, from
-/// direction `dir` (a unit vector towards the viewer), seeing what's up to
-/// `reach` farther out that way too.
-pub(super) fn region_view(
-    center: Vec3,
-    radius: f32,
-    reach: f32,
-    dir: Vec3,
-    size: u32,
-    seed: u32,
-) -> OccluderView {
-    let up = if dir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
-    let reach = reach.max(0.0);
-    let far = radius * 4.0 + reach;
-    OccluderView {
-        view: glam::camera::rh::view::look_to_mat4(center + dir * (radius * 2.0 + reach), -dir, up),
-        proj: glam::camera::rh::proj::directx::orthographic(
-            -radius, radius, -radius, radius, 0.0, far,
-        ),
-        far,
-        size,
-        seed,
-    }
-}
 
 impl SceneRenderer {
     /// Lists the splats relighting's maps draw

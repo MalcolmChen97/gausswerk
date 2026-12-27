@@ -6,11 +6,12 @@ use eframe::{egui, egui_wgpu};
 use gw_core::bake::Placement;
 use gw_core::progress::Progress;
 use gw_core::{Document, Edit, Layer, LayerChange, NewLayer, SplatCloud};
+use gw_gpu_bake::mesh::{BakeInput, BakeJob, BakeSettings, MeshViews};
 use gw_plugin_api::{BakeFinish, BakeRequest, JobError, JobHandle, JobOutput, Message};
 use gw_plugin_kit::widgets::format_count;
-use gw_render::scene::MeshViews;
+use gw_render::scene::light_maps::ShownSplats;
 use gw_render::train::{TrainJob, TrainReport, TrainSettings};
-use gw_render::{BakeJob, BakeSettings, FrameParams, LayerParams, Lighting, MeshDraw};
+use gw_render::{FrameParams, LayerParams, Lighting, MeshDraw};
 
 use super::Background;
 use crate::app::frame::MeshCaches;
@@ -227,6 +228,7 @@ impl BakeTask {
             renderer: splat_renderer,
             splats,
             scene,
+            baker,
             ..
         } = res;
         if let BakePhase::Refining(refining) = &mut self.phase {
@@ -258,10 +260,11 @@ impl BakeTask {
                     .as_ref()
                     .and_then(|f| f.refine.as_ref())
                     .map_or(&[][..], |r| &r.cameras);
-                let job = scene.start_bake(
+                let job = baker.start(
                     &rs.device,
                     &rs.queue,
-                    gw_render::BakeInput {
+                    scene,
+                    BakeInput {
                         placement,
                         layer: &self.params,
                         shadow_casters: &self.casters,
@@ -269,7 +272,7 @@ impl BakeTask {
                         settings: &self.settings,
                         views,
                         drawn: &self.drawn,
-                        splats: splats.as_mut().map(|splats| gw_render::BakeSplats {
+                        splats: splats.as_mut().map(|splats| ShownSplats {
                             renderer: splat_renderer,
                             splats,
                             frame: &self.splat_frame,

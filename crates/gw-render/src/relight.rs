@@ -124,7 +124,7 @@ impl RelightGpu {
                 1.0,
                 sky_light.is_some() as u32 as f32,
                 sky_light.unwrap_or(0) as f32,
-                crate::scene::tone_mapping_mode(r.tone_mapping) as f32,
+                crate::scene::shading::tone_mapping_mode(r.tone_mapping) as f32,
             ],
         }
     }

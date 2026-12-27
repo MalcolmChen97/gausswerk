@@ -12,8 +12,6 @@
 //!
 //! With no meshes and a solid background, nothing of this runs.
 
-pub(crate) mod bake;
-mod bake_views;
 mod cache;
 mod contact_shadows;
 mod draws;
@@ -22,11 +20,15 @@ mod face_ids;
 mod frame;
 mod geometry;
 pub(crate) mod highlight;
+pub mod light_maps;
 mod mipmap;
 mod post;
+pub mod shading;
 mod shadows;
 mod sky_light;
 mod sun;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 use glam::{Mat3, Mat4, Vec3};
 use gw_core::environment::HdrImage;
@@ -37,14 +39,6 @@ use gw_core::mesh::{Id, MeshScene};
 use gw_core::scene_geometry::SceneGeometry;
 use gw_gpu::readback::Readback;
 
-// For `fxc_tests`, which runs on Windows only.
-#[cfg(all(test, windows))]
-pub(crate) use self::bake::bake_shader_source;
-pub use self::bake::{BakeInput, BakeJob, BakeSettings, BakeSplats, Baked};
-pub use self::bake_views::MeshViews;
-// For `fxc_tests`, which runs on Windows only.
-#[cfg(all(test, windows))]
-pub(crate) use self::bake_views::view_shader_source;
 pub use self::cache::FaceSubset;
 use self::cache::MeshCache;
 use self::contact_shadows::ContactShadowState;
@@ -53,7 +47,7 @@ use self::draws::{DrawGroup, MeshPipelines};
 use self::environment::Environment;
 pub use self::environment::default_sky;
 pub use self::face_ids::FaceIdDraw;
-use self::frame::{FrameCamera, FrameGroup};
+use self::frame::FrameGroup;
 use self::geometry::GeometryRenderer;
 use self::highlight::Highlights;
 pub use self::highlight::{FaceHighlight, HighlightFaces, HighlightLook};
@@ -61,9 +55,9 @@ use self::mipmap::MipGenerator;
 // For `fxc_tests`, which runs on Windows only.
 #[cfg(all(test, windows))]
 pub(crate) use self::post::POST_SOURCE;
-pub(crate) use self::post::tone_mapping_mode;
 use self::post::{PostPasses, Targets};
 // For `fxc_tests`, which runs on Windows only.
+use self::shading::{FrameCamera, lighting_source, mat3_padded};
 #[cfg(all(test, windows))]
 pub(crate) use self::shadows::SHADOW_MASKED_SOURCE;
 use self::shadows::Shadows;
@@ -221,18 +215,6 @@ impl SceneFrame {
     }
 }
 
-/// The WGSL that lights a surface point: frame data, material bindings and the
-/// BRDF (`frame.wgsl`, `material.wgsl`, `pbr.wgsl`). Shaders that shade mesh
-/// surfaces (the mesh pass, the mesh-to-splat bake) start with it.
-pub(crate) fn lighting_source() -> String {
-    [
-        include_str!("scene/frame.wgsl"),
-        include_str!("scene/material.wgsl"),
-        include_str!("scene/pbr.wgsl"),
-    ]
-    .concat()
-}
-
 /// The WGSL of the mesh pass.
 pub(crate) fn mesh_shader_source() -> String {
     lighting_source() + include_str!("scene/mesh.wgsl")
@@ -244,17 +226,15 @@ pub(crate) const BACKGROUND_SOURCE: &str = concat!(
     include_str!("scene/background.wgsl")
 );
 
-fn mat3_padded(m: Mat3) -> [[f32; 4]; 3] {
-    [m.x_axis, m.y_axis, m.z_axis].map(|c| c.extend(0.0).to_array())
-}
-
 const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// The depth of the passes that draw meshes, reversed ([`FrameCamera`]).
+pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const LINEAR_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
-const SAMPLES: u32 = 4;
+/// Samples a pixel of the mesh pass.
+pub const SAMPLES: u32 = 4;
 
 /// Stages that shade mesh surfaces and so see the frame and material
-/// bindings: the mesh pass's fragments and the bake's compute pass.
+/// bindings: the mesh pass's fragments, and compute passes of other crates.
 const SHADING: wgpu::ShaderStages = wgpu::ShaderStages::FRAGMENT.union(wgpu::ShaderStages::COMPUTE);
 
 /// Turns a projection with depth 0 at the near plane into one with depth 1
@@ -299,8 +279,8 @@ pub struct SceneRenderer {
     pick: Pick,
     /// What the last [`SceneRenderer::prepare`] drew.
     drawn: Drawn,
-    /// The mesh-to-splat bake, made on first use.
-    baker: Option<bake::Baker>,
+    /// What draws other crates' maps of the scene, made on first use.
+    map_pipelines: Option<light_maps::MapPipelines>,
     /// Images of the face seen per pixel, made on first use.
     face_ids: Option<face_ids::FaceIdRenderer>,
     contact_shadows: ContactShadowState,
@@ -400,7 +380,7 @@ impl SceneRenderer {
                 empty: false,
             },
             drawn: Drawn::Nothing,
-            baker: None,
+            map_pipelines: None,
             face_ids: None,
             contact_shadows,
             relight: Relighting::default(),
@@ -478,13 +458,7 @@ impl SceneRenderer {
         };
 
         let proj = reverse_depth(frame.proj);
-        let view_proj = proj * frame.view;
-        let camera = FrameCamera {
-            view_proj,
-            eye,
-            forward: -frame.view.row(2).truncate(),
-            orthographic: frame.proj.w_axis.w == 1.0,
-        };
+        let camera = FrameCamera::new(frame.view, frame.proj);
         let uniform = self.frame_uniform(
             lighting,
             &shadow,

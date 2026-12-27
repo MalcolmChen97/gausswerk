@@ -1,15 +1,16 @@
 //! Baking relit splat layers' light into their colors
 //! ([`gw_plugin_api::ToolAction::BakeLight`]): once relighting's sky
 //! occlusion is worked out, the splats are shaded on the GPU a batch a
-//! frame (`gw_render::LightBakeJob`), and their new colors made into one
+//! frame ([`LightBakeJob`]), and their new colors made into one
 //! edit in the background, with the layers' settings that would light them
 //! again.
 
 use eframe::{egui, egui_wgpu};
 use gw_core::{ColorAdjust, Document, Edit, LayerChange, SplatValues};
+use gw_gpu_bake::light::{LIGHT_BAKED_FLOATS, LightBakeJob};
 use gw_plugin_api::{BakeLightRequest, JobError, JobHandle, JobOutput};
 use gw_plugin_kit::widgets::format_count;
-use gw_render::{FrameParams, LIGHT_BAKED_FLOATS, LightBakeJob};
+use gw_render::FrameParams;
 
 use super::Background;
 use crate::viewport::ViewportResources;
@@ -122,7 +123,7 @@ impl LightTask {
                 if scene.sky_light_settled() {
                     let layers: Vec<usize> = self.layers.iter().map(|(i, ..)| *i).collect();
                     let job =
-                        splat_renderer.start_light_bake(&rs.device, splats, &self.frame, &layers);
+                        LightBakeJob::new(&rs.device, splat_renderer, splats, &self.frame, &layers);
                     self.phase = LightPhase::Baking(Box::new(job));
                 }
                 Ok(None)

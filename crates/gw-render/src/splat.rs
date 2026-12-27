@@ -26,13 +26,12 @@ use crate::stamp::{StampGrid, StampPipelines, StampReadback};
 use crate::target::{UNDER, ViewportTarget};
 use crate::values::SplatValues;
 
-pub(crate) mod bake_light;
-pub use self::bake_light::{LIGHT_BAKED_FLOATS, LightBakeJob};
 pub(crate) mod contact_shadows;
 mod draw;
 mod layouts;
 mod paint_previews;
 mod queries;
+pub mod shading;
 pub(crate) mod sky_light;
 mod soft;
 pub(crate) mod sun;

@@ -1,7 +1,7 @@
-// Baking relit splats' light into their colors (`splat/bake_light.rs`).
+// Baking relit splats' light into their colors (`light.rs`).
 // `project.wgsl`, `tonemap.wgsl` and `splat.wgsl` are prepended: each
 // invocation shades one splat as `shade_as` shades a relit layer's, seen
-// from the directions of the mesh bake's quadrature rule (`scene/bake.rs`),
+// from the directions of the mesh bake's quadrature rule (`fit.rs`),
 // and fits degree-3 spherical harmonics to the display colors as
 // `bake.wgsl` does: weighted by how large the splat shows from each
 // direction, solved in the splat's own frame and projected at the layer's

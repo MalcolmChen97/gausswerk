@@ -6,6 +6,11 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# Scenes and splats drawn as the viewport draws them, for the tests of the
+# crates that build on this one (`scene::testing`): for dev-dependencies alone.
+testing = ["gw-gpu/testing"]
+
 [dependencies]
 gw-core.workspace = true
 gw-gpu.workspace = true

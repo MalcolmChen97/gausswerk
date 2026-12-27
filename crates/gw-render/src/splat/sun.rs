@@ -5,7 +5,7 @@
 //! (`sun_visibility` in `splat.wgsl`) and their sky occlusion
 //! (`splat/sky_light.rs`).
 
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 
 use super::layouts::make_bind_group;
 use super::{FrameParams, GpuSplats, SplatRenderer, Uniforms};
@@ -21,9 +21,9 @@ pub(super) struct SplatSun {
     pub view: wgpu::TextureView,
 }
 
-/// An orthographic depth map's view of the splats, from the sun or a sky
+/// An orthographic depth map's view of the scene, from the sun or a sky
 /// direction.
-pub(crate) struct OccluderView {
+pub struct LightView {
     pub view: Mat4,
     pub proj: Mat4,
     /// Depth 1 is this far from the eye.
@@ -33,6 +33,42 @@ pub(crate) struct OccluderView {
     /// Seeds the random choices of which fragments are kept, so maps of
     /// different directions make different ones.
     pub seed: u32,
+}
+
+impl LightView {
+    /// A `size`² view of the sphere `center`, `radius`, from direction `dir`
+    /// (a unit vector towards the viewer), seeing what's up to `reach`
+    /// farther out that way too.
+    pub fn of_sphere(
+        center: Vec3,
+        radius: f32,
+        reach: f32,
+        dir: Vec3,
+        size: u32,
+        seed: u32,
+    ) -> Self {
+        let up = if dir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+        let reach = reach.max(0.0);
+        let far = radius * 4.0 + reach;
+        Self {
+            view: glam::camera::rh::view::look_to_mat4(
+                center + dir * (radius * 2.0 + reach),
+                -dir,
+                up,
+            ),
+            proj: glam::camera::rh::proj::directx::orthographic(
+                -radius, radius, -radius, radius, 0.0, far,
+            ),
+            far,
+            size,
+            seed,
+        }
+    }
+
+    /// World space to the map: xy in NDC, z the depth (0–1).
+    pub fn matrix(&self) -> Mat4 {
+        self.proj * self.view
+    }
 }
 
 /// Group 2 of the splat render pipelines: the sun's shadow map, its
@@ -212,7 +248,7 @@ impl SplatRenderer {
         splats: &mut GpuSplats,
         frame: &FrameParams,
         slot: usize,
-        view: &OccluderView,
+        view: &LightView,
         target: &wgpu::TextureView,
     ) {
         // Normally written by `prepare` later this frame, which may not run.

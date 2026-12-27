@@ -58,8 +58,8 @@ struct Shaded {
     alpha: f32,
 };
 
-// A fragment's surface as the mesh pass sees it, before the light: the
-// views of a bake (`bake_view.wgsl`) light it their own way.
+// A fragment's surface as the mesh pass sees it, before the light: passes
+// of other crates (`scene/shading.rs`) light it their own way.
 struct Surfaced {
     s: Surface,
     alpha: f32,

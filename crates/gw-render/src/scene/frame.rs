@@ -1,12 +1,13 @@
 //! The frame uniform (`Frame` in `frame.wgsl`) and what's bound with it:
 //! group 0 of the shaders that shade mesh surfaces.
 
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 
 use super::contact_shadows::ContactShadowState;
 use super::environment::{self, Environment, GpuEnvironment};
+use super::shading::{FrameCamera, mat3_padded};
 use super::shadows::{ShadowMap, Shadows};
-use super::{Background, Lighting, SHADING, SceneRenderer, mat3_padded, uniform_entry};
+use super::{Background, Lighting, SHADING, SceneRenderer, uniform_entry};
 
 /// Mirrors `Frame` in `frame.wgsl`.
 #[repr(C)]
@@ -112,15 +113,6 @@ fn frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             },
         ],
     })
-}
-
-/// The camera, as the frame uniform needs it.
-pub(super) struct FrameCamera {
-    /// With reversed depth.
-    pub(super) view_proj: Mat4,
-    pub(super) eye: Vec3,
-    pub(super) forward: Vec3,
-    pub(super) orthographic: bool,
 }
 
 /// What the frame bind group (`frame.wgsl`'s group 0) binds, by name:

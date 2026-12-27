@@ -35,7 +35,7 @@ use crate::splat::{self, ContactShadowBatch, FrameParams, GpuSplats, SkyView, Sp
 /// Sky directions sampled.
 pub(super) const DIRECTIONS: usize = 64;
 /// Sky directions the mesh shader's `sky_visibility` takes at most (the
-/// mesh-to-splat bake samples more than the viewport).
+/// maps other crates ask for have more than the viewport's).
 pub(super) const MAX_DIRECTIONS: usize = 128;
 /// Directions worked out per frame.
 const BATCH: usize = splat::contact_shadows::MAX_BATCH;

@@ -189,7 +189,7 @@ impl DrawGroup {
 
     /// A buffer of `count` draws' uniforms, in this layout and stride, and
     /// its bind group: for the passes that draw meshes with draws of their
-    /// own (the sun's and the sky's maps, the bake).
+    /// own (the sun's and the sky's maps, other crates' passes).
     pub(super) fn buffer_for(
         &self,
         device: &wgpu::Device,

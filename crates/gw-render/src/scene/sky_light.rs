@@ -16,9 +16,10 @@ use gw_core::mesh::Id;
 
 use super::contact_shadows::hemisphere_direction;
 use super::shadows::draw_casters;
-use super::sun::{SUN_SLOT, SplatKey, region_view};
+use super::sun::{SUN_SLOT, SplatKey};
 use super::{SceneFrame, SceneRenderer};
 use crate::splat::sky_light::{MAX_BATCH, SkyLightBatch};
+use crate::splat::sun::LightView;
 use crate::splat::{FrameParams, GpuSplats, OCCLUDER_FORMAT, SkyView, SplatRenderer};
 
 /// Sky directions sampled.
@@ -68,7 +69,7 @@ pub(super) struct SkyLight {
 
 impl SceneRenderer {
     /// Whether the relit splats' sky occlusion is worked out for what was
-    /// last drawn, or isn't worked out at all: what a light bake waits for.
+    /// last drawn, or isn't worked out at all: what waits for it to settle asks.
     pub fn sky_light_settled(&self) -> bool {
         let s = &self.relight.sky_light;
         s.key.is_none() || (s.done >= DIRECTIONS && !s.moving)
@@ -117,7 +118,7 @@ impl SceneRenderer {
             self.relight.sky_light.views = (0..DIRECTIONS)
                 .map(|k| {
                     let dir = hemisphere_direction(k, DIRECTIONS, up);
-                    let v = region_view(center, radius, 0.0, dir, MAP_SIZE, k as u32);
+                    let v = LightView::of_sphere(center, radius, 0.0, dir, MAP_SIZE, k as u32);
                     SkyView {
                         view: v.view,
                         proj: v.proj,
@@ -154,7 +155,7 @@ impl SceneRenderer {
         queue.write_buffer(&gpu.draws, 0, &casters.uniforms);
         for (j, view) in views.iter().enumerate() {
             // The splats (clearing the map), then the meshes on top.
-            let occluders = crate::splat::sun::OccluderView {
+            let occluders = LightView {
                 view: view.view,
                 proj: view.proj,
                 far: view.far,

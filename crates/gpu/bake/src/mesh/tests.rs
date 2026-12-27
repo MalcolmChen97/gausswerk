@@ -1,5 +1,19 @@
-//! Baking lit meshes into splats (`bake.rs`), and the bake's views of the
-//! meshes (`bake_views.rs`).
+//! Baking lit meshes into splats, and the bake's views of the meshes, against
+//! the mesh pass.
+
+use std::sync::Arc;
+
+use glam::{Mat4, Vec3};
+use gw_core::color::srgb_to_linear;
+use gw_core::encoding::SH_C0;
+use gw_core::environment::HdrImage;
+use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
+use gw_core::{SplatCloud, SplatState};
+use gw_gpu::testing::device;
+use gw_render::scene::testing::*;
+use gw_render::scene::{Sun, collect_draws};
+use gw_render::train::MeshView;
+use gw_render::{LayerParams, SplatRenderer};
 
 use super::*;
 
@@ -76,9 +90,10 @@ fn bake_with(
         gpu
     });
     let frame = splat_frame(Mat4::IDENTITY, &TestLayers::default(), 0, false);
-    let cloud = renderer.bake(
+    let cloud = Baker::default().bake(
         &device,
         &queue,
+        &mut renderer,
         BakeInput {
             placement,
             layer: &layer,
@@ -87,7 +102,7 @@ fn bake_with(
             settings,
             views: &[],
             drawn: &[],
-            splats: gpu_splats.as_mut().map(|splats| BakeSplats {
+            splats: gpu_splats.as_mut().map(|splats| ShownSplats {
                 renderer: &splat_renderer,
                 splats,
                 frame: &frame,
@@ -159,7 +174,7 @@ fn bake_views(
     lighting: &Lighting,
     spacing: f32,
     cameras: &[gw_core::views::ViewCamera],
-) -> Option<Vec<crate::train::MeshView>> {
+) -> Option<Vec<MeshView>> {
     let (device, queue) = device()?;
     let mut renderer = SceneRenderer::new(&device, &queue, FORMAT);
     renderer.sync_meshes(&device, &queue, std::iter::once(scene), &[]);
@@ -167,9 +182,10 @@ fn bake_views(
     let mut draws = Vec::new();
     collect_draws(scene, &layer, &mut draws);
     let placement = gw_core::bake::place(scene, layer.model, spacing);
-    let baked = renderer.bake(
+    let baked = Baker::default().bake(
         &device,
         &queue,
+        &mut renderer,
         BakeInput {
             placement,
             layer: &layer,
@@ -498,7 +514,7 @@ fn small_wall_visibility(p: Vec3) -> f32 {
     let n = 4096;
     let (mut total, mut blocked) = (0.0, 0.0);
     for k in 0..n {
-        let d = crate::scene::contact_shadows::hemisphere_direction(k, n, Vec3::Y);
+        let d = sky_direction(k, n, Vec3::Y);
         total += d.y;
         if d.z < 0.0 {
             let hit = p + d * ((-8.0 - p.z) / d.z);

@@ -36,13 +36,12 @@ pub use self::grid::{GridFrame, GridRenderer};
 pub use self::placement::LayerParams;
 pub use self::relight::Relight;
 pub use self::scene::{
-    Background, BakeInput, BakeJob, BakeSettings, BakeSplats, ContactShadows, FaceHighlight,
-    FaceIdDraw, FaceSubset, HighlightFaces, HighlightLook, Lighting, MeshDraw, SceneFrame,
-    SceneRenderer, Sun, ToneMapping,
+    Background, ContactShadows, FaceHighlight, FaceIdDraw, FaceSubset, HighlightFaces,
+    HighlightLook, Lighting, MeshDraw, SceneFrame, SceneRenderer, Sun, ToneMapping,
 };
 pub use self::selection::{Falloff, SelectionRequest};
 pub use self::splat::{
-    DEFAULT_SELECTION_COLOR, FinishedStroke, FrameParams, GpuSplats, LIGHT_BAKED_FLOATS,
-    LightBakeJob, SplatRenderer, SplitPart, UploadError,
+    DEFAULT_SELECTION_COLOR, FinishedStroke, FrameParams, GpuSplats, SplatRenderer, SplitPart,
+    UploadError,
 };
 pub use self::target::{ViewportDraw, ViewportTarget};

@@ -35,6 +35,9 @@ pub(super) struct Shadows {
     bind_group: wgpu::BindGroup,
     /// The sun's map of meshes.
     pub(super) view: wgpu::TextureView,
+    /// Bound in place of the map by passes whose sun it isn't
+    /// ([`super::shading`]).
+    pub(super) none: wgpu::TextureView,
     /// Compares depths, filtered.
     pub(super) sampler: wgpu::Sampler,
 }
@@ -91,7 +94,8 @@ impl Shadows {
                 resource: buffer.as_entire_binding(),
             }],
         });
-        let view = shadow_map_view(device, "shadow map");
+        let view = shadow_map_view(device, "shadow map", SHADOW_SIZE);
+        let none = shadow_map_view(device, "no shadow map", 1);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("shadow sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -107,6 +111,7 @@ impl Shadows {
             buffer,
             bind_group,
             view,
+            none,
             sampler,
         }
     }
@@ -250,14 +255,14 @@ fn shadow_pipeline(
     })
 }
 
-/// A depth texture for the sun's shadow map.
-fn shadow_map_view(device: &wgpu::Device, label: &str) -> wgpu::TextureView {
+/// A depth texture for the sun's shadow map, `size` texels square.
+fn shadow_map_view(device: &wgpu::Device, label: &str, size: u32) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
-                width: SHADOW_SIZE,
-                height: SHADOW_SIZE,
+                width: size,
+                height: size,
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,

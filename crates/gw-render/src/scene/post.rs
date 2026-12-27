@@ -320,7 +320,7 @@ impl PostPasses {
 }
 
 /// The `mode` of `display_color` in `tonemap.wgsl`.
-pub(crate) fn tone_mapping_mode(tone_mapping: ToneMapping) -> u32 {
+pub fn tone_mapping_mode(tone_mapping: ToneMapping) -> u32 {
     match tone_mapping {
         ToneMapping::Neutral => 0,
         ToneMapping::Aces => 1,

@@ -1963,6 +1963,7 @@ dependencies = [
  "getrandom 0.3.4",
  "glam 0.34.3",
  "gw-core",
+ "gw-gpu-bake",
  "gw-io",
  "gw-op-collision",
  "gw-op-decimate",
@@ -2324,6 +2325,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gw-gpu-bake"
+version = "0.8.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.34.3",
+ "gw-core",
+ "gw-gpu",
+ "gw-render",
+ "wgpu",
+]
+
+[[package]]
 name = "gw-io"
 version = "0.8.0"
 dependencies = [
@@ -2552,6 +2565,7 @@ dependencies = [
 name = "gw-plugin-mesh-to-splats"
 version = "0.8.0"
 dependencies = [
+ "gw-gpu-bake",
  "gw-io",
  "gw-op-decimate",
  "gw-plugin-api",

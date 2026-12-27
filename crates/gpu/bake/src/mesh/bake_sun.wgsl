@@ -2,7 +2,7 @@
 // disc, for shadows with soft edges. Shared by the bake (`bake.wgsl`) and
 // its views of the mesh (`bake_view.wgsl`), which bind it in different
 // groups: `BAKE_GROUP` is replaced by the group's number (`bake_sun_source`
-// in `bake.rs`). `frame.wgsl` is prepended, for its shadow sampler.
+// in `mesh.rs`). `frame.wgsl` is prepended, for its shadow sampler.
 
 // The sun's shadow maps, seen from points spread over its disc, so shadows
 // get soft edges as wide as the sun makes them (`soft_sun_visibility`).

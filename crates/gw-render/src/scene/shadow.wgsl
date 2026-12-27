@@ -1,5 +1,5 @@
 // Meshes' depth as a light sees them: the sun's shadow maps, and the sky
-// maps of contact shadows, relighting and the bake.
+// maps of contact shadows, relighting and other passes (`light_maps.rs`).
 
 // Mirrors `Draw` in `mesh.wgsl`; only the model matrix is used here.
 struct Draw {

@@ -1,25 +1,22 @@
-//! Baking relit splats' light into their colors (`bake_light.wgsl`): each
+//! Baking relit splats' light into their colors (`light.wgsl`): each
 //! splat of the chosen layers gets SH (of the degree the splats have) that
 //! show it, from every side, as relighting shows it now (the scene's light,
 //! its sun shadows, sky occlusion and contact shadows, exposure and tone
 //! mapping), so that it looks the same unrelit, in the app or in any splat
 //! viewer.
 
-use gw_gpu::compute::{buffer_entries, dispatch_size};
+use gw_gpu::compute::buffer_entries;
 use gw_gpu::readback::Mapping;
-use wgpu::util::DeviceExt;
+use gw_render::splat::shading::{self, ShadingGroups};
+use gw_render::{FrameParams, GpuSplats, SplatRenderer};
+use wgpu::util::DeviceExt as _;
 
-use super::{FrameParams, GpuSplats, MAX_LAYERS, SplatRenderer, soft, sun};
-use crate::placement::{LayerGpu, Placement, layer_table};
-use crate::scene::bake::{directions, fit_table_sided};
+use crate::fit::{directions, fit_table_sided};
 
 /// The WGSL of the splat light bake.
-pub(crate) const SOURCE: &str = concat!(
-    include_str!("../project.wgsl"),
-    include_str!("../scene/tonemap.wgsl"),
-    include_str!("../splat.wgsl"),
-    include_str!("../bake_light.wgsl")
-);
+pub(crate) fn shader_source() -> String {
+    shading::SOURCE.to_owned() + include_str!("light.wgsl")
+}
 
 /// Floats per splat in a [`LightBakeJob`]'s result: 16 RGB SH
 /// coefficients (coefficient-major; the first is the DC term, those past
@@ -43,9 +40,8 @@ struct BakeLightParams {
     layers: [u32; 8],
 }
 
-/// Relit splats' light being baked on the GPU, a batch at a time
-/// ([`SplatRenderer::start_light_bake`]): step it until it hands back the
-/// colors.
+/// Relit splats' light being baked on the GPU, a batch at a time: step it
+/// until it hands back the colors.
 pub struct LightBakeJob {
     pipeline: wgpu::ComputePipeline,
     groups: [wgpu::BindGroup; 4],
@@ -62,22 +58,21 @@ pub struct LightBakeJob {
     baked: Vec<f32>,
 }
 
-impl SplatRenderer {
+impl LightBakeJob {
     /// Starts baking the light of the splats of `layers` (indices into
     /// `frame.layers`; relit ones) as `frame` relights them, with the sun
-    /// shadow and sky occlusion `splats` has now. The uniforms and layer
-    /// table are the job's own, so the frames drawn meanwhile don't change
-    /// what it bakes.
-    pub fn start_light_bake(
-        &self,
+    /// shadow and sky occlusion `splats` has now. The frames drawn meanwhile
+    /// don't change what it bakes.
+    pub fn new(
         device: &wgpu::Device,
+        renderer: &SplatRenderer,
         splats: &GpuSplats,
         frame: &FrameParams,
         layers: &[usize],
-    ) -> LightBakeJob {
+    ) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("bake_light.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
+            label: Some("light.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(shader_source().into()),
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("splat light bake"),
@@ -88,26 +83,8 @@ impl SplatRenderer {
             cache: None,
         });
 
-        // The frame's uniforms and layer table, placed without previews.
-        let (place, lattice) = Placement::new(None, None, None);
-        let groups = dispatch_size(splats.count.div_ceil(256));
-        let uniforms = self.frame_uniforms(splats, frame, place, lattice, groups);
-        let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("splat light bake uniforms"),
-            contents: bytemuck::bytes_of(&uniforms),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        // The shader binds the whole table, used entries or not.
-        let mut table = layer_table(&frame.layers, MAX_LAYERS);
-        table.resize(MAX_LAYERS, bytemuck::Zeroable::zeroed());
-        let layer_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("splat light bake layers"),
-            contents: bytemuck::cast_slice::<LayerGpu, u8>(&table),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-
         // The splats' SH degree: the fit has as many coefficients as they hold.
-        let degree = frame.max_sh_degree.min(splats.sh_degree) as usize;
+        let degree = frame.max_sh_degree.min(splats.sh_degree()) as usize;
         let coefficients = (degree + 1) * (degree + 1);
         let directions = directions();
         let mut fit: Vec<f32> = directions.iter().flatten().copied().collect();
@@ -129,7 +106,8 @@ impl SplatRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let batch = BATCH.min(splats.count.max(1));
+        let count = splats.len() as u32;
+        let batch = BATCH.min(count.max(1));
         let out_bytes = (batch as usize * LIGHT_BAKED_FLOATS * 4) as u64;
         let output = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("splat light bake output"),
@@ -144,55 +122,35 @@ impl SplatRenderer {
             mapped_at_creation: false,
         });
 
-        let group0 = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("splat light bake"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &buffer_entries(&[
-                (0, &uniforms),
-                (1, &splats.centers),
-                (2, &splats.covs),
-                (4, &splats.sh),
-                (5, &splats.state),
-                (7, &layer_buffer),
-                (8, &splats.contact_shade),
-            ]),
-        });
+        let ShadingGroups {
+            splats: group0,
+            relight,
+            soft,
+        } = renderer.shading_groups(device, &pipeline, splats, frame);
         let group1 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat light bake io"),
             layout: &pipeline.get_bind_group_layout(1),
             entries: &buffer_entries(&[(2, &params), (3, &fit), (4, &output)]),
         });
-        let sky = splats.sky_light.as_ref().and_then(|s| s.shown());
-        let group2 = sun::relight_group(
-            device,
-            &pipeline.get_bind_group_layout(2),
-            splats.sun.as_ref().map_or(&self.stand_ins.sun, |s| &s.view),
-            &self.sun_sampler,
-            sky.unwrap_or(&self.stand_ins.sky),
-        );
-        let (_, group3) = soft::stand_ins(device, &soft::layout(device), &pipeline);
-
         let mut mask = [0u32; 8];
         for &layer in layers.iter().filter(|&&l| l < 256) {
             mask[layer / 32] |= 1 << (layer % 32);
         }
-        LightBakeJob {
+        Self {
             pipeline,
-            groups: [group0, group1, group2, group3],
+            groups: [group0, group1, relight, soft],
             params,
             output,
             staging,
             directions: directions.len() as u32,
             layers: mask,
-            count: splats.count,
+            count,
             next: 0,
             in_flight: None,
-            baked: vec![0.0; splats.count as usize * LIGHT_BAKED_FLOATS],
+            baked: vec![0.0; count as usize * LIGHT_BAKED_FLOATS],
         }
     }
-}
 
-impl LightBakeJob {
     /// The share of the splats baked.
     pub fn fraction(&self) -> f32 {
         let done = self.next - self.in_flight.as_ref().map_or(0, |(_, n, _)| *n);
@@ -259,7 +217,7 @@ impl LightBakeJob {
 
     /// Runs the job to its end, waiting for the GPU: for tests.
     #[cfg(test)]
-    pub(crate) fn finish(mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<f32> {
+    fn finish(mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<f32> {
         loop {
             if let Some(baked) = self.step(device, queue).unwrap() {
                 return baked;
@@ -268,3 +226,6 @@ impl LightBakeJob {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

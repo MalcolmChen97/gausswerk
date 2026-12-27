@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
 # The app's crates, then the built-in plugins, a crate each in
-# `crates/plugins/`, and the headless algorithms more than one crate runs, a
-# crate each in `crates/ops/` (a glob over `crates/*` would take those folders
-# for crates).
+# `crates/plugins/`, the headless algorithms more than one crate runs, a
+# crate each in `crates/ops/`, and features' work on the GPU, a crate each in
+# `crates/gpu/` (a glob over `crates/*` would take those folders for crates).
 members = [
     "crates/gausswerk",
     "crates/gw-cli",
@@ -21,6 +21,7 @@ members = [
     "crates/gw-threads",
     "crates/plugins/*",
     "crates/ops/*",
+    "crates/gpu/*",
 ]
 # Everything but gw-cli, whose `gwcli` binary would leave plain `cargo run`
 # unable to pick between it and the app. Run it with `cargo run -p gw-cli`;
@@ -43,6 +44,8 @@ default-members = [
     "crates/plugins/*",
     # The headless algorithms (see `crates/ops/`).
     "crates/ops/*",
+    # Features' GPU work (see `crates/gpu/`).
+    "crates/gpu/*",
 ]
 
 [workspace.package]
@@ -108,6 +111,8 @@ gw-threads = { path = "crates/gw-threads" }
 gw-op-collision = { path = "crates/ops/collision" }
 gw-op-decimate = { path = "crates/ops/decimate" }
 gw-op-meshing = { path = "crates/ops/meshing" }
+# Features' GPU work.
+gw-gpu-bake = { path = "crates/gpu/bake" }
 
 bytemuck = { version = "1.25.2", features = ["derive"] }
 glam = { version = "0.34.1", features = ["bytemuck"] }
@@ -143,6 +148,8 @@ opt-level = 2
 [profile.dev.package.gw-plugin-lighting]
 opt-level = 2
 [profile.dev.package.gw-gpu]
+opt-level = 2
+[profile.dev.package.gw-gpu-bake]
 opt-level = 2
 [profile.dev.package.gw-render]
 opt-level = 2

@@ -1,5 +1,5 @@
 // Views of a mesh layer lit as a bake lights it, for training splats
-// against (`bake.rs`, `BakeInput::views`): the mesh pass's vertex stage and
+// against (`mesh.rs`, `BakeInput::views`): the mesh pass's vertex stage and
 // surface (`mesh.wgsl`, with `frame.wgsl`, `material.wgsl`, `pbr.wgsl`,
 // `tonemap.wgsl` and `bake_sun.wgsl` in group 3 prepended), lit with what
 // the bake has and the viewport doesn't: the sun's disc, the bake's own sky

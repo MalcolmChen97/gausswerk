@@ -65,10 +65,10 @@ fn leads(arrows: &Arrows, from: &str, to: &str) -> bool {
 fn crate_diagrams_match_the_manifests() {
     let root = root();
     // The name a crate goes by in the diagrams: its folder's, for the many
-    // in `crates/plugins` and `crates/ops`.
+    // in `crates/plugins`, `crates/ops` and `crates/gpu`.
     let mut shown_as = BTreeMap::new();
     for (name, dir) in crates() {
-        let group = ["plugins", "ops"]
+        let group = ["plugins", "ops", "gpu"]
             .into_iter()
             .find(|g| dir.parent() == Some(&root.join("crates").join(g)));
         let shown = group.map_or_else(|| name.clone(), |g| format!("{g}/*"));

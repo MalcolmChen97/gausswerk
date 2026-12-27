@@ -234,11 +234,11 @@ fn the_app_names_no_plugin_items() {
 }
 
 /// Crates of the app that plugins' tests (dev-dependencies, which the
-/// plugin doesn't link) may use: gw-render, for tests of what the app does
+/// plugin doesn't link) may use: gw-render and `crates/gpu/`, for tests of what the app does
 /// on the GPU for a plugin (Splats from Mesh bakes with views, and draws what
 /// it trained), which the API only asks for; gw-session, to run a panel's,
 /// tool's or menu item's code and see the edit it makes.
-const TEST_ONLY: &[&str] = &["gw-render", "gw-session"];
+const TEST_ONLY: &[&str] = &["gw-gpu*", "gw-render", "gw-session"];
 
 /// The built-in plugins keep to the seams a third party's plugin has:
 /// each depends on the plugin API, or its headless part (and, for files, gw-io, and for
@@ -249,7 +249,9 @@ const TEST_ONLY: &[&str] = &["gw-render", "gw-session"];
 /// (its `widgets`, say) instead, which itself builds on the plugin API
 /// alone, so it can't grow into a second API reaching into the app. The
 /// ops crates are headless: on gw-core (and other ops crates) alone, gw-io
-/// only for their examples. The session is on the API and gw-core alone:
+/// only for their examples. A feature's work on the GPU, in `crates/gpu/`,
+/// is on the renderer and never the other way round, so the renderer
+/// doesn't grow with every feature. The session is on the API and gw-core alone:
 /// without the window and the renderer, a test can edit with neither.
 #[test]
 fn builtin_plugins_keep_to_the_plugin_api() {
@@ -262,6 +264,9 @@ fn builtin_plugins_keep_to_the_plugin_api() {
         "gw-op-*",
     ];
     let op = ["gw-core", "gw-io", "gw-op-*"];
+    let gpu = ["gw-core", "gw-gpu*", "gw-render"];
+    // The last two for its tests on real scenes.
+    let render = ["gw-core", "gw-gpu", "gw-io", "gw-op-*"];
     let kit = ["gw-plugin-api", "gw-core", "gw-maths"];
     let session = ["gw-plugin-api", "gw-core"];
     let mut checked = BTreeMap::<&str, usize>::new();
@@ -270,6 +275,10 @@ fn builtin_plugins_keep_to_the_plugin_api() {
             ("plugins", &plugin)
         } else if dir.parent() == Some(&root.join("crates/ops")) {
             ("ops", &op)
+        } else if dir.parent() == Some(&root.join("crates/gpu")) {
+            ("gpu", &gpu)
+        } else if name == "gw-render" {
+            ("render", &render)
         } else if name == "gw-plugin-kit" {
             ("kit", &kit)
         } else if name == "gw-session" {
@@ -279,8 +288,8 @@ fn builtin_plugins_keep_to_the_plugin_api() {
         };
         *checked.entry(kind).or_default() += 1;
         // A trailing `*` takes any name it starts.
-        let allows = |dep: &str| {
-            allowed.iter().any(|a| match a.strip_suffix('*') {
+        let among = |list: &[&str], dep: &str| {
+            list.iter().any(|a| match a.strip_suffix('*') {
                 Some(prefix) => dep.starts_with(prefix),
                 None => dep == *a,
             })
@@ -288,7 +297,7 @@ fn builtin_plugins_keep_to_the_plugin_api() {
         for dep in dependencies(&dir.join("Cargo.toml")) {
             let ours = dep.name.starts_with("gw-") || dep.name == "gausswerk";
             assert!(
-                !ours || allows(&dep.name) || (!dep.linked && TEST_ONLY.contains(&&*dep.name)),
+                !ours || among(allowed, &dep.name) || (!dep.linked && among(TEST_ONLY, &dep.name)),
                 "{name} depends on {}: it may use only {allowed:?}",
                 dep.name
             );
@@ -296,7 +305,7 @@ fn builtin_plugins_keep_to_the_plugin_api() {
     }
     assert_eq!(
         checked.len(),
-        4,
+        6,
         "not all kinds of crate found: {checked:?}"
     );
 

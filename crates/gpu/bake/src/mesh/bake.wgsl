@@ -63,7 +63,7 @@ struct Bake {
 @group(2) @binding(3) var<storage, read_write> baked: array<f32>;
 // Per direction of `directions`, and per side (the direction, then its
 // mirror): the 16 SH coefficients, in the disc's frame, that a unit of
-// color seen from there adds to the fit (`fit_table` in bake.rs).
+// color seen from there adds to the fit (`fit_table` in fit.rs).
 @group(2) @binding(6) var<storage, read> fit: array<f32>;
 
 const FLOATS: u32 = 49u;

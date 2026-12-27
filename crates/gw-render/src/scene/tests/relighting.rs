@@ -1,5 +1,5 @@
-//! Relit splats: the sun's shadows between splats and meshes, sky
-//! occlusion, and their light baked into their colors.
+//! Relit splats: the sun's shadows between splats and meshes, and
+//! sky occlusion.
 
 use super::*;
 
@@ -7,29 +7,6 @@ use super::*;
 /// shadows over the test scenes.
 fn relit_under_sun(shadows: bool) -> (Lighting, TestLayers) {
     relit_with(Vec3::Y, shadows, false)
-}
-
-/// The sun towards `sun` (casting shadows if `shadows`), and splats relit
-/// by it over the test scenes, with sky occlusion if `sky_occlusion`.
-fn relit_with(sun: Vec3, shadows: bool, sky_occlusion: bool) -> (Lighting, TestLayers) {
-    let lighting = Lighting {
-        sun: Some(Sun {
-            direction: sun.normalize(),
-            color: Vec3::ONE,
-            intensity: 3.0,
-            shadows,
-        }),
-        ..Default::default()
-    };
-    let mut relight = crate::Relight::new(&lighting, crate::relight::overcast_sh());
-    relight.region = Some((Vec3::new(0.0, -1.0, -8.0), 10.0));
-    relight.sun_shadows = shadows;
-    relight.sky_occlusion = sky_occlusion;
-    let layers = TestLayers {
-        relight: Some(relight),
-        ..Default::default()
-    };
-    (lighting, layers)
 }
 
 #[test]
@@ -56,82 +33,6 @@ fn relit_splats_shadow_splats_from_the_sun() {
         "without shadows: {under_off} vs {aside_off}"
     );
     assert!((aside - aside_off).abs() < 3.0, "{aside} vs {aside_off}");
-}
-
-/// The ground under a roof (splats with `rest` higher SH floats each),
-/// relit by a high sun with shadows and sky occlusion, baked, and shown
-/// unrelit: how far off it is from how it looked relit (the worst pixel
-/// and the mean, 0–255). `None` without a GPU.
-fn baked_scene_error(rest: usize) -> Option<(u8, f32)> {
-    let mut cloud = SplatCloud::with_capacity(0, rest);
-    splat_sheet(&mut cloud, 1, -2.0, [-6.0, 6.0], [-14.0, -2.0], 0.1);
-    splat_sheet(&mut cloud, 1, -1.2, [-1.5, 1.5], [-8.5, -5.5], 0.05);
-    cloud.sh_rest = vec![0.0; cloud.len() * rest];
-    for (i, dc) in cloud.sh_dc.iter_mut().enumerate() {
-        *dc = [0.3, (i as f32 * 0.37).sin() * 0.3, -0.2];
-    }
-    let (lighting, layers) = relit_with(Vec3::new(0.2, 1.0, 0.1), true, true);
-    let mut baked = Vec::new();
-    let relit = render_layers_then(&[], Some(&cloud), &layers, lighting.clone(), 1.2, 3, |d| {
-        let job = d
-            .renderer
-            .start_light_bake(d.device, d.splats, d.frame, &[0]);
-        baked = job.finish(d.device, d.queue);
-    })?;
-    let floats = crate::splat::LIGHT_BAKED_FLOATS;
-    let per_channel = rest / 3;
-    for (i, b) in baked.chunks(floats).enumerate() {
-        assert_eq!(b[floats - 1], 1.0);
-        cloud.sh_dc[i] = [b[0], b[1], b[2]];
-        for c in 0..3 {
-            for k in 1..=per_channel {
-                cloud.sh_rest[i * rest + c * per_channel + k - 1] = b[3 * k + c];
-            }
-        }
-    }
-    let unrelit = TestLayers::default();
-    let shown = render_layers(&[], Some(&cloud), &unrelit, lighting, 1.2, 3).unwrap();
-    let (under, aside) = (pixel(&relit, 32, 45), pixel(&relit, 12, 45));
-    assert!(luma(under) < luma(aside) * 0.8, "{under:?} vs {aside:?}");
-    let mut worst = 0;
-    let mut total = 0u64;
-    for (a, b) in relit.iter().zip(&shown) {
-        let d = a[..3]
-            .iter()
-            .zip(&b[..3])
-            .map(|(p, q)| p.abs_diff(*q))
-            .max()
-            .unwrap();
-        total += u64::from(d);
-        worst = worst.max(d);
-    }
-    let mean = total as f32 / relit.len() as f32;
-    eprintln!("{rest} higher SH floats: worst {worst}, mean {mean}");
-    Some((worst, mean))
-}
-
-#[test]
-fn baked_light_looks_as_relit_in_the_scene() {
-    let Some((worst, mean)) = baked_scene_error(45) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
-    assert!(mean < 0.6 && worst <= 4, "worst {worst}, mean {mean}");
-}
-
-#[test]
-fn baked_light_fits_the_splats_sh_degree() {
-    // Without higher SH, the base color alone holds the light of the side
-    // that faces the open sky.
-    let Some((worst, mean)) = baked_scene_error(0) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
-    assert!(mean < 0.5 && worst <= 2, "worst {worst}, mean {mean}");
-    // Degree 1 (9 floats): a linear function can't level off over the
-    // outer side as well as SH 3 can.
-    let (worst, mean) = baked_scene_error(9).unwrap();
-    assert!(mean < 1.2 && worst <= 6, "worst {worst}, mean {mean}");
 }
 
 #[test]

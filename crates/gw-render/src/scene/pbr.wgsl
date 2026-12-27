@@ -1,7 +1,7 @@
 // Lighting a surface point with the glTF metallic-roughness BRDF: the
 // environment (split-sum image-based lighting) and an optional sun with a
 // shadow map, both blocked by what's around (`sky_occlusion`). Output is
-// linear HDR radiance. Shared by the mesh shader and the mesh-to-splat bake;
+// linear HDR radiance. Shared by the mesh shader and other crates' passes;
 // prepended after `frame.wgsl`.
 
 // Everything lighting needs to know about a surface point.
@@ -85,7 +85,7 @@ fn sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
 }
 
 // How the sky's light reaches `world` past the meshes and splats around it
-// (contact shadows, or the bake's own maps), for a surface facing `n`: xyz is
+// (contact shadows, or another pass's own maps), for a surface facing `n`: xyz is
 // the bent normal, where the open sky is centered as diffuse lighting sees
 // it, and w the share of the cosine-weighted light that gets through; (n, 1)
 // where nothing is in the way. Light from below the horizon counts as

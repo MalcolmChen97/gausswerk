@@ -5,6 +5,7 @@ use eframe::egui;
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use gw_core::SelectionMode;
 use gw_core::attributes::HistogramRequest;
+use gw_gpu_bake::mesh::Baker;
 use gw_render::{
     FrameParams, GpuSplats, GridFrame, GridRenderer, LayerParams, Lighting, MeshDraw, OrbitCamera,
     SceneFrame, SceneRenderer, SelectionRequest, SplatRenderer, ViewportDraw, ViewportTarget, wgpu,
@@ -23,6 +24,8 @@ pub(crate) struct ViewportResources {
     /// Meshes, environment lighting and the background.
     pub scene: SceneRenderer,
     pub grid: GridRenderer,
+    /// Bakes meshes of `scene` into splats.
+    pub baker: Baker,
     /// What the renderers above draw into, drawn onto the window.
     pub target: ViewportTarget,
     /// To ask for more frames while contact shadows are worked out. Kept
@@ -61,6 +64,7 @@ impl CallbackTrait for ViewportCallback {
                 renderer,
                 splats,
                 scene,
+                baker: _,
                 grid,
                 target,
                 ctx,

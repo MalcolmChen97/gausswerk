@@ -200,6 +200,7 @@ impl GausswerkApp {
                     renderer,
                     splats: None,
                     scene,
+                    baker: gw_gpu_bake::mesh::Baker::default(),
                     grid,
                     target,
                     ctx: cc.egui_ctx.clone(),

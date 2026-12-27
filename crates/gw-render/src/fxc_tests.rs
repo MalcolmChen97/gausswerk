@@ -11,7 +11,6 @@ fn modules() -> Vec<(&'static str, String)> {
     };
     vec![
         ("splat", crate::splat::SOURCE.into()),
-        ("bake_light", crate::splat::bake_light::SOURCE.into()),
         ("attributes", crate::attributes::SOURCE.into()),
         ("pick", crate::pick::SOURCE.into()),
         ("select", crate::selection::SOURCE.into()),
@@ -28,8 +27,6 @@ fn modules() -> Vec<(&'static str, String)> {
         ("grid", include_str!("grid.wgsl").into()),
         ("mesh", crate::scene::mesh_shader_source()),
         ("highlight mask", crate::scene::highlight::mask_source()),
-        ("bake", crate::scene::bake_shader_source()),
-        ("bake view", crate::scene::view_shader_source()),
         ("train", include_str!("train/train.wgsl").into()),
         (
             "splat train views",

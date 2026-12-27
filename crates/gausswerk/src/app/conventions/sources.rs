@@ -86,7 +86,7 @@ pub(super) fn code_under(dir: &Path) -> Vec<(PathBuf, String)> {
 pub(super) fn crates() -> Vec<(String, PathBuf)> {
     let root = root();
     let mut crates = Vec::new();
-    for parent in ["crates", "crates/plugins", "crates/ops"] {
+    for parent in ["crates", "crates/plugins", "crates/ops", "crates/gpu"] {
         for entry in std::fs::read_dir(root.join(parent)).unwrap() {
             let dir = entry.unwrap().path();
             let Ok(manifest) = std::fs::read_to_string(dir.join("Cargo.toml")) else {

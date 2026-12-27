@@ -2,20 +2,18 @@
 //! training the baked splats against: see [`MeshViews`]. The images aren't
 //! kept (see `train`'s docs).
 
-use gw_core::mesh::Id;
 use gw_core::views::ViewCamera;
 use gw_gpu::readback::Mapping;
+use gw_render::scene::light_maps::SkyMaps;
+use gw_render::scene::shading::{
+    DrawList, FrameCamera, MESH_SOURCE, TONE_MAPPING_SOURCE, lighting_source, vertex_layout,
+};
+use gw_render::scene::{DEPTH_FORMAT, Lighting, MeshDraw, SAMPLES, SceneRenderer};
+use gw_render::train::{self, MeshView, TrainViews, ViewTargets};
 use wgpu::util::DeviceExt as _;
 
-use super::bake::{SunUniform, bake_sun_source};
-use super::cache::Vertex;
-use super::draws::{DrawUniform, draw_buffer};
-use super::frame::{FrameBindings, FrameCamera};
-use super::shadows::ShadowMap;
-use super::{
-    DEPTH_FORMAT, Lighting, MeshDraw, SAMPLES, SceneRenderer, lighting_source, reverse_depth,
-};
-use crate::train::{self, MeshView, TrainViews, ViewTargets};
+use super::maps::SunMaps;
+use super::{SunUniform, bake_sun_source};
 
 /// The views' pixels: display colors, as `bake_view.wgsl` writes them.
 const FORMAT: wgpu::TextureFormat = train::COLOR_FORMAT;
@@ -31,10 +29,11 @@ struct ViewUniform {
     params: [f32; 4],
 }
 
-/// The pipeline that draws bake views, made on the first bake that asks
-/// for them.
-pub(super) struct ViewPipeline {
-    pipeline: wgpu::RenderPipeline,
+/// The pipelines that draw bake views. (Handles: each bake's views keep
+/// clones.)
+#[derive(Clone)]
+pub(super) struct ViewPipelines {
+    color: wgpu::RenderPipeline,
     /// Draws the views' depths (`fs_depth`), single-sampled.
     depth: wgpu::RenderPipeline,
     /// `bake_view.wgsl`'s group 3.
@@ -42,19 +41,19 @@ pub(super) struct ViewPipeline {
 }
 
 /// The full source of `bake_view.wgsl`.
-pub(crate) fn view_shader_source() -> String {
+pub(crate) fn shader_source() -> String {
     lighting_source()
-        + include_str!("tonemap.wgsl")
+        + TONE_MAPPING_SOURCE
         + &bake_sun_source(3)
-        + include_str!("mesh.wgsl")
+        + MESH_SOURCE
         + include_str!("bake_view.wgsl")
 }
 
-impl ViewPipeline {
+impl ViewPipelines {
     pub(super) fn new(device: &wgpu::Device, renderer: &SceneRenderer) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("bake_view.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(view_shader_source().into()),
+            source: wgpu::ShaderSource::Wgsl(shader_source().into()),
         });
         let uniform = |binding, size: usize| wgpu::BindGroupLayoutEntry {
             binding,
@@ -83,24 +82,20 @@ impl ViewPipeline {
                 },
             ],
         });
+        let [frame, material, draw] = renderer.shading_layouts();
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("bake view"),
-            bind_group_layouts: &[
-                Some(&renderer.frame.layout),
-                Some(&renderer.cache.material_layout),
-                Some(&renderer.draws.layout),
-                Some(&layout),
-            ],
+            bind_group_layouts: &[Some(frame), Some(material), Some(draw), Some(&layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let color = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("bake view"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
-                buffers: &[Some(Vertex::layout())],
+                buffers: &[Some(vertex_layout())],
             },
             // No culling: splats show from both sides, so the views show
             // what the bake gives the back of a surface (its front's mirror).
@@ -137,7 +132,7 @@ impl ViewPipeline {
                 module: &module,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
-                buffers: &[Some(Vertex::layout())],
+                buffers: &[Some(vertex_layout())],
             },
             primitive: wgpu::PrimitiveState::default(),
             depth_stencil: Some(wgpu::DepthStencilState {
@@ -158,7 +153,7 @@ impl ViewPipeline {
             cache: None,
         });
         Self {
-            pipeline,
+            color,
             depth,
             layout,
         }
@@ -169,10 +164,8 @@ impl ViewPipeline {
 /// and its settings.
 pub(super) struct ViewLight<'a> {
     pub lighting: &'a Lighting,
-    pub sun_buffer: &'a wgpu::Buffer,
-    pub sun_maps: &'a wgpu::TextureView,
-    pub sky_buffer: &'a wgpu::Buffer,
-    pub sky_maps: &'a wgpu::TextureView,
+    pub sun: &'a SunMaps,
+    pub sky: &'a SkyMaps,
     /// Exposure factor, tone mapping mode and lowest roughness, as
     /// `bake_view.wgsl` takes them.
     pub params: [f32; 3],
@@ -184,11 +177,10 @@ pub(super) struct ViewLight<'a> {
 /// renderer that baked them. The bind groups hold the bake's sun and sky
 /// maps, so those live as long as this does.
 pub struct MeshViews {
+    pipelines: ViewPipelines,
     cameras: Vec<ViewCamera>,
-    /// The layer's primitives and the offsets of their uniforms in `draws`:
-    /// opaque ones first, so see-through ones blend over them.
-    items: Vec<(Id, u32)>,
-    draws: wgpu::BindGroup,
+    /// The layer's meshes.
+    draws: DrawList,
     /// Each camera's frame uniform: all are written up front, as the views
     /// of a submission are drawn in it one after another.
     frames: Vec<wgpu::BindGroup>,
@@ -233,82 +225,23 @@ impl Scratch {
 
 impl MeshViews {
     /// Views of `drawn` (the baked layer's meshes) from `cameras`, lit by
-    /// `light`. The renderer must have its [`ViewPipeline`].
+    /// `light`.
     pub(super) fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         renderer: &SceneRenderer,
+        pipelines: &ViewPipelines,
         cameras: &[ViewCamera],
         drawn: &[MeshDraw],
         light: &ViewLight<'_>,
     ) -> Self {
-        let pipeline = renderer
-            .baker
-            .as_ref()
-            .and_then(|b| b.views.as_ref())
-            .expect("made before the views");
-        // Uniforms of the views' own: the viewport's are rewritten every
-        // frame, and the views are drawn over many.
-        let mut uniforms: Vec<u8> = Vec::new();
-        let (mut opaque, mut blended) = (Vec::new(), Vec::new());
-        for draw in drawn {
-            let Some(p) = renderer.cache.primitives.get(&draw.primitive) else {
-                continue;
-            };
-            let Some(material) = renderer.cache.materials.get(&p.material) else {
-                continue;
-            };
-            let offset = uniforms.len() as u32;
-            uniforms.extend_from_slice(bytemuck::bytes_of(&DrawUniform::new(draw)));
-            uniforms.resize(offset as usize + renderer.draws.stride as usize, 0);
-            let list = if material.blend || draw.opacity < 0.999 {
-                &mut blended
-            } else {
-                &mut opaque
-            };
-            list.push((draw.primitive, offset));
-        }
-        let count = (uniforms.len() as u64 / renderer.draws.stride).max(1);
-        let (buffer, draws) =
-            draw_buffer(device, &renderer.draws.layout, renderer.draws.stride, count);
-        if !uniforms.is_empty() {
-            queue.write_buffer(&buffer, 0, &uniforms);
-        }
-        opaque.extend(blended);
-
-        let baker = renderer.baker.as_ref().expect("checked above");
+        // Uniforms of the views' own: they're drawn over many frames.
+        let draws = renderer.list_draws(device, queue, drawn);
         let frames = cameras
             .iter()
             .map(|camera| {
-                let frame = FrameCamera {
-                    view_proj: reverse_depth(camera.proj) * camera.view,
-                    eye: camera.view.inverse().w_axis.truncate(),
-                    forward: -camera.view.row(2).truncate(),
-                    orthographic: camera.proj.w_axis.w == 1.0,
-                };
-                let uniform = renderer.frame_uniform(
-                    light.lighting,
-                    &ShadowMap::NONE,
-                    &frame,
-                    None,
-                    glam::Vec3::ZERO,
-                );
-                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("bake view frame"),
-                    contents: bytemuck::bytes_of(&uniform),
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
-                // The bind group keeps the buffer alive.
-                FrameBindings {
-                    buffer: &buffer,
-                    environment: &renderer.environment.gpu,
-                    env_sampler: &renderer.environment.sampler,
-                    shadow_view: &baker.no_shadow,
-                    shadow_sampler: &renderer.shadow.sampler,
-                    sky_uniform: light.sky_buffer,
-                    sky_maps: light.sky_maps,
-                }
-                .bind_group(device, &renderer.frame.layout)
+                let camera = FrameCamera::new(camera.view, camera.proj);
+                renderer.frame_group(device, light.lighting, &camera, light.sky)
             })
             .collect();
         let [exposure, tone, roughness] = light.params;
@@ -321,7 +254,7 @@ impl MeshViews {
         });
         let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("bake view"),
-            layout: &pipeline.layout,
+            layout: &pipelines.layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -329,17 +262,17 @@ impl MeshViews {
                 },
                 wgpu::BindGroupEntry {
                     binding: 4,
-                    resource: light.sun_buffer.as_entire_binding(),
+                    resource: light.sun.uniform.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 5,
-                    resource: wgpu::BindingResource::TextureView(light.sun_maps),
+                    resource: wgpu::BindingResource::TextureView(&light.sun.maps),
                 },
             ],
         });
         Self {
+            pipelines: pipelines.clone(),
             cameras: cameras.to_vec(),
-            items: opaque,
             draws,
             frames,
             view_group,
@@ -373,9 +306,6 @@ impl MeshViews {
         index: usize,
         targets: &ViewTargets<'_>,
     ) {
-        let Some(pipeline) = renderer.baker.as_ref().and_then(|b| b.views.as_ref()) else {
-            return;
-        };
         let size = targets.colors.size();
         if self.scratch.as_ref().is_none_or(|s| s.size != size) {
             self.scratch = Some(Scratch::new(device, size));
@@ -395,7 +325,7 @@ impl MeshViews {
             &pass,
             (&scratch.color, Some(&colors)),
             wgpu::Color::TRANSPARENT,
-            &pipeline.pipeline,
+            &self.pipelines.color,
             renderer,
         );
         // Infinitely far where no surface is seen: f32 bits, which a u32
@@ -415,7 +345,7 @@ impl MeshViews {
                 b: 0.0,
                 a: 0.0,
             },
-            &pipeline.depth,
+            &self.pipelines.depth,
             renderer,
         );
     }
@@ -464,19 +394,7 @@ impl MeshViews {
         render.set_pipeline(pipeline);
         render.set_bind_group(0, &self.frames[pass.index], &[]);
         render.set_bind_group(3, &self.view_group, &[]);
-        for &(primitive, offset) in &self.items {
-            let Some(p) = renderer.cache.primitives.get(&primitive) else {
-                continue;
-            };
-            let Some(material) = renderer.cache.materials.get(&p.material) else {
-                continue;
-            };
-            render.set_bind_group(1, &material.bind_group, &[]);
-            render.set_bind_group(2, &self.draws, &[offset]);
-            render.set_vertex_buffer(0, p.vertices.slice(..));
-            render.set_index_buffer(p.indices.slice(..), wgpu::IndexFormat::Uint32);
-            render.draw_indexed(0..p.index_count, 0, 0..1);
-        }
+        renderer.draw_listed(&mut render, &self.draws);
     }
 
     /// View `index` drawn by `renderer` and read back, waiting for the GPU:
