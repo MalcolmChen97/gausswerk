@@ -4,8 +4,8 @@
 
 use eframe::{egui, egui_wgpu};
 use gw_core::progress::Progress;
+use gw_gpu_train::{SplatViews, TrainJob, TrainSettings, Trained};
 use gw_plugin_api::{JobError, JobHandle, JobOutput, RefinePart, RefineThen, Refined, SplatRefine};
-use gw_render::train::{SplatViews, TrainJob, TrainSettings, Trained};
 
 use super::Background;
 

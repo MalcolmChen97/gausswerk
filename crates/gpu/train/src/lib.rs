@@ -2,7 +2,7 @@
 //! renderer draws them are fitted by gradient descent on every splat
 //! parameter at once, in compute shaders ([`TrainJob`], `train.wgsl`).
 //! After a bake, the views are of the mesh lit as it was baked
-//! (`scene::MeshViews`); for Decimate's refine, of the original splats
+//! (`gw_gpu_bake::mesh::MeshViews`); for Decimate's refine, of the original splats
 //! ([`SplatViews`]).
 //!
 //! The bake fits each splat's colors on its own, from the light at its
@@ -30,7 +30,13 @@
 //! it. The tests check the kernels' gradients against finite differences
 //! of the loss (`gpu/tests.rs`).
 
+// Deep nesting, which the workspace leaves off for egui's closures: on in
+// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
+#![warn(clippy::excessive_nesting)]
+
 mod camera;
+#[cfg(all(test, windows))]
+mod fxc_tests;
 mod gpu;
 mod splat_views;
 #[cfg(test)]
@@ -53,7 +59,7 @@ pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
 /// Where a [`TrainJob`]'s views come from: each is drawn into the job's
 /// targets as an op needs it, recorded in the op's own commands, so that a
 /// single view is on the GPU at a time, however many there are and however
-/// large. `gw_render::scene::MeshViews` draws a bake's mesh, [`SplatViews`]
+/// large. `gw_gpu_bake::mesh::MeshViews` draws a bake's mesh, [`SplatViews`]
 /// splats.
 pub trait TrainViews {
     /// Records drawing view `index` (of the cameras the job was made with)

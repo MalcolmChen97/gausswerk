@@ -5,7 +5,7 @@
 //! training's color format, so the colors land in the targets as the
 //! trainer reads them: the splats' sRGB-encoded colors blended as they are,
 //! premultiplied by coverage. The depths are the nearest surface the splats
-//! show (`fs_surface`, the fragments at least `SURFACE_ALPHA` opaque), the
+//! show ([`SplatRenderer::paint_surface`], the fragments at least `SURFACE_ALPHA` opaque), the
 //! stand-in for a mesh's surface that the training's culling compares
 //! splats against; a float target can't be written as the depths' bits, so
 //! a pass turns one into the other (`splat_views.wgsl`).
@@ -15,11 +15,10 @@
 
 use gw_core::SplatCloud;
 use gw_core::views::ViewCamera;
+use gw_render::splat::{NO_SURFACE, SURFACE_DEPTH_FORMAT, SURFACE_FORMAT};
+use gw_render::{FrameParams, GpuSplats, LayerParams, SplatRenderer};
 
 use super::{COLOR_FORMAT, DEPTH_FORMAT, TrainViews, ViewTargets};
-use crate::LayerParams;
-use crate::selection::{NO_SURFACE, SURFACE_DEPTH_FORMAT, SURFACE_FORMAT};
-use crate::splat::{FrameParams, GpuSplats, SplatRenderer};
 
 /// Views of a cloud of splats from a list of cameras, drawn as a
 /// [`super::TrainJob`] needs them.

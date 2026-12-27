@@ -71,8 +71,9 @@ winresource = { version = "0.1", default-features = false }
 gw-core.workspace = true
 gw-io.workspace = true
 gw-render.workspace = true
-# What plugins ask to be baked.
+# What plugins ask to be baked and refined.
 gw-gpu-bake.workspace = true
+gw-gpu-train.workspace = true
 # Walk mode's collision.
 gw-op-collision.workspace = true
 gw-plugin-api.workspace = true

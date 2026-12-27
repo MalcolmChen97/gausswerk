@@ -1,5 +1,5 @@
 //! wgpu renderer: the splat pipeline and GPU depth sort, meshes and lighting
-//! (`scene`), relighting, views from other cameras and splat training.
+//! (`scene`), relighting and views from other cameras.
 //!
 //! The renderer knows nothing about egui: from its paint callback, the app
 //! calls [`SplatRenderer::prepare`] and [`SplatRenderer::paint`] into a
@@ -24,7 +24,6 @@ mod selection;
 pub mod splat;
 mod stamp;
 mod target;
-pub mod train;
 mod values;
 pub mod views;
 

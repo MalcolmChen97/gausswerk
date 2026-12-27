@@ -1,0 +1,28 @@
+[package]
+name = "gw-gpu-train"
+description = "Gausswerk: training splats against views on the GPU"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# A feature's GPU work, like every crate in crates/gpu/. The kernels are on the
+# GPU base alone; the renderer draws the views of splats they can train against
+# (`splat_views`).
+[dependencies]
+gw-core.workspace = true
+gw-gpu.workspace = true
+gw-render.workspace = true
+bytemuck.workspace = true
+glam.workspace = true
+rayon.workspace = true
+wgpu.workspace = true
+# A clock that works on the web too (`std::time::Instant` panics there):
+# submissions are sized by how long they take.
+web-time = "1.1.0"
+
+[dev-dependencies]
+gw-gpu = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

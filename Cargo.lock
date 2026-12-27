@@ -1964,6 +1964,7 @@ dependencies = [
  "glam 0.34.3",
  "gw-core",
  "gw-gpu-bake",
+ "gw-gpu-train",
  "gw-io",
  "gw-op-collision",
  "gw-op-decimate",
@@ -2332,7 +2333,22 @@ dependencies = [
  "glam 0.34.3",
  "gw-core",
  "gw-gpu",
+ "gw-gpu-train",
  "gw-render",
+ "wgpu",
+]
+
+[[package]]
+name = "gw-gpu-train"
+version = "0.8.0"
+dependencies = [
+ "bytemuck",
+ "glam 0.34.3",
+ "gw-core",
+ "gw-gpu",
+ "gw-render",
+ "rayon",
+ "web-time",
  "wgpu",
 ]
 
@@ -2566,6 +2582,7 @@ name = "gw-plugin-mesh-to-splats"
 version = "0.8.0"
 dependencies = [
  "gw-gpu-bake",
+ "gw-gpu-train",
  "gw-io",
  "gw-op-decimate",
  "gw-plugin-api",
@@ -2682,7 +2699,6 @@ dependencies = [
  "pollster 0.4.0",
  "rayon",
  "serde_json",
- "web-time",
  "wgpu",
 ]
 

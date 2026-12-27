@@ -58,7 +58,7 @@
   | gw-render | `real_mesh_with_views` | `_PROJECT` or `_SPLATS`, `_CAPTURE`, `_LAYER`, `_CELLS`, `_REFERENCE`, `_OUT` |
   | gw-render | `real_mesh_shots`, `real_mesh_diff` | `_MESHES` (`a.ply;b.ply`), `_CAPTURE`, `_VIEW`, `_BACK`, `_DIFF`, `_OUT` |
   | gw-render | `histogram_timing`, `contact_shadow_timing` | `_SPLATS_N` |
-  | gw-render | `timing_a_step_at_a_million_splats` (Refine's kernels, stage by stage) | none |
+  | gw-gpu-train | `timing_a_step_at_a_million_splats` (Refine's kernels, stage by stage) | none |
   | gw-plugin-capture | `real_frame` | `_SPLATS`, `_CAPTURE` |
   | gw-plugin-mesh-to-splats | `refining_at_a_chosen_size` (a bake refined against its views, measured on 32 views from all around and 32 from closer that it never trains on, by how far behind the surface the splats are and by how much of the mesh the splats on its visible surface cover alone; 8–12 GB at the defaults on real meshes) | `_REFINE_MESH` (a mesh file instead of the box), `_REFINE_SPLATS`, `_REFINE_OVERSAMPLE`, `_REFINE_STEPS`, `_REFINE_VIEWS`, `_REFINE_CLOSE` (close-up views besides; both follow `_REFINE_STEPS` otherwise), `_REFINE_SIZE`, `_SHOTS` |
   | gw-plugin-fill | `large_fill_timing` | none |

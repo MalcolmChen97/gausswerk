@@ -64,7 +64,7 @@ flowchart TD
 | `gw-maths` | Maths that both kinds of plugin share. |
 | `gw-io` | Reads and writes splats, meshes, projects, COLMAP captures, pictures and video. |
 | `gw-render` | Draws splats and meshes, and sorts the splats on the GPU. |
-| `gpu/*` | Features' work on the GPU, which the app runs for the plugins that ask: baking light into splats. |
+| `gpu/*` | Features' work on the GPU, which the app runs for the plugins that ask: baking light into splats, training them against views. |
 | `gw-gpu` | What GPU work builds on: reading buffers back, sorting, a test device. |
 | `ops/*` | Algorithms that more than one crate runs: meshing, decimation, collision. |
 | `gw-threads` | Background work on threads, or Web Workers in the browser. |

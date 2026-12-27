@@ -97,13 +97,13 @@ struct SelectParams {
 const MAX_CANDIDATES: u64 = 4096;
 
 /// Format of the surface image: view depths.
-pub(crate) const SURFACE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+pub const SURFACE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 /// Format of the image of the splat each pixel shows (`fs_surface_ids`).
 pub(crate) const SURFACE_IDS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
 /// Format of the depth buffer that keeps the nearest fragment in the surface pass.
-pub(crate) const SURFACE_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub const SURFACE_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Mirrors `NO_SURFACE` in `project.wgsl`.
-pub(crate) const NO_SURFACE: f64 = 3.0e38;
+pub const NO_SURFACE: f64 = 3.0e38;
 
 pub(crate) struct SelectPipeline {
     pipeline: wgpu::ComputePipeline,

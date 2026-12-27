@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use gw_gpu_bake::mesh::{BakeInput, BakeSettings, Baker};
+use gw_gpu_train::{MeshView, TrainJob, TrainReport, TrainSettings, held_out};
 use gw_plugin_api::glam::{Mat3, Mat4, Vec3};
 use gw_plugin_api::gw_core::bake::{place, spacing_for_budget, surface_area};
 use gw_plugin_api::gw_core::mesh::{
@@ -18,7 +19,6 @@ use gw_plugin_api::gw_core::views::{ViewCamera, ViewOutput};
 use gw_plugin_api::gw_core::{SplatCloud, SplatState};
 use gw_plugin_kit::views::{Surface, cameras_around, cameras_closer, close_distance};
 use gw_render::scene::{Lighting, SceneRenderer, Sun, collect_draws};
-use gw_render::train::{MeshView, TrainJob, TrainReport, TrainSettings, held_out};
 use gw_render::views::ViewRenders;
 use gw_render::{FrameParams, LayerParams, SplatRenderer};
 

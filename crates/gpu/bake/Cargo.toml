@@ -12,6 +12,8 @@ repository.workspace = true
 [dependencies]
 gw-core.workspace = true
 gw-gpu.workspace = true
+# What the views of a baked mesh are for.
+gw-gpu-train.workspace = true
 gw-render.workspace = true
 bytemuck.workspace = true
 glam.workspace = true

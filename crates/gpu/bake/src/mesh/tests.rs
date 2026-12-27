@@ -10,9 +10,9 @@ use gw_core::environment::HdrImage;
 use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
 use gw_core::{SplatCloud, SplatState};
 use gw_gpu::testing::device;
+use gw_gpu_train::MeshView;
 use gw_render::scene::testing::*;
 use gw_render::scene::{Sun, collect_draws};
-use gw_render::train::MeshView;
 use gw_render::{LayerParams, SplatRenderer};
 
 use super::*;

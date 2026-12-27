@@ -7,10 +7,10 @@ use gw_core::bake::Placement;
 use gw_core::progress::Progress;
 use gw_core::{Document, Edit, Layer, LayerChange, NewLayer, SplatCloud};
 use gw_gpu_bake::mesh::{BakeInput, BakeJob, BakeSettings, MeshViews};
+use gw_gpu_train::{TrainJob, TrainReport, TrainSettings};
 use gw_plugin_api::{BakeFinish, BakeRequest, JobError, JobHandle, JobOutput, Message};
 use gw_plugin_kit::widgets::format_count;
 use gw_render::scene::light_maps::ShownSplats;
-use gw_render::train::{TrainJob, TrainReport, TrainSettings};
 use gw_render::{FrameParams, LayerParams, Lighting, MeshDraw};
 
 use super::Background;
@@ -236,7 +236,7 @@ impl BakeTask {
             // The views are drawn by the renderer that baked them, as the
             // steps need them.
             let done = job.step(&rs.device, &rs.queue, &mut views.with(scene))?;
-            let Some(gw_render::train::Trained { cloud, report, .. }) = done else {
+            let Some(gw_gpu_train::Trained { cloud, report, .. }) = done else {
                 let _ = handle.progress().span(finished, 1.0).set(job.fraction());
                 return Ok(None);
             };

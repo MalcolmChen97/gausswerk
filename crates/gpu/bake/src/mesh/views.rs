@@ -1,15 +1,15 @@
 //! Views of a bake's mesh layer, lit as it's baked (`bake_view.wgsl`), for
 //! training the baked splats against: see [`MeshViews`]. The images aren't
-//! kept (see `train`'s docs).
+//! kept (see `gw_gpu_train`'s docs).
 
 use gw_core::views::ViewCamera;
 use gw_gpu::readback::Mapping;
+use gw_gpu_train::{self as train, MeshView, TrainViews, ViewTargets};
 use gw_render::scene::light_maps::SkyMaps;
 use gw_render::scene::shading::{
     DrawList, FrameCamera, MESH_SOURCE, TONE_MAPPING_SOURCE, lighting_source, vertex_layout,
 };
 use gw_render::scene::{DEPTH_FORMAT, Lighting, MeshDraw, SAMPLES, SceneRenderer};
-use gw_render::train::{self, MeshView, TrainViews, ViewTargets};
 use wgpu::util::DeviceExt as _;
 
 use super::maps::SunMaps;

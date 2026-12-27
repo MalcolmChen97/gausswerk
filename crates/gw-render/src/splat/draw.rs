@@ -189,10 +189,10 @@ impl SplatRenderer {
 
     /// Draws the nearest surface the splats show (`fs_surface`: the view
     /// depth of the nearest fragment at least `SURFACE_ALPHA` opaque) into
-    /// a pass with a `SURFACE_FORMAT` target cleared to `NO_SURFACE` and a
-    /// `SURFACE_DEPTH_FORMAT` depth cleared to 1. Uses the uniforms
+    /// a pass with a [`SURFACE_FORMAT`] target cleared to [`NO_SURFACE`] and a
+    /// [`SURFACE_DEPTH_FORMAT`] depth cleared to 1. Uses the uniforms
     /// [`SplatRenderer::prepare`] wrote.
-    pub(crate) fn paint_surface(&self, pass: &mut wgpu::RenderPass<'_>, splats: &GpuSplats) {
+    pub fn paint_surface(&self, pass: &mut wgpu::RenderPass<'_>, splats: &GpuSplats) {
         self.draw_nearest(pass, splats, &self.surface_pipeline);
     }
 

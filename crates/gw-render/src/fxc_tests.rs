@@ -27,11 +27,6 @@ fn modules() -> Vec<(&'static str, String)> {
         ("grid", include_str!("grid.wgsl").into()),
         ("mesh", crate::scene::mesh_shader_source()),
         ("highlight mask", crate::scene::highlight::mask_source()),
-        ("train", include_str!("train/train.wgsl").into()),
-        (
-            "splat train views",
-            include_str!("train/splat_views.wgsl").into(),
-        ),
         ("background", crate::scene::BACKGROUND_SOURCE.into()),
         ("post", crate::scene::POST_SOURCE.into()),
         ("shadow", include_str!("scene/shadow.wgsl").into()),

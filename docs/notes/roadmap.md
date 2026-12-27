@@ -298,7 +298,7 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 - Spacing from the scene's splat size.
 - Bounce light: depth-peeled sky maps for "outdoors with cover", or a BVH for interiors.
 - Sky map clusters for big scenes (a texel is 1/512 of the region's radius).
-- Refine (`gw-render/src/train`) faster: the backward pass's per-tile sums (36 threads
+- Refine (`crates/gpu/train`) faster: the backward pass's per-tile sums (36 threads
   summing 64 values while the rest wait) with subgroup operations where the device has
   them, `timing_a_step_at_a_million_splats` to measure. Less GPU memory (about 1 GB at a
   million splats, most of it Adam's moments): f16 moments, or SH rest in f16.

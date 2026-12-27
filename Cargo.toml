@@ -113,6 +113,7 @@ gw-op-decimate = { path = "crates/ops/decimate" }
 gw-op-meshing = { path = "crates/ops/meshing" }
 # Features' GPU work.
 gw-gpu-bake = { path = "crates/gpu/bake" }
+gw-gpu-train = { path = "crates/gpu/train" }
 
 bytemuck = { version = "1.25.2", features = ["derive"] }
 glam = { version = "0.34.1", features = ["bytemuck"] }
@@ -150,6 +151,8 @@ opt-level = 2
 [profile.dev.package.gw-gpu]
 opt-level = 2
 [profile.dev.package.gw-gpu-bake]
+opt-level = 2
+[profile.dev.package.gw-gpu-train]
 opt-level = 2
 [profile.dev.package.gw-render]
 opt-level = 2

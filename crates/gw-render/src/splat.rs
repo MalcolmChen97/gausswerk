@@ -43,6 +43,7 @@ pub use self::queries::FinishedStroke;
 pub(crate) use self::sun::SUN_MAP_SIZE;
 use self::upload::StateHashes;
 pub use self::upload::UploadError;
+pub use crate::selection::{NO_SURFACE, SURFACE_DEPTH_FORMAT, SURFACE_FORMAT};
 
 /// The WGSL of the splat passes.
 pub(crate) const SOURCE: &str = concat!(
