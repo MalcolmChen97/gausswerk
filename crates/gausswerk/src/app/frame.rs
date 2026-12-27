@@ -76,6 +76,10 @@ impl GausswerkApp {
         };
         self.loader.handle_dropped_files(ctx, drop_mode);
         self.receive_files();
+        if self.loader.is_loading() {
+            // One a frame, which the spinner asks for.
+            self.with_viewport(|viewport, rs| viewport.scene.warm_up(&rs.device));
+        }
         self.receive_selection();
         self.receive_filter_error();
         self.receive_histograms(ctx);

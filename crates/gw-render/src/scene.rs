@@ -415,6 +415,14 @@ impl SceneRenderer {
             .sync(device, queue, &mut self.mips, scenes, subsets);
     }
 
+    /// Makes a pipeline that most meshes are drawn with ahead of the first
+    /// one drawn, and says whether there was one left to make: called over
+    /// some frames, while a file is read, it spares the first frame of the
+    /// scene from compiling them all.
+    pub fn warm_up(&mut self, device: &wgpu::Device) -> bool {
+        self.pipelines.make_usual(device)
+    }
+
     /// Records the scene's passes into `encoder`. `occluder_layout` is the
     /// splat renderer's [`crate::SplatRenderer::occluder_layout`].
     pub fn prepare(

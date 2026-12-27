@@ -258,8 +258,11 @@ the blending of the fragments in front, at low ones taking in the triangles.
   its size for good, out of the 4 GB there are. Reading projects and PLYs through `Read + Seek`
   (`ProjectFormat::read`, `gw_io`'s `read_project` and `SplatPly`) rather than from bytes would
   spare it.
-- The interface freezes for a second or more at the end of opening a big scene, in two long
-  frames once the file is read: `set_document`, `sync_gpu` and what else a profile shows.
+- Opening a big scene still ends in two long frames, of about a quarter of a second each: in the
+  app, counting states, the Layers panel's first frame and the environment's upload; then the
+  browser's GPU process, taking in the scene's new buffers and textures.
+- Splats added to an open scene (pasted, duplicated, imported) go to the GPU in one frame, where an
+  opened scene's are sent over several (`SceneSplats`).
 - Where the GPU can't keep up with the screen, Chrome queues four or five frames, and the picture
   trails the pointer by as many. With two in flight, `ViewportCallback::prepare` could leave the
   scene undrawn (its target keeps the last picture) and the camera be held, or overlays would run

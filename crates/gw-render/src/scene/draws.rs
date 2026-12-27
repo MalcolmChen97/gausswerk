@@ -80,14 +80,37 @@ impl MeshPipelines {
     /// Makes the pipelines `items` need that aren't made yet.
     pub(super) fn make(&mut self, device: &wgpu::Device, items: &[Item]) {
         for item in items {
-            if !self.color.contains_key(&item.key) {
-                let pipeline = self.create(device, item.key, false);
-                self.color.insert(item.key, pipeline);
-            }
-            if item.key.blend && !self.depth.contains_key(&item.key) {
-                let pipeline = self.create(device, item.key, true);
-                self.depth.insert(item.key, pipeline);
-            }
+            self.make_for(device, item.key);
+        }
+    }
+
+    /// Makes one of the pipelines most meshes need that isn't made yet (a
+    /// blended one with its depth's): whether it did.
+    pub(super) fn make_usual(&mut self, device: &wgpu::Device) -> bool {
+        // The compiler's work is each entry point's, which the variants of
+        // culling and winding share.
+        let usual = [false, true].map(|blend| PipelineKey {
+            blend,
+            masked: false,
+            double_sided: false,
+            mirrored: false,
+        });
+        let Some(&key) = usual.iter().find(|&key| !self.color.contains_key(key)) else {
+            return false;
+        };
+        self.make_for(device, key);
+        true
+    }
+
+    /// Makes the pipelines meshes of `key` need that aren't made yet.
+    fn make_for(&mut self, device: &wgpu::Device, key: PipelineKey) {
+        if !self.color.contains_key(&key) {
+            let pipeline = self.create(device, key, false);
+            self.color.insert(key, pipeline);
+        }
+        if key.blend && !self.depth.contains_key(&key) {
+            let pipeline = self.create(device, key, true);
+            self.depth.insert(key, pipeline);
         }
     }
 
