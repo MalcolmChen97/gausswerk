@@ -1,10 +1,11 @@
 //! The kernels' gradients against finite differences, and training as a
 //! whole.
 
+use gw_gpu::testing::device;
+
 use super::super::tests::{StoredViews, cameras_of, checker_views, disturbed, grid, plane_hits};
 use super::super::{MeshView, OPACITY, POSITION, ROTATION, SCALE, SH};
 use super::*;
-use crate::radix_sort::tests::device;
 
 fn wait(device: &wgpu::Device) {
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();

@@ -3,7 +3,7 @@
 //! readback live only while a request is out, so they cost nothing between
 //! requests (4 bytes per splat each while one is).
 
-use crate::readback::Readback;
+use gw_gpu::readback::Readback;
 
 /// A request being worked out or read back.
 pub(crate) struct SplatValues {

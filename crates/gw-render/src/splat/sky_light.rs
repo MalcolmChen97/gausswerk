@@ -6,9 +6,9 @@
 //! maps draw ([`RelightList`]).
 
 use glam::Vec3;
+use gw_gpu::compute::{buffer_entry, dispatch_size};
 
 use super::{FrameParams, GpuSplats, SkyView, SplatRenderer};
-use crate::compute::{buffer_entry, dispatch_size};
 use crate::placement::{LatticePoints, Placement};
 
 /// The WGSL of the sky-light passes.

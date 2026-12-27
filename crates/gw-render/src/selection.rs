@@ -13,9 +13,9 @@
 //! lasso's mask (filled on the CPU).
 
 use gw_core::{DepthLimit, SelectionShape, rasterize_polygon};
+use gw_gpu::readback::Readback;
 
 use crate::placement::{LatticePoints, LayerGpu, Placement};
-use crate::readback::Readback;
 
 /// The WGSL of the selection passes.
 pub(crate) const SOURCE: &str = concat!(include_str!("project.wgsl"), include_str!("select.wgsl"));
@@ -377,7 +377,7 @@ impl SelectionBuffers {
         ]
         .into_iter()
         .enumerate()
-        .map(|(binding, buffer)| crate::compute::buffer_entry(binding as u32, buffer))
+        .map(|(binding, buffer)| gw_gpu::compute::buffer_entry(binding as u32, buffer))
         .collect::<Vec<_>>();
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat selection"),

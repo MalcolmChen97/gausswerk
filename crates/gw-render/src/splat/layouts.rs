@@ -1,9 +1,10 @@
 //! The bind group layouts of the splat passes, and a cloud's bind groups in
 //! them.
 
+use gw_gpu::compute::{buffer_entries, buffer_entry};
+use gw_gpu::radix_sort::SortBuffers;
+
 use super::SplatRenderer;
-use crate::compute::{buffer_entries, buffer_entry};
-use crate::radix_sort::SortBuffers;
 
 /// The buffers of a [`super::GpuSplats`] its passes bind
 /// ([`SplatRenderer::pass_bind_groups`]).

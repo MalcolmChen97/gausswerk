@@ -12,15 +12,12 @@
 mod attributes;
 mod blend;
 pub mod camera;
-mod compute;
 mod filter;
 #[cfg(all(test, windows))]
 mod fxc_tests;
 pub mod grid;
 mod pick;
 mod placement;
-mod radix_sort;
-mod readback;
 pub mod relight;
 pub mod scene;
 mod selection;

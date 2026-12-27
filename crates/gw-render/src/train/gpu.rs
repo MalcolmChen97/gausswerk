@@ -16,6 +16,9 @@ use glam::Vec3;
 use gw_core::SplatCloud;
 use gw_core::bounds::points_box;
 use gw_core::views::ViewCamera;
+use gw_gpu::compute::{dispatch_size, max_binding_bytes};
+use gw_gpu::radix_sort::{RadixSorter, SortBuffers};
+use gw_gpu::readback::Readback;
 use rayon::prelude::*;
 use web_time::{Duration, Instant};
 use wgpu::util::DeviceExt as _;
@@ -26,9 +29,6 @@ use super::{
     TrainSettings, TrainViews, Trained, ViewTargets, psnr, rates, rest_of, sizes, split_views,
     to_cloud, to_params, usable,
 };
-use crate::compute::{dispatch_size, max_binding_bytes};
-use crate::radix_sort::{RadixSorter, SortBuffers};
-use crate::readback::Readback;
 
 const TILE: u32 = 16;
 const TILE_PIXELS: u32 = 256;

@@ -3,10 +3,10 @@ use gw_core::capture::depth::{self, RenderCamera, ViewRender};
 use gw_core::capture::{Capture, Distortion, Lens, LensModel, Pose, View};
 use gw_core::transform::Trs;
 use gw_core::{SplatCloud, SplatState};
+use gw_gpu::testing::device;
 
 use super::*;
 use crate::LayerParams;
-use crate::radix_sort::tests::device;
 
 /// Steps `job` until every view is in; the views in the cameras' order.
 fn run(

@@ -14,6 +14,7 @@ use gw_core::bake::{BAKED_FLOATS, Placement, Sample, to_cloud};
 use gw_core::mesh::Id;
 use gw_core::primitive::SplatStyle;
 use gw_core::views::ViewCamera;
+use gw_gpu::readback::Mapping;
 
 use self::fit::fit_table;
 pub(crate) use self::fit::{directions, fit_table_sided};
@@ -24,7 +25,6 @@ use super::frame::{FrameBindings, FrameCamera, FrameUniform};
 use super::shadows::{CasterPipelines, ShadowMap};
 use super::{Lighting, MeshDraw, SceneRenderer, lighting_source, mat3_padded};
 use crate::LayerParams;
-use crate::readback::Mapping;
 use crate::splat::{FrameParams, GpuSplats, OCCLUDER_FORMAT, SplatRenderer};
 
 /// Samples per dispatch batch (and the size of the batch buffers).

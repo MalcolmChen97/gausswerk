@@ -5,12 +5,12 @@
 //! mapping), so that it looks the same unrelit, in the app or in any splat
 //! viewer.
 
+use gw_gpu::compute::{buffer_entries, dispatch_size};
+use gw_gpu::readback::Mapping;
 use wgpu::util::DeviceExt;
 
 use super::{FrameParams, GpuSplats, MAX_LAYERS, SplatRenderer, soft, sun};
-use crate::compute::{buffer_entries, dispatch_size};
 use crate::placement::{LayerGpu, Placement, layer_table};
-use crate::readback::Mapping;
 use crate::scene::bake::{directions, fit_table_sided};
 
 /// The WGSL of the splat light bake.

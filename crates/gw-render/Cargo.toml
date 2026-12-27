@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 gw-core.workspace = true
+gw-gpu.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
 rayon.workspace = true
@@ -22,20 +23,15 @@ naga = { version = "30.0.1", default-features = false, features = ["wgsl-in"] }
 wgpu.workspace = true
 
 [dev-dependencies]
-# Tests create their own device, so they need real backends enabled.
-wgpu = "30.0.1"
+# The example makes its own device.
 pollster = "0.4.0"
+# The tests' shared device, and the check of every shader with FXC.
+gw-gpu = { workspace = true, features = ["testing"] }
 gw-io.workspace = true
 # `real_mesh_with_views` meshes with the views' depth rendered here.
 gw-op-meshing.workspace = true
 serde_json = "1.0.140"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-
-# `fxc_tests`: every shader through DX12's FXC compiler. The versions wgpu's
-# DX12 backend uses, so nothing more is built.
-[target.'cfg(windows)'.dev-dependencies]
-naga = { version = "30.0.1", default-features = false, features = ["wgsl-in", "hlsl-out"] }
-windows = { version = "0.62.2", features = ["Win32_Graphics_Direct3D_Fxc"] }
 
 [lints]
 workspace = true

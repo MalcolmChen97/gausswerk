@@ -24,6 +24,7 @@ flowchart TD
     wasm["gw-plugin-wasm<br>runs sandboxed plugins"]
     session["gw-session<br>open document, undo history"]
     render["gw-render<br>draws with wgpu"]
+    gpu["gw-gpu<br>what GPU work builds on"]
     kit["gw-plugin-kit<br>helpers for plugins"]
     api["gw-plugin-api<br>what a plugin can do"]
     headless["gw-plugin-headless<br>its part without a window"]
@@ -41,7 +42,7 @@ flowchart TD
     session --> api
     api --> headless
     headless --> core
-    render --> core
+    render --> core & gpu
     io --> core
     ops --> core
     core --> maths
@@ -61,6 +62,7 @@ flowchart TD
 | `gw-maths` | Maths that both kinds of plugin share. |
 | `gw-io` | Reads and writes splats, meshes, projects, COLMAP captures, pictures and video. |
 | `gw-render` | Draws splats and meshes, and sorts the splats on the GPU. |
+| `gw-gpu` | What GPU work builds on: reading buffers back, sorting, a test device. |
 | `ops/*` | Algorithms that more than one crate runs: meshing, decimation, collision. |
 | `gw-threads` | Background work on threads, or Web Workers in the browser. |
 | `gw-cli` | `gwcli`, the command line. |

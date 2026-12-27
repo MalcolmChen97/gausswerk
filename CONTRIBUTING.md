@@ -111,8 +111,8 @@ as `std::thread::spawn`: `clippy.toml` gives each one's reason.
 | The whole app | With `egui_kittest`, in `crates/gausswerk/src/app/tests/`, behind your plugin's feature. |
 | A file reader | Also in `crates/gw-io/tests/malformed_files.rs`: broken files are refused, not a crash. |
 
-GPU tests share one device (`harness()` in the app's tests, `device()` in gw-render's) and never
-create their own, which can deadlock. [docs/notes/testing.md](docs/notes/testing.md) has the rest,
+GPU tests share one device (`harness()` in the app's tests, `gw_gpu::testing::device()`
+elsewhere) and never create their own, which can deadlock. [docs/notes/testing.md](docs/notes/testing.md) has the rest,
 with the tests on real scenes.
 
 ## Docs

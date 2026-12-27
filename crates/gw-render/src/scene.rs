@@ -35,6 +35,7 @@ use gw_core::environment::HdrImage;
 pub use gw_core::environment::ToneMapping;
 use gw_core::mesh::{Id, MeshScene};
 use gw_core::scene_geometry::SceneGeometry;
+use gw_gpu::readback::Readback;
 
 // For `fxc_tests`, which runs on Windows only.
 #[cfg(all(test, windows))]
@@ -67,7 +68,6 @@ use self::post::{PostPasses, Targets};
 pub(crate) use self::shadows::SHADOW_MASKED_SOURCE;
 use self::shadows::Shadows;
 use crate::placement::LayerParams;
-use crate::readback::Readback;
 
 /// What's behind everything.
 #[derive(Clone, Copy, Debug, PartialEq)]

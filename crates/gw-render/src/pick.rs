@@ -2,8 +2,9 @@
 //! at that pixel, and the CPU composites them front to back, as the
 //! rasterizer blends them, to find the depth where what's seen becomes solid.
 
+use gw_gpu::readback::Readback;
+
 use crate::placement::{LatticePoints, Placement};
-use crate::readback::Readback;
 use crate::selection::SelectFrame;
 
 /// The WGSL of the pick pass.
@@ -88,7 +89,7 @@ impl PickBuffers {
         let entries = [&params, centers, covs, state, &picks, layers]
             .into_iter()
             .enumerate()
-            .map(|(binding, buffer)| crate::compute::buffer_entry(binding as u32, buffer))
+            .map(|(binding, buffer)| gw_gpu::compute::buffer_entry(binding as u32, buffer))
             .collect::<Vec<_>>();
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat pick"),

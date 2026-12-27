@@ -8,6 +8,7 @@ members = [
     "crates/gausswerk",
     "crates/gw-cli",
     "crates/gw-core",
+    "crates/gw-gpu",
     "crates/gw-io",
     "crates/gw-maths",
     "crates/gw-plugin-api",
@@ -27,6 +28,7 @@ members = [
 default-members = [
     "crates/gausswerk",
     "crates/gw-core",
+    "crates/gw-gpu",
     "crates/gw-io",
     "crates/gw-maths",
     "crates/gw-plugin-api",
@@ -92,6 +94,7 @@ private_intra_doc_links = "allow"
 
 [workspace.dependencies]
 gw-core = { path = "crates/gw-core" }
+gw-gpu = { path = "crates/gw-gpu" }
 gw-io = { path = "crates/gw-io" }
 gw-maths = { path = "crates/gw-maths" }
 gw-render = { path = "crates/gw-render" }
@@ -138,6 +141,8 @@ opt-level = 2
 [profile.dev.package.gw-plugin-outer-shell]
 opt-level = 2
 [profile.dev.package.gw-plugin-lighting]
+opt-level = 2
+[profile.dev.package.gw-gpu]
 opt-level = 2
 [profile.dev.package.gw-render]
 opt-level = 2

@@ -138,8 +138,7 @@ fn contact_shade(scenes: &[&MeshScene], cloud: &SplatCloud) -> Option<Vec<u8>> {
             break;
         }
     }
-    let words =
-        crate::radix_sort::tests::read_u32s(&device, &queue, &gpu.contact_shade, n.div_ceil(4));
+    let words = gw_gpu::testing::read_u32s(&device, &queue, &gpu.contact_shade, n.div_ceil(4));
     Some(
         (0..n)
             .map(|i| (words[i / 4] >> (8 * (i % 4))) as u8)

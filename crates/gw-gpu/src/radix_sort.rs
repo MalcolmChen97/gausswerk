@@ -23,7 +23,7 @@ struct Params {
 }
 
 /// The sort pipelines. Create once per device.
-pub(crate) struct RadixSorter {
+pub struct RadixSorter {
     args: wgpu::ComputePipeline,
     count: wgpu::ComputePipeline,
     scan: wgpu::ComputePipeline,
@@ -37,7 +37,7 @@ pub(crate) struct RadixSorter {
 /// [`SortBuffers::values`], call [`RadixSorter::encode`], and they end up
 /// sorted by key. `len` is read from [`SortBuffers::len`] on the GPU, so a
 /// shader can write it.
-pub(crate) struct SortBuffers {
+pub struct SortBuffers {
     pub keys: wgpu::Buffer,
     pub values: wgpu::Buffer,
     /// The ping-pong halves of `keys` and `values`, otherwise held only by
@@ -55,7 +55,7 @@ pub(crate) struct SortBuffers {
 impl SortBuffers {
     /// Frees the per-pair buffers now (once the GPU is done with them),
     /// although bind groups still refer to them: they can't be used again.
-    pub(crate) fn destroy(&self) {
+    pub fn destroy(&self) {
         for buffer in [&self.keys, &self.values, &self.tmp[0], &self.tmp[1]] {
             buffer.destroy();
         }
@@ -63,7 +63,7 @@ impl SortBuffers {
 
     /// Sets how many pairs are sorted, up to the capacity allocated.
     #[cfg(test)]
-    pub(crate) fn set_len(&self, queue: &wgpu::Queue, len: u32) {
+    pub fn set_len(&self, queue: &wgpu::Queue, len: u32) {
         assert!(
             u64::from(len) * 4 <= self.keys.size(),
             "sort length beyond capacity"
@@ -86,7 +86,7 @@ struct ScanLevel {
 }
 
 impl RadixSorter {
-    pub(crate) fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::include_wgsl!("radix_sort.wgsl"));
         // `layout: None` asks wgpu to derive each pipeline's bind group layout
         // from the bindings its entry point actually uses.
@@ -115,7 +115,7 @@ impl RadixSorter {
     /// and an even number of them leaves the result where it started.
     /// `keys` and `values` get `extra_usage` on top of what the sort needs
     /// (e.g. `COPY_DST`).
-    pub(crate) fn create_buffers(
+    pub fn create_buffers(
         &self,
         device: &wgpu::Device,
         capacity: u32,
@@ -254,7 +254,7 @@ impl RadixSorter {
     }
 
     /// Records the sort into `encoder`.
-    pub(crate) fn encode(&self, encoder: &mut wgpu::CommandEncoder, buffers: &SortBuffers) {
+    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder, buffers: &SortBuffers) {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("radix sort"),
             timestamp_writes: None,
@@ -302,75 +302,16 @@ fn bind_group(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
+    use gw_gpu::testing::{device, read_u32s};
+
     use super::*;
 
-    /// A headless device, or `None` on machines without a usable GPU.
-    /// Set `GW_TEST_FALLBACK_ADAPTER=1` to test on the software fallback adapter
-    /// (WARP on Windows), which catches GPU code that only works by luck, and
-    /// `WGPU_BACKEND` (e.g. `dx12`, `vulkan`) to pick a backend.
-    ///
-    /// Every test shares one device, made by the first to ask. Tests run in
-    /// parallel, and NVIDIA's Vulkan driver sometimes deadlocks when a device
-    /// is created while other threads create or use theirs, even with
-    /// creation serialized. The clones are handles to the same device.
-    pub(crate) fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
-        // `OnceLock` runs the setup once; threads asking meanwhile wait for it.
-        static DEVICE: std::sync::OnceLock<Option<(wgpu::Device, wgpu::Queue)>> =
-            std::sync::OnceLock::new();
-        DEVICE.get_or_init(create_device).clone()
-    }
-
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "this is the test device the others share"
-    )]
-    fn create_device() -> Option<(wgpu::Device, wgpu::Queue)> {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let options = wgpu::RequestAdapterOptions {
-            force_fallback_adapter: std::env::var_os("GW_TEST_FALLBACK_ADAPTER").is_some(),
-            ..Default::default()
-        };
-        let adapter = pollster::block_on(instance.request_adapter(&options)).ok()?;
-        let info = adapter.get_info();
-        eprintln!("test adapter: {} ({:?})", info.name, info.backend);
-        // What the app asks for too: optional features where the adapter
-        // has them, and its full buffer sizes (real scenes in ignored tests).
-        let available = adapter.limits();
-        let descriptor = wgpu::DeviceDescriptor {
-            required_features: adapter.features()
-                & (wgpu::Features::FLOAT32_BLENDABLE | wgpu::Features::PRIMITIVE_INDEX),
-            required_limits: wgpu::Limits {
-                max_buffer_size: available.max_buffer_size,
-                max_storage_buffer_binding_size: available.max_storage_buffer_binding_size,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        pollster::block_on(adapter.request_device(&descriptor)).ok()
-    }
-
-    pub(crate) fn read_u32s(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        buffer: &wgpu::Buffer,
-        len: usize,
-    ) -> Vec<u32> {
-        let size = (len.max(1) * 4) as u64;
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, size);
-        queue.submit([encoder.finish()]);
-        staging.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
-        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-        let view = staging.get_mapped_range(..).unwrap();
-        bytemuck::cast_slice(&view)[..len].to_vec()
+    #[cfg(windows)]
+    #[test]
+    fn its_shader_builds_with_fxc() {
+        let source = include_str!("radix_sort.wgsl").into();
+        gw_gpu::testing::fxc::assert_builds(&[("radix_sort", source)]);
     }
 
     /// Small xorshift PRNG so the test needs no extra dependency.

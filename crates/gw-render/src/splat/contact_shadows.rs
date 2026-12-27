@@ -3,10 +3,10 @@
 //! adding those directions up per splat (`contact_shadows.wgsl`).
 
 use glam::Vec3;
+use gw_gpu::compute::{buffer_entry, dispatch_size};
 
 use super::layouts::make_bind_group;
 use super::{FrameParams, GpuSplats, SkyView, SplatRenderer, Uniforms};
-use crate::compute::{buffer_entry, dispatch_size};
 use crate::placement::{LatticePoints, Placement};
 use crate::relight::RelightGpu;
 

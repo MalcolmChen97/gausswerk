@@ -5,13 +5,13 @@ use std::ops::Range;
 
 use gw_core::encoding::SH_C0;
 use gw_core::{Gaussian, SplatCloud, SplatState};
+use gw_gpu::compute::{dispatch_size, max_binding_bytes};
 use rayon::prelude::*;
 
 use super::draw::draw_args_buffer;
 use super::layouts::PassBuffers;
 use super::{GpuSplats, MAX_LAYERS, SplatRenderer, storage_buffer};
 use crate::attributes::{AttributeBuffers, AttributeInputs};
-use crate::compute::{dispatch_size, max_binding_bytes};
 use crate::pick::PickBuffers;
 use crate::placement::LayerGpu;
 use crate::selection::SelectionBuffers;

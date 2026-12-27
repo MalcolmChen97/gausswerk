@@ -4,13 +4,13 @@
 
 /// Splits a 1D workgroup count into 2D to respect the 65535-per-dimension
 /// limit: shaders take their index as `x + y × 65535` workgroups.
-pub(crate) fn dispatch_size(groups: u32) -> (u32, u32) {
+pub fn dispatch_size(groups: u32) -> (u32, u32) {
     let x = groups.clamp(1, 65535);
     (x, groups.div_ceil(x))
 }
 
 /// The largest storage buffer `device` can bind, in bytes.
-pub(crate) fn max_binding_bytes(device: &wgpu::Device) -> u64 {
+pub fn max_binding_bytes(device: &wgpu::Device) -> u64 {
     let limits = device.limits();
     limits
         .max_storage_buffer_binding_size
@@ -20,7 +20,7 @@ pub(crate) fn max_binding_bytes(device: &wgpu::Device) -> u64 {
 /// The bind-group entry binding all of `buffer` at `binding`.
 // A `fn` rather than a closure where it's used: its signature ties the
 // entry's lifetime to the buffer's, which a closure's can't spell out.
-pub(crate) fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
+pub fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry {
         binding,
         resource: buffer.as_entire_binding(),
@@ -28,9 +28,7 @@ pub(crate) fn buffer_entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGro
 }
 
 /// Entries binding all of each buffer at its binding.
-pub(crate) fn buffer_entries<'a>(
-    list: &[(u32, &'a wgpu::Buffer)],
-) -> Vec<wgpu::BindGroupEntry<'a>> {
+pub fn buffer_entries<'a>(list: &[(u32, &'a wgpu::Buffer)]) -> Vec<wgpu::BindGroupEntry<'a>> {
     list.iter()
         .map(|&(binding, buffer)| buffer_entry(binding, buffer))
         .collect()

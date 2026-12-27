@@ -2310,6 +2310,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "gw-gpu"
+version = "0.8.0"
+dependencies = [
+ "bytemuck",
+ "gw-gpu",
+ "log",
+ "naga",
+ "pollster 0.4.0",
+ "rayon",
+ "wgpu",
+ "windows",
+]
+
+[[package]]
 name = "gw-io"
 version = "0.8.0"
 dependencies = [
@@ -2644,6 +2658,7 @@ dependencies = [
  "bytemuck",
  "glam 0.34.3",
  "gw-core",
+ "gw-gpu",
  "gw-io",
  "gw-op-meshing",
  "half",
@@ -2655,7 +2670,6 @@ dependencies = [
  "serde_json",
  "web-time",
  "wgpu",
- "windows",
 ]
 
 [[package]]

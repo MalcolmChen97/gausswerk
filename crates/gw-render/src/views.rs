@@ -13,8 +13,8 @@
 use gw_core::capture::depth::ViewDepth;
 use gw_core::color::srgb_to_linear;
 use gw_core::views::{ColorView, ShownView, ViewCamera, ViewImage, ViewOutput};
+use gw_gpu::readback::{Readback, padded_row};
 
-use crate::readback::{Readback, padded_row};
 use crate::scene::{SceneFrame, SceneRenderer};
 use crate::splat::{FrameParams, GpuSplats, SplatRenderer};
 use crate::target::{ViewportDraw, ViewportTarget};

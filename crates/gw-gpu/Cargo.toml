@@ -1,0 +1,32 @@
+[package]
+name = "gw-gpu"
+description = "Gausswerk: what every crate with GPU work of its own builds on"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# What GPU tests share (`testing`): for dev-dependencies alone. Tests make
+# their own device, so they need real backends, which `wgpu/default` turns on.
+testing = ["dep:naga", "dep:pollster", "dep:rayon", "dep:windows", "wgpu/default"]
+
+[dependencies]
+bytemuck.workspace = true
+log = "0.4.34"
+wgpu.workspace = true
+pollster = { version = "0.4.0", optional = true }
+
+# `testing::fxc`: shaders through DX12's FXC compiler. The versions wgpu's
+# DX12 backend uses, so nothing more is built.
+[target.'cfg(windows)'.dependencies]
+naga = { version = "30.0.1", default-features = false, features = ["wgsl-in", "hlsl-out"], optional = true }
+rayon = { workspace = true, optional = true }
+windows = { version = "0.62.2", features = ["Win32_Graphics_Direct3D_Fxc"], optional = true }
+
+[dev-dependencies]
+# This crate's own tests, with the feature.
+gw-gpu = { path = ".", features = ["testing"] }
+
+[lints]
+workspace = true

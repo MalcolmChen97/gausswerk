@@ -1,9 +1,9 @@
 use glam::{Mat4, Quat, Vec3};
 use gw_core::attributes::{self, OPEN, Rule};
 use gw_core::{ColorAdjust, Document, SelectionShape, SplatCloud, SplatState, Trs};
+use gw_gpu::testing::device;
 
 use super::*;
-use crate::radix_sort::tests::device;
 use crate::{FrameParams, GpuSplats, LayerParams, SelectionRequest, SplatRenderer};
 
 /// A small random number generator (xorshift), so tests need no crate.

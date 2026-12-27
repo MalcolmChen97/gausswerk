@@ -40,7 +40,8 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-core` | Data model: `SplatCloud` (structure-of-arrays), layers, selection, commands/undo, and what several crates share (bounds, transforms, k-d tree, parallel loops). No feature's algorithms. **No GPU/UI deps.** |
 | `gw-maths` | The maths plugins of both kinds share, on glam alone: planes, a covariance's axes, Euler angles, lengths and counts as text. gw-core and the kit re-export it, and so does the sandboxed plugins' SDK, which builds it for wasm32-wasip2. |
 | `gw-io` | Reading and writing files: PLY (custom parser, plain and compressed), `.splat`, `.spz`, SOG, `.ksplat` (read); glTF/OBJ meshes, glTF's splats; projects (`.gwproj`); COLMAP captures and their priors; pictures and MP4 video. Saves are atomic. |
-| `gw-render` | wgpu renderer: splat pipeline, GPU radix depth sort, mesh pipeline. |
+| `gw-gpu` | What GPU work builds on, whatever it's for: readback, the radix sort, dispatches; feature `testing`: the tests' shared device and every shader through FXC. **On wgpu alone.** |
+| `gw-render` | wgpu renderer: splat pipeline, depth sort, mesh pipeline. |
 | `gw-plugin-api` | The plugin contract: `Plugin` trait + `Registry`, contexts and requests. Every feature registers here. |
 | `gw-plugin-headless` | The part of the contract that needs no window: file formats, and which reads or writes a file; commands with their parameters, and recipes of them. **No GPU/UI deps.** `gw-plugin-api` re-exports it, and a plugin that adds these alone (a `HeadlessPlugin`) is built on it, so `gwcli` can load it. |
 | `gw-plugin-kit` | Helpers for plugins on the API's public items: widgets, surface pickers, gizmo and overlay helpers. |
@@ -177,10 +178,10 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 
 ## Testing
 
-- GPU tests run on a test-only device (dev-dependency `wgpu` with default backends) and skip
+- GPU tests run on a test-only device (gw-gpu's feature `testing`, a dev-dependency) and skip
   when no adapter exists. `GW_TEST_FALLBACK_ADAPTER=1` runs them on WARP; `WGPU_BACKEND=dx12`
-  etc. picks a backend. Each test binary creates that device once and shares it (gw-render's
-  test `device()`, `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device
+  etc. picks a backend. Each test binary creates that device once and shares it
+  (`gw_gpu::testing::device()`, `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device
   while other test threads create or use theirs intermittently deadlocks on NVIDIA, even with
   creation behind a mutex. New GPU tests must use those helpers and never create a device.
 - CI (`.github/workflows/ci.yml`) runs fmt, `cargo deny`, clippy (`-D warnings`), the docs'
@@ -196,7 +197,8 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 
 - DX12 without `dxcompiler.dll` compiles shaders with FXC, which can't write a dynamically
   indexed array inside a struct (`X3500`): write a plain local array, then build the struct.
-  gw-render's `fxc_tests` (Windows, no GPU) runs every shader through FXC; add new modules to it.
+  `gw_gpu::testing::fxc` (Windows, no GPU) runs shaders through FXC: add new modules to the
+  test of the crate they're in (gw-render's `fxc_tests`).
 - `cs_project` binds 8 storage buffers, WebGPU's guaranteed maximum; `splat.wgsl` binds the
   layer table as a uniform: at most 256 entries (layers plus their crop volumes), and
   `LayerGpu` is 256 bytes, so the table fills 64 KiB with no room left per entry.

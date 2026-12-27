@@ -12,9 +12,9 @@ use gw_core::color::srgb_to_linear;
 use gw_core::encoding::SH_C0;
 use gw_core::mesh::{AlphaMode, Material, Mesh, Primitive};
 use gw_core::{SplatCloud, SplatState};
+use gw_gpu::testing::device;
 
 use super::*;
-use crate::radix_sort::tests::device;
 use crate::{FrameParams, GpuSplats, SplatRenderer, ViewportDraw, ViewportTarget};
 
 mod contact_shadows;

@@ -1,8 +1,8 @@
 use glam::Mat4;
 use gw_core::SplatCloud;
+use gw_gpu::testing::device;
 
 use super::*;
-use crate::radix_sort::tests::device;
 use crate::{FrameParams, LayerParams, SplatRenderer};
 
 const SIZE: u32 = 64;

@@ -7,8 +7,7 @@ use gw_core::attributes::{
     Attribute, AttributeFilter, BINS, Histogram, HistogramRequest, Histograms, MAX_RULES,
     References, oklab, widen,
 };
-
-use crate::readback::Readback;
+use gw_gpu::readback::Readback;
 
 /// The WGSL of the attribute passes.
 pub(crate) const SOURCE: &str = concat!(
@@ -154,7 +153,7 @@ impl AttributeBuffers {
             mapped_at_creation: false,
         });
         let bind = |label, pipeline: &wgpu::ComputePipeline, list: &[(u32, &wgpu::Buffer)]| {
-            let entries = crate::compute::buffer_entries(list);
+            let entries = gw_gpu::compute::buffer_entries(list);
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
                 layout: &pipeline.get_bind_group_layout(0),

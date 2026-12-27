@@ -1,8 +1,8 @@
 # Testing
 
-- GPU tests run on a test-only device (dev-dependency `wgpu` with default backends) and skip
-  when no adapter exists. `GW_TEST_FALLBACK_ADAPTER=1` runs them on WARP; `WGPU_BACKEND=dx12`
-  etc. picks a backend. Each test binary shares one device (gw-render's test `device()`,
+- GPU tests run on a test-only device (gw-gpu's feature `testing`, which turns on wgpu's
+  default backends) and skip when no adapter exists. `GW_TEST_FALLBACK_ADAPTER=1` runs them
+  on WARP; `WGPU_BACKEND=dx12` etc. picks a backend. Each test binary shares one device (`gw_gpu::testing::device()`,
   `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device while other test
   threads create or use theirs intermittently deadlocks on NVIDIA, even with creation behind a
   mutex. New GPU tests must use those helpers and never create a device.
@@ -96,9 +96,9 @@
     gausswerk.frames(10)`.
 - DX12 without `dxcompiler.dll` (the usual case) compiles shaders with FXC, which refuses
   some HLSL that DXC, Vulkan and WebGPU take: a dynamically indexed array inside a struct
-  can't be written (`X3500`), and a shader that does doesn't build on DX12. gw-render's
-  `fxc_tests` (Windows only, no GPU) translates every entry point to HLSL with naga as wgpu
-  does and compiles it with `d3dcompiler_47.dll`; a new shader module goes into its
-  `modules()`.
+  can't be written (`X3500`), and a shader that does doesn't build on DX12. `gw_gpu::testing::fxc`
+  (Windows only, no GPU) translates every entry point to HLSL with naga as wgpu
+  does and compiles it with `d3dcompiler_47.dll`; a new shader module goes into
+  its crate's test of them (gw-render's `fxc_tests`).
 - Don't drive the native app with OS-level input (SendInput/PostMessage): it can hit other
   windows, and posted messages don't work anyway (winit sees the real cursor leave).

@@ -7,9 +7,9 @@
 use glam::{Mat3, Vec3};
 use gw_core::encoding::SH_C0;
 use gw_core::{SelectionShape, SplatCloud, SplatState};
+use gw_gpu::testing::{device, read_u32s};
 
 use super::*;
-use crate::radix_sort::tests::{device, read_u32s};
 
 mod drawing;
 mod selection;

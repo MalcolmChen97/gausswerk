@@ -4,6 +4,7 @@
 
 use gw_core::mesh::Id;
 use gw_core::views::ViewCamera;
+use gw_gpu::readback::Mapping;
 use wgpu::util::DeviceExt as _;
 
 use super::bake::{SunUniform, bake_sun_source};
@@ -14,7 +15,6 @@ use super::shadows::ShadowMap;
 use super::{
     DEPTH_FORMAT, Lighting, MeshDraw, SAMPLES, SceneRenderer, lighting_source, reverse_depth,
 };
-use crate::readback::Mapping;
 use crate::train::{self, MeshView, TrainViews, ViewTargets};
 
 /// The views' pixels: display colors, as `bake_view.wgsl` writes them.

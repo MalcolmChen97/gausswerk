@@ -9,9 +9,8 @@
 use glam::{IVec3, Mat4};
 use gw_core::encoding::SH_C0;
 use gw_core::paint::BlendCells;
-
-use crate::compute::{buffer_entry, dispatch_size, max_binding_bytes};
-use crate::readback::Readback;
+use gw_gpu::compute::{buffer_entry, dispatch_size, max_binding_bytes};
+use gw_gpu::readback::Readback;
 
 /// The WGSL of the blend passes.
 pub(crate) const SOURCE: &str = concat!(

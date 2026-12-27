@@ -9,15 +9,15 @@ use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
 use gw_core::soft::SoftField;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape, ShaderColors};
+use gw_gpu::compute::dispatch_size;
+use gw_gpu::radix_sort::{RadixSorter, SortBuffers};
 
 use self::draw::nearest_pipelines;
 use crate::attributes::{AttributeBuffers, AttributePipelines, SplatLayout};
 use crate::blend::{BlendGrid, BlendPipelines, CellsReadback};
-use crate::compute::dispatch_size;
 use crate::filter::{ColorDraw, FilterInputs, FilterPipelines};
 use crate::pick::{PickBuffers, PickPipeline};
 use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement, layer_table};
-use crate::radix_sort::{RadixSorter, SortBuffers};
 use crate::relight::{Relight, RelightGpu};
 use crate::selection::{
     SelectFrame, SelectPipeline, SelectionBuffers, SelectionRequest, SurfaceKey,

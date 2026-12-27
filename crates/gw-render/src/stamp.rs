@@ -9,10 +9,10 @@
 
 use glam::{Mat4, Vec2};
 use gw_core::paint::StampCells;
+use gw_gpu::compute::{buffer_entry, dispatch_size, max_binding_bytes};
+use gw_gpu::readback::{Readback, padded_row};
 
 use crate::blend::{PreviewInputs, PreviewParams};
-use crate::compute::{buffer_entry, dispatch_size, max_binding_bytes};
-use crate::readback::{Readback, padded_row};
 
 /// The WGSL of the stamp passes.
 pub(crate) const SOURCE: &str = concat!(

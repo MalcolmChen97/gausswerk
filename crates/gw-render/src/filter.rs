@@ -338,7 +338,7 @@ impl FilterPipelines {
             Kind::Color => &self.color_params,
         };
         queue.write_buffer(params_buffer, 0, bytemuck::bytes_of(&params));
-        use crate::compute::buffer_entry as entry;
+        use gw_gpu::compute::buffer_entry as entry;
         // Made per run: these run once per selection or request.
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat filter"),
@@ -498,11 +498,11 @@ mod tests {
     use glam::{Mat4, Vec3};
     use gw_core::attributes::{Attribute, AttributeFilter, OPEN, References, Rule};
     use gw_core::{SelectionShape, ShaderFilter, ShaderValues};
+    use gw_gpu::testing::device;
 
     use crate::attributes::tests::{
         differing, hits_in, hits_of, random_doc, selectable_in, values_of,
     };
-    use crate::radix_sort::tests::device;
 
     fn shader(source: &str, params: Vec<[f32; 4]>) -> SelectionShape {
         SelectionShape::Shader(Arc::new(ShaderFilter {
