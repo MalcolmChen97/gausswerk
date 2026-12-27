@@ -99,6 +99,12 @@ Docs: `docs/plugins.md`.
   pipeline families, so each source is three variants, checked with naga and FXC, and
   cached), or a displacement field the plugin works out on the CPU (no variants, any
   deformation, but only as fine as its grid, and one more binding in those passes).
+- Panels written as data (the kit's `form`): a form for the bar over the viewport, whose tools'
+  options (Select, Paint, Similar, Linked, Lattice, Align, Level) are on egui, once a sandboxed tool
+  asks for more there; and leaving out a tree's rows that are out of view, if a big mesh's nodes
+  make the Layers panel slow.
+- Commands (`Command`) from sandboxed plugins, which the contract can't add, and tools' strokes
+  as commands.
 - Compute passes of a plugin's own (its buffers and dispatch size), for what per-splat
   snippets can't do (neighbour searches, iterative solvers, image processing), once a
   feature needs one: buffers the app allocates within the device's limits, WGSL against
@@ -216,6 +222,8 @@ the blending of the fragments in front, at low ones taking in the triangles.
 - Fewer full CPU passes per edit on huge scenes: they run in parallel now.
   Next: counts kept up to date by the commands, and caches keyed by a content revision that
   selection changes don't bump (scene sphere, walk grid, layer counts).
+- `Edit::SetSplats`, soft moves and the lattice write on one thread: `SplatsMut::par_change` has
+  moving and painting go over their blocks on all of them.
 - Lower memory peaks when big edits add splats. Duplicating most of a big scene peaks at
   several times the memory it started with. What's left is mostly GPU buffers, which
   Windows charges commit for: they're sized for 1.25× the splats, and
@@ -234,8 +242,7 @@ the blending of the fragments in front, at low ones taking in the triangles.
 
 - Cleanup steps: apply a project's crops, delete by attribute rules (opacity, scale, …),
   crop by box/sphere.
-- Formats through the plugin registry (plugins' formats too), once it can be built without
-  egui.
+- Sandboxed plugins' formats and commands.
 - Recording a recipe from the app's history.
 - Mesh inputs and mesh outputs (glTF/PLY) for projects with mesh layers.
 
@@ -247,6 +254,17 @@ the blending of the fragments in front, at low ones taking in the triangles.
   - Work the UI thread still waits for, though on every core now: the walk source
     (`CollisionSource::new` reads the document; a `Snapshot` can go to a worker), applying and undoing big commands, `sync_gpu`.
   - Time the UI pool's gain on a big scene (not measured yet).
+- Memory: a file is held whole while it's read, and wasm memory never shrinks, so the tab keeps
+  its size for good, out of the 4 GB there are. Reading projects and PLYs through `Read + Seek`
+  (`ProjectFormat::read`, `gw_io`'s `read_project` and `SplatPly`) rather than from bytes would
+  spare it.
+- The interface freezes for a second or more at the end of opening a big scene, in two long
+  frames once the file is read: `set_document`, `sync_gpu` and what else a profile shows.
+- Where the GPU can't keep up with the screen, Chrome queues four or five frames, and the picture
+  trails the pointer by as many. With two in flight, `ViewportCallback::prepare` could leave the
+  scene undrawn (its target keeps the last picture) and the camera be held, or overlays would run
+  ahead of it. Never in a frame with a pick, a selection, a histogram or values to answer.
+- Opening and moving around big scenes in Firefox isn't measured.
 
 ## Editing tools
 

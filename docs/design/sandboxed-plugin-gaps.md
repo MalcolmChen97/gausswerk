@@ -45,7 +45,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | align | Nothing known | |
 | level | The surface fit on meshes | design |
 | lattice | Nothing known | |
-| layers | Picking a mesh layer's nodes; unfolding a tree to an item picked elsewhere, and scrolling to it | additive |
+| layers | Picking a mesh layer's nodes | additive |
 | linked | The neighbour graph without threads (see "Heavy CPU work") | slow |
 | similar | Nothing known | |
 | attributes | Nothing known | |
@@ -136,7 +136,8 @@ the plugin calling in rather than returning records), before adding a seam:
 
 1. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
    `scene-text`).
-2. **Richer UI**, as `ui` methods: grids, slider formatters.
+2. **Richer UI**, as `ui` methods: grids, slider formatters, and what the kit's forms have beside:
+   buttons for the axes, scales, a choice kept side by side, digits in groups.
 
 ### Wait for a second user
 

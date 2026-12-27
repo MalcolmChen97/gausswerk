@@ -8,6 +8,10 @@
 //! alone ([`Arc::make_mut`]): an edit made while a snapshot of the document
 //! is held costs the blocks it changes, not the scene.
 //!
+//! A block spans layers. With blocks of each layer's own, putting splats in
+//! another layer would move them, and the indices kept elsewhere (undo, a
+//! job's result, a plugin's list) would point at other splats.
+//!
 //! They're read by index or row, and hand out no slice of everything, only
 //! runs of some splats ([`Column::runs`]): code that needs all the values in
 //! one piece says so by copying them ([`Column::to_vec`]).

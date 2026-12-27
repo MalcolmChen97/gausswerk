@@ -239,6 +239,10 @@ fn start(registry: Registry) -> Result<(), Box<dyn std::error::Error>> {
             wgpu_options: wgpu_options(),
             ..Default::default()
         };
+        // On the page's own thread. In a worker, the interface would be drawn by
+        // the thread that does the work all the same, so only the browser's page
+        // around it would stay responsive, and eframe's web runner, which reads
+        // the document in every frame, would need one of the app's in its place.
         let result = eframe::WebRunner::new()
             .start(
                 canvas,
