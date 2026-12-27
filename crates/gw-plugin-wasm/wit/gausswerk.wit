@@ -810,7 +810,8 @@ interface widgets {
         // number's setters below set all three; at first each changes by 0.01
         // per point dragged, and is shown with up to 4 decimals.
         xyz: func(id: string, label: string, value: vector) -> widget;
-        // Text typed in, on one line (see `widget.set-rows`).
+        // Text typed in, on one line (see `widget.set-rows`). While the user is typing in
+        // it, it shows what they typed, whatever `value` a view gives it.
         text-input: func(id: string, label: string, value: string) -> widget;
         // One of `options`, the `picked`th: side by side where a panel has
         // room for them all, else a list that opens.

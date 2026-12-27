@@ -17,7 +17,10 @@ impl WasmTool {
         if let Some(answer) = self.asking_options.answer() {
             self.options = answer.map_err(|e| e.to_string());
             match &mut self.options {
-                Ok(widgets) => self.images.update(ui.ctx(), &self.spec.name, widgets),
+                Ok(widgets) => {
+                    self.typing.keep(ui.ctx(), widgets);
+                    self.images.update(ui.ctx(), &self.spec.name, widgets);
+                }
                 Err(_) => self.images = Images::default(),
             }
         }
@@ -28,6 +31,7 @@ impl WasmTool {
                 ui.colored_label(ui.visuals().error_fg_color, message.as_str());
             }
         }
+        self.typing.hear(&events);
         for event in self.hearing.next(events, !self.answers.is_empty()) {
             self.send_option(event);
         }

@@ -876,6 +876,35 @@ fn a_section_has_a_switch_on_its_row_and_a_link() {
     assert_eq!(id, "gausswerk.example/layers");
 }
 
+/// The plugin is asked for its view again after each key, and the document has the
+/// note only once the field is left.
+#[test]
+fn a_note_is_kept_once_its_typed() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Layer Note"));
+    harness.run();
+    let field = egui::accesskit::Role::TextInput;
+    harness.get_by_role(field).focus();
+    harness.run();
+    for (key, typed) in [("N", "N"), ("o", "No"), ("rth", "North")] {
+        harness.get_by_role(field).type_text(key);
+        harness.run();
+        let shown = harness.get_by_role(field).accesskit_node().value();
+        assert_eq!(shown.as_deref(), Some(typed));
+        assert!(harness.state().actions.is_empty(), "an edit while typing");
+    }
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+    harness.state_mut().apply_edits();
+    harness.run();
+    let shown = harness.get_by_role(field).accesskit_node().value();
+    assert_eq!(shown.as_deref(), Some("North"));
+    let summary = Some("North".to_owned());
+    assert_eq!(note_row(harness.state_mut()), (summary, true, true));
+}
+
 /// The Layer Note's overlay and handles over a viewport of their own, as
 /// the app draws them while a layer is the active object: the state of an
 /// egui_kittest harness.

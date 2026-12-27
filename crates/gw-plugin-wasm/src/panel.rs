@@ -22,7 +22,7 @@ use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
 use crate::answer::{Asking, Caller, Pending};
 use crate::registry::{Keywords, PanelSpec};
 use crate::viewport::{HandleDrag, Mark, camera_of, draw_marks, point};
-use crate::widget::{Event, Hearing, Images, Row, Widget, draw, draw_panel};
+use crate::widget::{Event, Hearing, Images, Row, Typing, Widget, draw, draw_panel};
 use crate::{CallError, Instance, Owner, host};
 
 /// The most a panel's or tool's saved settings may take, in bytes; larger
@@ -71,6 +71,7 @@ pub(crate) struct WasmPanel {
     images: Images,
     /// What of the user's doing `update` is told, and when.
     hearing: Hearing,
+    typing: Typing,
     /// The last `update`, until it has run.
     updating: Option<Pending<()>>,
     /// What the last `overlay` drew, checked: empty if it couldn't be
@@ -120,6 +121,7 @@ impl WasmPanel {
             asking_view: Asking::default(),
             images: Images::default(),
             hearing: Hearing::default(),
+            typing: Typing::default(),
             updating: None,
             overlay: Vec::new(),
             asking_overlay: Asking::default(),
@@ -257,7 +259,10 @@ impl WasmPanel {
         };
         self.view = answer.map_err(|e| e.to_string());
         match &mut self.view {
-            Ok(widgets) => self.images.update(ui.ctx(), &self.title, widgets),
+            Ok(widgets) => {
+                self.typing.keep(ui.ctx(), widgets);
+                self.images.update(ui.ctx(), &self.title, widgets);
+            }
             Err(_) => self.images = Images::default(),
         }
     }
@@ -335,6 +340,7 @@ impl Panel for WasmPanel {
                 ui.colored_label(ui.visuals().error_fg_color, message.as_str());
             }
         }
+        self.typing.hear(&events);
         if !self.tell(events) {
             return;
         }

@@ -829,9 +829,10 @@ pub(super) fn draw_number(
 /// is left.
 fn send_number(response: &egui::Response, value: f64, send: &mut impl FnMut(Value, bool)) {
     let busy = response.dragged() || response.has_focus();
+    let left = left(response);
     if response.changed() {
         send(Value::Number(value), !busy);
-    } else if response.drag_stopped() || response.lost_focus() {
+    } else if response.drag_stopped() || left {
         send(Value::Number(value), true);
     }
 }
@@ -870,6 +871,21 @@ fn draw_color(
     response
 }
 
+/// Whether the user just left the field of `response`, said once. egui's
+/// `lost_focus` can say so in two passes in a row, and in the second the field may
+/// have an older text or number again, from a view made before the plugin heard of
+/// the first.
+fn left(response: &egui::Response) -> bool {
+    if !response.lost_focus() {
+        return false;
+    }
+    let key = response.id.with("left");
+    let now = response.ctx.cumulative_pass_nr();
+    let last: Option<u64> = response.ctx.data(|d| d.get_temp(key));
+    response.ctx.data_mut(|d| d.insert_temp(key, now));
+    last.is_none_or(|last| last + 1 < now)
+}
+
 /// Sends a text field's events: one per change while typing, then a last,
 /// done, once the field is left.
 fn send_text(
@@ -880,7 +896,7 @@ fn send_text(
     if response.changed() {
         send(Value::Text(text.to_owned()), false);
     }
-    if response.lost_focus() {
+    if left(&response) {
         let cancelled = response.ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let left = match cancelled {
             true => Value::Cancelled,
@@ -947,5 +963,78 @@ pub(super) fn send_pointer(
             u32::from(response.clicked())
         };
         point(clicks, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The events of a text field and a number, each focused in turn, typed in and
+    /// left with `key`. The value is put back after each frame, as a view made
+    /// before its owner heard of the change does.
+    fn told(widget: WidgetKind, key: egui::Key) -> Vec<(Value, bool)> {
+        let ctx = egui::Context::default();
+        let mut told = Vec::new();
+        let mut frame = |events: Vec<egui::Event>, focus: bool| {
+            let mut kind = widget.clone();
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut send = |value, done| told.push((value, done));
+                let response = match &mut kind {
+                    WidgetKind::Number(number) => draw_number(ui, number, &mut send),
+                    WidgetKind::TextInput(input) => {
+                        let response = ui.text_edit_singleline(&mut input.text);
+                        send_text(response, &input.text, &mut send)
+                    }
+                    other => unreachable!("{other:?}"),
+                };
+                if focus {
+                    response.request_focus();
+                }
+            });
+            output.textures_delta.clear();
+        };
+        frame(Vec::new(), true);
+        frame(Vec::new(), false);
+        frame(vec![egui::Event::Text("7".into())], false);
+        let press = egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![press], false);
+        for _ in 0..3 {
+            frame(Vec::new(), false);
+        }
+        told
+    }
+
+    #[test]
+    fn a_field_is_told_as_left_once() {
+        let field = || WidgetKind::TextInput(super::super::TextInput::default());
+        let done = |key| told(field(), key).into_iter().filter(|(_, done)| *done);
+        let left: Vec<_> = done(egui::Key::Enter).map(|(value, _)| value).collect();
+        assert!(matches!(left[..], [Value::Text(_)]), "{left:?}");
+        let left: Vec<_> = done(egui::Key::Escape).map(|(value, _)| value).collect();
+        assert!(matches!(left[..], [Value::Cancelled(_)]), "{left:?}");
+
+        let number = Number {
+            value: 1.0,
+            min: None,
+            max: None,
+            speed: 1.0,
+            step: None,
+            decimals: None,
+            suffix: String::new(),
+        };
+        let told = told(WidgetKind::Number(number), egui::Key::Enter);
+        let done = told.iter().filter(|(_, done)| *done).count();
+        assert_eq!(done, 1, "{told:?}");
     }
 }

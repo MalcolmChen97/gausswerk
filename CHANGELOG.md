@@ -575,6 +575,10 @@ only.
 - Changing the settings of Select by Attributes or Select Similar after an undo and a redo
   replaces their selection, as it does before, rather than selecting on top of it. So it
   does once a later edit is undone, and for sandboxed plugins' sliders.
+- A sandboxed plugin's text field keeps what's being typed in it, whatever the plugin's view
+  says meanwhile, where a slow plugin, or one that keeps only what the user is done with,
+  took characters away. Leaving a field is told once: a second time, a frame later, could
+  carry the text or number from before, and undo the change.
 
 ## 0.8.0
 

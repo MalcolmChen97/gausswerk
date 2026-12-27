@@ -14,10 +14,12 @@ use crate::host::State;
 mod event;
 mod hearing;
 mod setters;
+mod typing;
 
 pub use gw_plugin_kit::form::*;
 
 pub(crate) use self::hearing::Hearing;
+pub(crate) use self::typing::Typing;
 
 /// More widgets than this in a view is a mistake (or a plugin trying to slow
 /// the app down): the panel shows an error instead. A line of a tree with a menu

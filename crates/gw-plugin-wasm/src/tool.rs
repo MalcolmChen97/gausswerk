@@ -28,7 +28,7 @@ use crate::host::{self, State};
 use crate::panel::kept_settings;
 use crate::registry::{Command, ToolLook, ToolSpec};
 use crate::viewport::{Camera, InputEvent, Mark, camera_of, draw_marks};
-use crate::widget::{Hearing, Images};
+use crate::widget::{Hearing, Images, Typing};
 use crate::{CallError, Instance, Owner, Widget, engine};
 
 mod command;
@@ -289,6 +289,7 @@ pub(crate) struct WasmTool {
     images: Images,
     /// What of the user's doing to the options `set-option` is told, and when.
     hearing: Hearing,
+    typing: Typing,
 }
 
 impl WasmTool {
@@ -327,6 +328,7 @@ impl WasmTool {
             gizmo: None,
             images: Images::default(),
             hearing: Hearing::default(),
+            typing: Typing::default(),
         }
     }
 

@@ -1221,8 +1221,9 @@ ones, or a layer's.
   (`set-focused`), left as it was if `event.cancelled`. When the active object changes elsewhere, the
   branch it's under unfolds (`fold.unfold`) and the list scrolls to it (`set-reveal`), each once,
   so the user can fold it and scroll away again. What there is to say of the line picked goes in a
-  footer (`begin-footer`), which stays in sight below a list longer than the page. The plugin owns every value, the text
-  being typed too; an event's
+  footer (`begin-footer`), which stays in sight below a list longer than the page. The plugin owns every value, but a
+  field shows what the user is typing until they leave it, whatever a view says it has, so
+  the plugin needn't hold on to it; an event's
   `done` is false while the user is still dragging, so a plugin can preview on each and
   make one undoable edit at the end. `view` runs while a frame is drawn and has a short
   time limit, so do slow work in `update`: a picture (`make-picture`) is made once and

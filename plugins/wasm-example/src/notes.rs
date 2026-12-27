@@ -6,7 +6,7 @@
 //! (`sections.handle-moved`), unless the switch on the section's row
 //! (`section-row.add-switch`) is off. A link leads to the layers (`ui.link`).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use gausswerk_plugin::app_control::show_panel;
 use gausswerk_plugin::editing::set_plugin_data;
@@ -39,6 +39,10 @@ thread_local! {
     /// Where the pin is while its handle is dragged, drawn there until
     /// it's let go and kept.
     static DRAGGED: Cell<Option<Point>> = const { Cell::new(None) };
+
+    /// The note typed so far, and the layer it's for, until the field is left:
+    /// the view is asked for again after each key, and shows what it's given.
+    static TYPING: RefCell<Option<(u32, String)>> = const { RefCell::new(None) };
 }
 
 pub fn register(app: &Registrar) -> Result<(), String> {
@@ -111,7 +115,12 @@ pub fn handle_moved(drag: &HandleDrag, doc: &Document) -> Result<(), String> {
 }
 
 pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
-    let field = ui.text_input("note", "Note", &note(doc).unwrap_or_default());
+    let typing = TYPING.with_borrow(|typing| match typing {
+        Some((layer, text)) if *layer == doc.active_layer() => Some(text.clone()),
+        _ => None,
+    });
+    let text = typing.or_else(|| note(doc)).unwrap_or_default();
+    let field = ui.text_input("note", "Note", &text);
     field.set_hint("A line about this layer, kept in the project.");
     if note(doc).is_none() {
         ui.note("A note shows at a pin in the viewport, which any tool can drag.");
@@ -137,9 +146,14 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
         }
         _ => {}
     }
-    let (Some(text), true) = (event.text(), event.done()) else {
+    let Some(text) = event.text() else {
         return Ok(());
     };
+    if !event.done() {
+        TYPING.set(Some((doc.active_layer(), text)));
+        return Ok(());
+    }
+    TYPING.set(None);
     let text = text.trim();
     if note(doc).as_deref().unwrap_or_default() == text {
         return Ok(());
