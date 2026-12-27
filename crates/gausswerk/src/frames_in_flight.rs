@@ -40,7 +40,17 @@ pub(crate) fn install(cc: &eframe::CreationContext<'_>) {
     // Atomic for wgpu's callback, which must be `Send`; it runs on the page too.
     let in_flight = Arc::new(AtomicU32::new(0));
     let sent = Arc::clone(&in_flight);
-    let behind = Closure::<dyn Fn() -> bool>::new(move || in_flight.load(Relaxed) >= MOST);
+    let asked = queue.clone();
+    let behind = Closure::<dyn Fn() -> bool>::new(move || {
+        let behind = in_flight.load(Relaxed) >= MOST;
+        if behind {
+            // Firefox looks whether the GPU is done when it's given work, and
+            // otherwise about ten times a second: with nothing submitted, a
+            // frame would be held back that long.
+            asked.submit([]);
+        }
+        behind
+    });
     // eframe asks for a frame at every refresh and draws only those egui
     // wants: egui's count tells them apart.
     let mut drawn = ctx.cumulative_frame_nr();

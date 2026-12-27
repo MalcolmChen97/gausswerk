@@ -262,7 +262,6 @@ the blending of the fragments in front, at low ones taking in the triangles.
   browser's GPU process, taking in the scene's new buffers and textures.
 - Splats added to an open scene (pasted, duplicated, imported) go to the GPU in one frame, where an
   opened scene's are sent over several (`SceneSplats`).
-- Opening and moving around big scenes in Firefox isn't measured.
 
 ## Editing tools
 
