@@ -247,3 +247,39 @@ fn faint_layers_add_up_as_in_floats() {
     let via_target = center(&device, &queue, true);
     assert!(error(via_target) < 3.0, "{via_target:?} vs {expected:?}");
 }
+
+/// A target of another size frees the one before it at once, rather than
+/// when its last handle goes: the browser holds on to handles for a while.
+#[test]
+fn a_resized_target_frees_the_old_one() {
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Whether a pass drawing into `view` can be submitted.
+    let usable = |view: &wgpu::TextureView| {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Default::default(),
+            })],
+            ..Default::default()
+        });
+        queue.submit([encoder.finish()]);
+        pollster::block_on(scope.pop()).is_none()
+    };
+    let view = |target: &ViewportTarget| target.target.as_ref().unwrap().view.clone();
+
+    let mut target = ViewportTarget::new(&device, SURFACE);
+    target.start(&device, [SIZE; 2]);
+    let first = view(&target);
+    target.start(&device, [SIZE; 2]);
+    assert!(usable(&first), "the same size keeps it");
+    target.start(&device, [SIZE * 2; 2]);
+    assert!(!usable(&first), "another size frees it");
+    assert!(usable(&view(&target)));
+}

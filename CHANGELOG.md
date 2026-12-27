@@ -229,6 +229,8 @@ What's new:
 
 ### Fixed
 
+- The web app no longer goes blank when a big scene is shown and the window goes fullscreen or is
+  resized: each size on the way left its images in the GPU's memory, until it was full.
 - **`gwcli` turns glTF splats as the app does**: a `.glb` it writes is Y-up, as glTF is, and one it
   reads is stood upright. A `--up` step that made up for it is to be left out.
 - A project save that ends after another scene was opened no longer makes the project's file

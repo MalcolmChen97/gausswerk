@@ -425,6 +425,11 @@ impl SelectionBuffers {
         size: [u32; 2],
     ) -> &mut SelectTargets {
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
+            if let Some(old) = self.targets.take() {
+                crate::target::free_images([&old.surface, &old.surface_depth]);
+                old.ids.destroy();
+                old.mask.destroy();
+            }
             self.targets = Some(SelectTargets::new(device, pipeline, size));
         }
         self.targets.as_mut().expect("made above")

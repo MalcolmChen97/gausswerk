@@ -52,6 +52,19 @@ pub struct ViewportTarget {
     marks_cleared: bool,
 }
 
+/// Frees the textures `views` are of, which nothing drawn from here on may use: call it on the
+/// images made at the viewport's size before making them anew at another.
+///
+/// Dropping them isn't enough on the web, where their memory is freed only once the browser
+/// collects its garbage: going fullscreen resizes the page at every step of an animation, and
+/// the sets of images left behind fill the GPU's memory. What's already submitted still
+/// draws with them.
+pub(crate) fn free_images<'a>(views: impl IntoIterator<Item = &'a wgpu::TextureView>) {
+    for view in views {
+        view.texture().destroy();
+    }
+}
+
 struct Target {
     size: [u32; 2],
     /// The color, read back by [`crate::views`] for stills.
@@ -173,6 +186,9 @@ impl ViewportTarget {
     pub fn start(&mut self, device: &wgpu::Device, size: [u32; 2]) {
         let size = size.map(|s| s.max(1));
         if self.target.as_ref().is_none_or(|t| t.size != size) {
+            if let Some(old) = self.target.take() {
+                free_images([&old.view, &old.marks]);
+            }
             self.target = Some(self.create_target(device, size));
         }
         self.cleared = false;

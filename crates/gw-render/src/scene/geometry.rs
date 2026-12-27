@@ -403,6 +403,9 @@ impl GeometryRenderer {
                 continue;
             }
             if self.targets[layer].as_ref().is_none_or(|t| t.size != size) {
+                if let Some(old) = self.targets[layer].take() {
+                    crate::target::free_images([&old.color_ms, &old.resolved]);
+                }
                 self.targets[layer] = Some(self.create_target(device, size, layer));
             }
             self.record(encoder, layer, depth_ms, [meshes, lines, markers], &ids);

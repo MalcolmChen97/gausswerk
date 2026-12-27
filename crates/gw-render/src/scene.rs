@@ -441,6 +441,9 @@ impl SceneRenderer {
         }
         let size = frame.viewport_px.map(|v| (v.round() as u32).max(1));
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
+            if let Some(old) = self.targets.take() {
+                old.free();
+            }
             self.targets = Some(Targets::new(device, size, occluder_layout, &self.post));
         }
 

@@ -154,6 +154,19 @@ impl Targets {
             glass_depth,
         }
     }
+
+    /// Frees the images, before they're replaced ([`crate::target::free_images`]).
+    pub(super) fn free(&self) {
+        crate::target::free_images([
+            &self.color_ms,
+            &self.color,
+            &self.depth_ms,
+            &self.linear_view,
+            &self.glass_ms,
+            &self.glass,
+            &self.glass_depth,
+        ]);
+    }
 }
 
 /// A 2D texture `size` pixels big, without mips.
