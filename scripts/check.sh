@@ -43,8 +43,10 @@ step "Clippy, sandboxed plugins on the web's engine (wcmp)" \
   cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
 step "The app without its default features" cargo check -p gausswerk --no-default-features
 # The sandboxed plugins outside the workspace: the SDK, the built-in ones, the examples.
+# Built in one folder, as they have the same dependencies.
 clippy_guests() {
   local manifest
+  local -x CARGO_TARGET_DIR=target/guests
   for manifest in plugins/*/Cargo.toml; do
     cargo clippy --manifest-path "$manifest" --target wasm32-wasip2 -- -D warnings || return
   done
@@ -53,6 +55,7 @@ step "Clippy, the guests in plugins/" clippy_guests
 # Their tests, built for this computer: what doesn't call the app runs without it.
 test_guests() {
   local manifest
+  local -x CARGO_TARGET_DIR=target/guests
   for manifest in plugins/*/Cargo.toml; do
     cargo test --quiet --manifest-path "$manifest" || return
   done

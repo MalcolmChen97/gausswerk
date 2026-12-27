@@ -32,8 +32,11 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # Well above a cold run; a hung test shouldn't burn the default six hours.
-    timeout-minutes: 60
+    # A hung test shouldn't burn the default six hours. Three times a usual run, as one
+    # without the cache takes that long: when Cargo.lock changed, rust-cache drops what's
+    # over a week old, which can be every dependency. A run stopped here saves no cache, so
+    # with less time than that the next one would start from nothing and be stopped too.
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,6 +55,8 @@ jobs:
         with:
           # Pull requests read main's cache but don't write their own over it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Not `cache-on-failure`: a run that fails early would save the little it built,
+          # and the ones after it find that cache and don't save a whole one over it.
       - uses: taiki-e/install-action@v2
         # cargo-about pinned: another version may write the notices differently.
         with: { tool: "cargo-deny,cargo-semver-checks,cargo-about@0.9.2" }
@@ -75,11 +80,17 @@ jobs:
         run: cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
       - name: The app without its default features
         run: cargo check -p gausswerk --no-default-features
+      # The guests are workspaces of their own with the same dependencies: in one folder
+      # they're built once, and under target/ they're cached.
       - name: Clippy, the guests in plugins/
         run: for m in plugins/*/Cargo.toml; do cargo clippy --manifest-path "$m" --target wasm32-wasip2 -- -D warnings; done
+        env:
+          CARGO_TARGET_DIR: target/guests
       # Built for the runner: what doesn't call the app runs without it.
       - name: Tests, the guests in plugins/
         run: for m in plugins/*/Cargo.toml; do cargo test --quiet --manifest-path "$m"; done
+        env:
+          CARGO_TARGET_DIR: target/guests
       - name: Generated files are current
         run: scripts/sync.sh --check
       - name: Docs' links
