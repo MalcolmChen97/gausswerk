@@ -931,9 +931,8 @@ fn scene_ply(path: &str) -> SplatCloud {
 /// The app with the project at `path` open, in a window large enough for a
 /// real scene's panels; `None` without a GPU.
 fn project_harness(path: &str) -> Option<Harness<'static, GausswerkApp>> {
-    let data = std::fs::read(path).unwrap();
-    let project = gwproj().read(&data, &gw_io::mesh::no_files).unwrap();
-    drop(data);
+    let file = gw_plugin_api::SourceFile::at(path.as_ref()).unwrap();
+    let project = gwproj().read(&file, &gw_io::mesh::no_files).unwrap();
     let mut harness = harness()?;
     harness.set_size(egui::vec2(1600.0, 1000.0));
     (harness.state_mut()).open_project("scene".into(), Some(path.into()), project);

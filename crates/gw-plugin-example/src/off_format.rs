@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use gw_plugin_api::glam::{Mat3, Mat4};
 use gw_plugin_api::gw_core::mesh::{FlatMesh, Material, Mesh, MeshFile, MeshScene, Primitive};
-use gw_plugin_api::{MeshFormat, Resolver};
+use gw_plugin_api::{MeshFormat, Resolver, SourceFile};
 
 pub struct OffFormat;
 
@@ -25,8 +25,8 @@ impl MeshFormat for OffFormat {
         &["off"]
     }
 
-    fn sniff(&self, data: &[u8]) -> bool {
-        data.starts_with(b"OFF\n") || data.starts_with(b"OFF\r\n")
+    fn sniff(&self, file: &SourceFile) -> bool {
+        file.starts_with(b"OFF\n") || file.starts_with(b"OFF\r\n")
     }
 
     fn can_read(&self) -> bool {
@@ -38,8 +38,9 @@ impl MeshFormat for OffFormat {
     }
 
     /// OFF files refer to no other files, so `_resolve` goes unused.
-    fn read(&self, data: &[u8], _resolve: Resolver<'_>) -> Result<MeshFile, String> {
-        let text = std::str::from_utf8(data).map_err(|_| "not a text file")?;
+    fn read(&self, file: &SourceFile, _resolve: Resolver<'_>) -> Result<MeshFile, String> {
+        let data = file.bytes()?;
+        let text = std::str::from_utf8(&data).map_err(|_| "not a text file")?;
         // Numbers, with comments and blank lines left out.
         let mut lines = text
             .lines()
@@ -110,9 +111,8 @@ mod tests {
     use super::*;
 
     fn read(text: &str) -> Result<MeshScene, String> {
-        OffFormat
-            .read(text.as_bytes(), &|_| None)
-            .map(|file| file.scene)
+        let file = SourceFile::from_bytes("a.off", text.as_bytes().to_vec());
+        OffFormat.read(&file, &|_| None).map(|file| file.scene)
     }
 
     #[test]
@@ -130,8 +130,8 @@ mod tests {
         assert_eq!(scene.stats().triangles, 2);
         let mut written = Vec::new();
         OffFormat.write(&scene, &mut written).unwrap();
-        assert!(OffFormat.sniff(&written));
         let again = read(std::str::from_utf8(&written).unwrap()).unwrap();
+        assert!(OffFormat.sniff(&SourceFile::from_bytes("b.txt", written)));
         assert_eq!(again.stats().triangles, 2);
         assert_eq!(again.stats().vertices, 4);
     }

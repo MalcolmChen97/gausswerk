@@ -197,7 +197,8 @@ mod tests {
     fn ply_reads_back() {
         let mut bytes = Vec::new();
         write_mesh_ply(&triangle(), &mut bytes).unwrap();
-        assert!(crate::ply::is_mesh_ply(&bytes) && !crate::ply::is_splat_ply(&bytes));
+        let kind = crate::ply::PlyKind::of(std::io::Cursor::new(&bytes));
+        assert_eq!(kind, Some(crate::ply::PlyKind::Mesh));
         let scene = crate::ply::read_mesh_ply(&bytes, &no_files).unwrap().scene;
         let p = only_primitive(&scene);
         assert_eq!(p.positions, triangle().positions);

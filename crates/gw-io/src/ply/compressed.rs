@@ -9,6 +9,8 @@
 //! The bit layouts follow splat-transform's `decompress-ply.ts` and
 //! `compressed-chunk.ts` (MIT, Copyright (c) 2011-2026 PlayCanvas Ltd.).
 
+use std::io::BufRead;
+
 use gw_core::encoding::{SH_C0, logit, sigmoid};
 use gw_core::{SplatCloud, apply_filter_3d, convert_sh_rest};
 
@@ -58,22 +60,21 @@ pub(super) fn is_packed_vertex(element: &Element) -> bool {
 
 /// An element's records, and where the values read from them start in
 /// each.
-struct Records<'a> {
-    data: &'a [u8],
+struct Records {
+    data: Vec<u8>,
     stride: usize,
     offsets: Vec<usize>,
 }
 
-impl<'a> Records<'a> {
-    /// The records of `element` at the start of `body` (the rest of it is
-    /// returned), reading `names`, each of type `ty`; `None` for a name
-    /// the element lacks.
-    fn new(
-        body: &'a [u8],
+impl Records {
+    /// Reads the records of `element` from `body`, for the values `names`,
+    /// each of type `ty`. Fails if the element lacks one.
+    fn read(
+        body: &mut impl BufRead,
         element: &Element,
         names: &[String],
         ty: ScalarType,
-    ) -> Result<(Self, &'a [u8]), PlyError> {
+    ) -> Result<Self, PlyError> {
         let mut stride = 0;
         let mut found = vec![None; names.len()];
         for p in &element.properties {
@@ -108,15 +109,14 @@ impl<'a> Records<'a> {
         let len = stride
             .checked_mul(element.count)
             .ok_or(PlyError::UnexpectedEof)?;
-        let data = body.get(..len).ok_or(PlyError::UnexpectedEof)?;
-        Ok((
-            Self {
-                data,
-                stride,
-                offsets,
-            },
-            &body[len..],
-        ))
+        // No more than the file's size, which `parse_header` checked.
+        let mut data = vec![0; len];
+        body.read_exact(&mut data)?;
+        Ok(Self {
+            data,
+            stride,
+            offsets,
+        })
     }
 
     /// The bytes of value `k` of record `i`.
@@ -126,21 +126,22 @@ impl<'a> Records<'a> {
     }
 }
 
-/// A compressed PLY whose header has been read: where its elements are.
-pub(super) struct Compressed<'a> {
-    chunks: Records<'a>,
+/// A compressed PLY's elements, as they're in the file.
+pub(super) struct Compressed {
+    chunks: Records,
     /// The chunks have color bounds (the last six of their values).
     color_bounds: bool,
-    vertices: Records<'a>,
+    vertices: Records,
     /// The higher SH bands, in the order of their `f_rest_` names
     /// (channel-major, as in a 3DGS PLY).
-    sh: Option<Records<'a>>,
+    sh: Option<Records>,
     big_endian: bool,
     count: usize,
 }
 
-impl<'a> Compressed<'a> {
-    pub(super) fn parse(data: &'a [u8], header: &Header) -> Result<Self, PlyError> {
+impl Compressed {
+    /// Reads the elements `header` lists from `body`.
+    pub(super) fn read(body: &mut impl BufRead, header: &Header) -> Result<Self, PlyError> {
         let big_endian = match header.format {
             Format::BinaryLittleEndian => false,
             Format::BinaryBigEndian => true,
@@ -149,7 +150,6 @@ impl<'a> Compressed<'a> {
             }
         };
         let owned = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        let mut body = &data[header.body_offset..];
         let (mut chunks, mut vertices, mut sh) = (None, None, None);
         let mut color_bounds = false;
         for element in &header.elements {
@@ -162,15 +162,13 @@ impl<'a> Compressed<'a> {
                     if color_bounds {
                         names.extend(owned(&COLOR_BOUNDS));
                     }
-                    let (records, rest) = Records::new(body, element, &names, ScalarType::F32)?;
+                    let records = Records::read(body, element, &names, ScalarType::F32)?;
                     chunks = Some((records, element.count));
-                    body = rest;
                 }
                 "vertex" => {
-                    let (records, rest) =
-                        Records::new(body, element, &owned(&PACKED), ScalarType::U32)?;
+                    let names = owned(&PACKED);
+                    let records = Records::read(body, element, &names, ScalarType::U32)?;
                     vertices = Some((records, element.count));
-                    body = rest;
                 }
                 "sh" => {
                     let names: Vec<String> = (0..element.properties.len())
@@ -182,11 +180,10 @@ impl<'a> Compressed<'a> {
                             names.len()
                         )));
                     }
-                    let (records, rest) = Records::new(body, element, &names, ScalarType::U8)?;
+                    let records = Records::read(body, element, &names, ScalarType::U8)?;
                     sh = Some((records, element.count));
-                    body = rest;
                 }
-                _ => body = skip_element(body, element, header.format)?,
+                _ => skip_element(body, element, header.format)?,
             }
         }
         let missing = |name| PlyError::BadHeader(format!("compressed PLY without `{name}`"));

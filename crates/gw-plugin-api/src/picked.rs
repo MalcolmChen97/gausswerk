@@ -6,6 +6,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use gw_plugin_headless::ReadSeek;
+
 /// Lists and opens what the user picked, for [`PickedFiles`]: on the web the
 /// app's, over what the browser hands it. The paths it gets are checked and
 /// tidied: names joined by `/`, or empty for the top.
@@ -17,12 +19,6 @@ pub trait FileSource: Send + Sync {
     /// The file at `path`, and its size in bytes.
     fn open(&self, path: &str) -> Result<(Box<dyn ReadSeek>, u64), String>;
 }
-
-/// What a picked file is read from. (A trait object can have one trait
-/// besides marker traits such as `Send`, so this one stands for the three.)
-pub trait ReadSeek: Read + Seek + Send {}
-
-impl<T: Read + Seek + Send> ReadSeek for T {}
 
 /// What the user picked in a dialog ([`crate::Answer::Picked`]): a folder
 /// with all that's under it, or files. Clones are the same pick, which can go

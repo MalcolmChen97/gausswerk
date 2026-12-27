@@ -7,14 +7,13 @@
 //! given file is decided on these traits' methods alone
 //! ([`crate::FileFormats`]).
 
-use std::path::Path;
 use std::sync::Arc;
 
 use glam::Vec3;
 use gw_core::mesh::{MeshFile, MeshScene};
 use gw_core::{Document, SplatCloud, UpAxis};
 
-use crate::ViewSettings;
+use crate::{SourceFile, ViewSettings};
 
 /// A splat file as read. Build it with [`SplatFile::new`], adding what
 /// else the file says with the struct update syntax,
@@ -54,17 +53,13 @@ pub trait SplatFormat: Send + Sync {
         self.extensions().first().copied().unwrap_or_default()
     }
 
-    /// Whether `data` (a whole file) is in this format by its content, for
-    /// files whose extension doesn't say (or lies). Formats without a
-    /// header to tell leave it `false` and go by extension.
-    fn sniff(&self, _data: &[u8]) -> bool {
+    /// Whether `file` is in this format by its content, for files whose
+    /// extension doesn't say (or lies): by its first bytes, mostly
+    /// ([`SourceFile::starts_with`]). Every file opened is asked about, so
+    /// don't read all of it. Formats without a header to tell leave it `false`
+    /// and go by extension.
+    fn sniff(&self, _file: &SourceFile) -> bool {
         false
-    }
-
-    /// [`Self::sniff`] with `data` shared rather than lent, which is what
-    /// the app calls; see [`Self::read_from`].
-    fn sniff_shared(&self, data: &Arc<Vec<u8>>) -> bool {
-        self.sniff(data)
     }
 
     fn can_read(&self) -> bool {
@@ -83,29 +78,17 @@ pub trait SplatFormat: Send + Sync {
         false
     }
 
-    /// Reads a file; `resolve` fetches the files it refers to (the pictures
-    /// beside a `meta.json`), for a format that's more than one file. Only
-    /// called if [`Self::can_read`].
-    fn read(&self, _data: &[u8], _resolve: Resolver<'_>) -> Result<SplatFile, String> {
+    /// Reads `file`, a part at a time ([`SourceFile::open`]) or whole
+    /// ([`SourceFile::bytes`]); `resolve` fetches the files it refers to (the
+    /// pictures beside a `meta.json`), for a format that's more than one file.
+    /// Only called if [`Self::can_read`].
+    ///
+    /// Sandboxed plugins' formats fetch those files themselves, from the
+    /// file's folder ([`SourceFile::path`]) and the folders under it only,
+    /// rather than through `resolve`, which looks further: an OBJ's textures
+    /// may be in `../textures`.
+    fn read(&self, _file: &SourceFile, _resolve: Resolver<'_>) -> Result<SplatFile, String> {
         Err(format!("{} files can't be read", self.name()))
-    }
-
-    /// [`Self::read`] for the file at `path` (`None` on the web, or for
-    /// data that isn't a file's), shared rather than lent, which is what
-    /// the app calls. Most formats keep this default, which leaves `path`
-    /// aside. One that reads on another thread, which may go on after its
-    /// caller stops waiting (a sandboxed plugin's, on the web), keeps the file alive for that thread. Sandboxed plugins'
-    /// formats fetch the files a file refers to themselves, from its folder
-    /// (and the folders under it) only, rather than through `resolve`, which
-    /// looks further: an OBJ's textures may be in `../textures`.
-    fn read_from(
-        &self,
-        path: Option<&Path>,
-        data: Arc<Vec<u8>>,
-        resolve: Resolver<'_>,
-    ) -> Result<SplatFile, String> {
-        let _ = path;
-        self.read(&data, resolve)
     }
 
     /// Writes `cloud` (everything visible, in world space). `antialiased`:
@@ -121,7 +104,9 @@ pub trait SplatFormat: Send + Sync {
     }
 
     /// [`Self::write`] with `cloud` shared rather than lent, which is what
-    /// the app calls; see [`Self::read_from`].
+    /// the app calls. Most formats keep this default. One that writes on
+    /// another thread, which may go on after its caller stops waiting (a
+    /// sandboxed plugin's, on the web), keeps the cloud alive for that thread.
     fn write_shared(
         &self,
         cloud: Arc<SplatCloud>,
@@ -148,18 +133,12 @@ pub trait MeshFormat: Send + Sync {
     /// the first.
     fn extensions(&self) -> &[&str];
 
-    /// Whether `data` (a whole file) is in this format by its content; see
+    /// Whether `file` is in this format by its content; see
     /// [`SplatFormat::sniff`]. Splat formats' extensions are tried before
     /// mesh formats', so a mesh format sharing one (like PLY) is only
     /// chosen by content.
-    fn sniff(&self, _data: &[u8]) -> bool {
+    fn sniff(&self, _file: &SourceFile) -> bool {
         false
-    }
-
-    /// [`Self::sniff`] with `data` shared rather than lent, which is what
-    /// the app calls; see [`SplatFormat::read_from`].
-    fn sniff_shared(&self, data: &Arc<Vec<u8>>) -> bool {
-        self.sniff(data)
     }
 
     fn can_read(&self) -> bool {
@@ -178,25 +157,12 @@ pub trait MeshFormat: Send + Sync {
         true
     }
 
-    /// Reads a file; `resolve` fetches the files it refers to. Only called
-    /// if [`Self::can_read`]. A format whose files hold only meshes returns
+    /// Reads `file`, as [`SplatFormat::read`] does. A format whose files hold only meshes returns
     /// [`MeshFile::new`]. What isn't found or can't be read, but the meshes
     /// can go without, goes in [`MeshFile::left_out`], which the app warns
     /// with, rather than failing.
-    fn read(&self, _data: &[u8], _resolve: Resolver<'_>) -> Result<MeshFile, String> {
+    fn read(&self, _file: &SourceFile, _resolve: Resolver<'_>) -> Result<MeshFile, String> {
         Err(format!("{} files can't be read", self.name()))
-    }
-
-    /// [`Self::read`] for the file at `path`, shared rather than lent, which
-    /// is what the app calls; see [`SplatFormat::read_from`].
-    fn read_from(
-        &self,
-        path: Option<&Path>,
-        data: Arc<Vec<u8>>,
-        resolve: Resolver<'_>,
-    ) -> Result<MeshFile, String> {
-        let _ = path;
-        self.read(&data, resolve)
     }
 
     /// Writes `scene`: the visible mesh layers, a root node each holding
@@ -301,10 +267,10 @@ pub trait ProjectFormat: Send + Sync {
     /// the first.
     fn extensions(&self) -> &[&str];
 
-    /// Whether `data` (a whole file) is in this format by its content; see
+    /// Whether `file` is in this format by its content; see
     /// [`SplatFormat::sniff`]. Project formats are asked first, so be sure:
     /// a zip, say, is only yours if it holds your manifest.
-    fn sniff(&self, _data: &[u8]) -> bool {
+    fn sniff(&self, _file: &SourceFile) -> bool {
         false
     }
 
@@ -316,9 +282,8 @@ pub trait ProjectFormat: Send + Sync {
         false
     }
 
-    /// Reads a file; `resolve` fetches the files it refers to. Only called
-    /// if [`Self::can_read`].
-    fn read(&self, _data: &[u8], _resolve: Resolver<'_>) -> Result<Scene, String> {
+    /// Reads `file`, as [`SplatFormat::read`] does.
+    fn read(&self, _file: &SourceFile, _resolve: Resolver<'_>) -> Result<Scene, String> {
         Err(format!("{} files can't be read", self.name()))
     }
 

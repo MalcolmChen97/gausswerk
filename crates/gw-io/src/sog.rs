@@ -23,7 +23,7 @@
 //! Values are stored in PLY axes, as in the PLY the file was made from.
 //! Spec: <https://developer.playcanvas.com/user-manual/gaussian-splatting/formats/sog/>.
 
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek};
 
 use gw_core::SplatCloud;
 use gw_core::encoding::logit;
@@ -128,9 +128,8 @@ struct ShNV1 {
 }
 
 /// Whether `data` is a SOG file: a zip with a `meta.json`.
-pub fn is_sog(data: &[u8]) -> bool {
-    data.starts_with(b"PK\x03\x04")
-        && ZipArchive::new(Cursor::new(data)).is_ok_and(|zip| zip.index_for_name(META).is_some())
+pub fn is_sog(file: impl Read + Seek) -> bool {
+    crate::is_zip_with(file, META)
 }
 
 /// An image decoded to RGBA.
@@ -159,7 +158,7 @@ impl Archive<'_> {
             .zip
             .by_name(name)
             .map_err(|e| IoError::Invalid(format!("SOG file {name}: {e}")))?;
-        let mut bytes = Vec::with_capacity(crate::zip_entry_capacity(file.size(), self.len));
+        let mut bytes = Vec::with_capacity(crate::zip_entry_capacity(file.size(), self.len as u64));
         file.read_to_end(&mut bytes)?;
         Ok(bytes)
     }
@@ -500,7 +499,7 @@ mod tests {
             ("cen.webp", centroids),
             ("lab.webp", labels),
         ]);
-        assert!(is_sog(&data));
+        assert!(is_sog(std::io::Cursor::new(&data)));
         let (cloud, antialiased) = read_sog(&data).unwrap();
         assert!(antialiased);
         let e = std::f32::consts::E;
@@ -583,7 +582,7 @@ mod tests {
         let cloud = test_cloud(3000, 45);
         let mut bytes = Vec::new();
         write_sog(&cloud, true, &mut bytes).unwrap();
-        assert!(is_sog(&bytes));
+        assert!(is_sog(std::io::Cursor::new(&bytes)));
         let (back, antialiased) = read_sog(&bytes).unwrap();
         assert!(antialiased);
         assert_eq!((back.len(), back.sh_rest_count()), (cloud.len(), 45));

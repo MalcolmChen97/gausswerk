@@ -13,7 +13,9 @@
 
 use std::collections::BTreeMap;
 
-use gw_plugin_api::{AppliesTo, PanelKind, Role, Section, SectionGroup, SharedOptions, egui};
+use gw_plugin_api::{
+    AppliesTo, PanelKind, Role, Section, SectionGroup, SharedOptions, SourceFile, egui,
+};
 
 use crate::bindings::gausswerk::plugin::registry::{Host, HostPanel, HostRegistrar, HostTool};
 use crate::engine::{self, HostResult, Resource, format_err};
@@ -123,10 +125,10 @@ pub(crate) struct FormatSpec {
 }
 
 impl FormatSpec {
-    /// Whether `data` is in this format, as far as its first bytes say;
+    /// Whether `file` is in this format, as far as its first bytes say;
     /// `None` if that's the plugin's to say.
-    pub(crate) fn by_magic(&self, data: &[u8]) -> Option<bool> {
-        if !data.starts_with(&self.magic) {
+    pub(crate) fn by_magic(&self, file: &SourceFile) -> Option<bool> {
+        if !file.starts_with(&self.magic) {
             return Some(false);
         }
         (!self.sniffed).then_some(!self.magic.is_empty())

@@ -254,10 +254,9 @@ the blending of the fragments in front, at low ones taking in the triangles.
   - Work the UI thread still waits for, though on every core now: the walk source
     (`CollisionSource::new` reads the document; a `Snapshot` can go to a worker), applying and undoing big commands, `sync_gpu`.
   - Time the UI pool's gain on a big scene (not measured yet).
-- Memory: a file is held whole while it's read, and wasm memory never shrinks, so the tab keeps
-  its size for good, out of the 4 GB there are. Reading projects and PLYs through `Read + Seek`
-  (`ProjectFormat::read`, `gw_io`'s `read_project` and `SplatPly`) rather than from bytes would
-  spare it.
+- Memory: wasm memory never shrinks, so the tab keeps its largest size for good, out of the 4 GB there
+  are. PLYs and projects are read a part at a time (`SourceFile::open`); the other formats' files are
+  held whole while they're read.
 - Opening a big scene still ends in two long frames, of about a quarter of a second each: in the
   app, counting states, the Layers panel's first frame and the environment's upload; then the
   browser's GPU process, taking in the scene's new buffers and textures.

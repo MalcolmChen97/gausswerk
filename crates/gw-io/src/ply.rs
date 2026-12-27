@@ -1,18 +1,27 @@
 //! Reader for 3D Gaussian Splatting PLY files, as written by the original 3DGS
 //! training code and most tools derived from it.
 //!
-//! The reader works on an in-memory byte slice so the same code runs natively
-//! and in the browser (where files arrive as bytes, not paths). PLY meshes
-//! are read in `mesh.rs`.
+//! The reader takes any `BufRead`: a file that stays on the disk (or with the
+//! browser) while its splats are read, a zip's entry, or bytes in memory. PLY
+//! meshes are read in `mesh.rs`.
 
 use std::fmt;
+use std::io::{BufRead, Read, Seek};
 
 use gw_core::{SplatCloud, convert_sh_rest};
 
 mod compressed;
 mod mesh;
 pub use self::compressed::write_compressed_ply;
-pub use self::mesh::{is_mesh_ply, read_mesh_ply};
+pub use self::mesh::read_mesh_ply;
+
+/// How many bytes of splats are read at once: on the web each read of a file
+/// is a request to the browser.
+const PIECE: usize = 4 << 20;
+
+/// A longer header is taken for a file that isn't a PLY, rather than read on
+/// for its end.
+const MAX_HEADER: u64 = 1 << 20;
 
 #[derive(Debug)]
 pub enum PlyError {
@@ -22,6 +31,7 @@ pub enum PlyError {
     MissingProperty(&'static str),
     UnexpectedEof,
     BadAsciiValue(String),
+    Io(std::io::Error),
 }
 
 impl fmt::Display for PlyError {
@@ -38,11 +48,21 @@ impl fmt::Display for PlyError {
             }
             PlyError::UnexpectedEof => write!(f, "PLY file is truncated"),
             PlyError::BadAsciiValue(v) => write!(f, "invalid number in ASCII PLY: {v:?}"),
+            PlyError::Io(e) => write!(f, "{e}"),
         }
     }
 }
 
 impl std::error::Error for PlyError {}
+
+impl From<std::io::Error> for PlyError {
+    fn from(e: std::io::Error) -> Self {
+        match e.kind() {
+            std::io::ErrorKind::UnexpectedEof => Self::UnexpectedEof,
+            _ => Self::Io(e),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Format {
@@ -161,28 +181,39 @@ struct Header {
     elements: Vec<Element>,
     /// `comment` lines, without the keyword.
     comments: Vec<String>,
-    /// Byte offset where the body starts.
-    body_offset: usize,
 }
 
-fn parse_header(data: &[u8]) -> Result<Header, PlyError> {
-    if !data.starts_with(b"ply") {
-        return Err(PlyError::NotPly);
+/// The header's lines, `end_header` too: `data` is then at the body.
+fn header_text(data: &mut impl BufRead) -> Result<String, PlyError> {
+    let mut magic = [0; 3];
+    match data.read_exact(&mut magic) {
+        Err(e) if e.kind() != std::io::ErrorKind::UnexpectedEof => return Err(e.into()),
+        Ok(()) if magic == *b"ply" => {}
+        _ => return Err(PlyError::NotPly),
     }
-    const END: &[u8] = b"end_header";
-    let end = data
-        .windows(END.len())
-        .position(|w| w == END)
-        .ok_or_else(|| PlyError::BadHeader("no `end_header`".into()))?;
-    // The body starts after the newline that ends the `end_header` line.
-    let newline = data[end..]
-        .iter()
-        .position(|&b| b == b'\n')
-        .ok_or(PlyError::UnexpectedEof)?;
-    let body_offset = end + newline + 1;
+    let mut text = magic.to_vec();
+    // `by_ref`: `take` would consume `data`, which is read on after this.
+    let mut lines = data.by_ref().take(MAX_HEADER);
+    loop {
+        let line = text.len();
+        if lines.read_until(b'\n', &mut text)? == 0 {
+            return Err(PlyError::BadHeader("no `end_header`".into()));
+        }
+        if text[line..].trim_ascii() == b"end_header" {
+            break;
+        }
+    }
+    if !text.ends_with(b"\n") {
+        return Err(PlyError::UnexpectedEof);
+    }
+    String::from_utf8(text).map_err(|_| PlyError::BadHeader("header is not valid UTF-8".into()))
+}
 
-    let text = std::str::from_utf8(&data[..end])
-        .map_err(|_| PlyError::BadHeader("header is not valid UTF-8".into()))?;
+/// Reads the header of `data`, a file of `size` bytes, leaving `data` at the
+/// body.
+fn parse_header(data: &mut impl BufRead, size: u64) -> Result<Header, PlyError> {
+    let text = header_text(data)?;
+    let body_size = size.saturating_sub(text.len() as u64);
 
     let mut format = None;
     let mut elements: Vec<Element> = Vec::new();
@@ -247,7 +278,7 @@ fn parse_header(data: &[u8]) -> Result<Header, PlyError> {
     // are before anyone reserves room for them. A row takes at least its
     // scalars (a list at least its count), in ASCII a digit and a space or
     // newline per property.
-    let mut least = 0usize;
+    let mut least = 0u64;
     for e in &elements {
         let row: usize = e
             .properties
@@ -258,9 +289,9 @@ fn parse_header(data: &[u8]) -> Result<Header, PlyError> {
                 (_, Property::List { count_ty, .. }) => count_ty.size(),
             })
             .sum();
-        least = least.saturating_add(e.count.saturating_mul(row));
+        least = least.saturating_add((e.count as u64).saturating_mul(row as u64));
         // The last line may lack its newline. Too few bytes: cut short.
-        if least.saturating_sub(1) > data.len() - body_offset {
+        if least.saturating_sub(1) > body_size {
             return Err(PlyError::UnexpectedEof);
         }
     }
@@ -269,7 +300,6 @@ fn parse_header(data: &[u8]) -> Result<Header, PlyError> {
         format,
         elements,
         comments,
-        body_offset,
     })
 }
 
@@ -342,23 +372,24 @@ pub fn read_splat_ply_extras(
 /// A 3DGS PLY file, or PlayCanvas's compressed PLY ([`compressed`]), whose
 /// header has been read, so its size and layout are known before its splats
 /// are: several files can be read into one cloud allocated for all of them
-/// ([`SplatPly::read_into`]).
-pub struct SplatPly<'a> {
-    layout: Layout<'a>,
+/// ([`SplatPly::read_into`]). A 3DGS PLY's splats are read from `R` a piece
+/// at a time; a compressed one, a quarter of the size, is held whole.
+pub struct SplatPly<R> {
+    layout: Layout<R>,
     /// The header says the splats were trained with anti-aliasing.
     mip_comment: bool,
 }
 
 /// How a file stores its splats.
-enum Layout<'a> {
-    Plain(Plain<'a>),
-    Compressed(compressed::Compressed<'a>),
+enum Layout<R> {
+    Plain(Plain<R>),
+    Compressed(compressed::Compressed),
 }
 
 /// A 3DGS PLY's vertex element: a value per property.
-struct Plain<'a> {
-    /// The vertex records and whatever follows them.
-    body: &'a [u8],
+struct Plain<R> {
+    /// At the vertex records.
+    body: R,
     format: Format,
     count: usize,
     names: Vec<String>,
@@ -366,14 +397,21 @@ struct Plain<'a> {
     columns: Columns,
 }
 
-impl<'a> SplatPly<'a> {
-    /// Reads the header of `data`.
+impl<'a> SplatPly<&'a [u8]> {
+    /// Reads the header of a file in memory.
     pub fn parse(data: &'a [u8]) -> Result<Self, PlyError> {
-        let header = parse_header(data)?;
+        Self::from_reader(data, data.len() as u64)
+    }
+}
+
+impl<R: BufRead> SplatPly<R> {
+    /// Reads the header of `data`, a file of `size` bytes.
+    pub fn from_reader(mut data: R, size: u64) -> Result<Self, PlyError> {
+        let header = parse_header(&mut data, size)?;
         let mip_comment = header.comments.iter().any(|c| is_mip_comment(c));
         if header.elements.iter().any(compressed::is_packed_vertex) {
             return Ok(Self {
-                layout: Layout::Compressed(compressed::Compressed::parse(data, &header)?),
+                layout: Layout::Compressed(compressed::Compressed::read(&mut data, &header)?),
                 mip_comment,
             });
         }
@@ -402,15 +440,14 @@ impl<'a> SplatPly<'a> {
         }
         let columns = Columns::find(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
 
-        let mut body = &data[header.body_offset..];
         // Skip elements stored before `vertex` (rare in practice).
         for element in &header.elements[..vertex_index] {
-            body = skip_element(body, element, header.format)?;
+            skip_element(&mut data, element, header.format)?;
         }
 
         Ok(Self {
             layout: Layout::Plain(Plain {
-                body,
+                body: data,
                 format: header.format,
                 count: vertex.count,
                 names,
@@ -424,7 +461,7 @@ impl<'a> SplatPly<'a> {
     /// Reads the splats into a cloud of their own, with the per-splat values
     /// of the vertex properties named in `extras` (see
     /// [`SplatPly::read_into`]).
-    pub fn read(&self, extras: &[&str]) -> Result<(SplatCloud, ExtraValues), PlyError> {
+    pub fn read(self, extras: &[&str]) -> Result<(SplatCloud, ExtraValues), PlyError> {
         let mut cloud = SplatCloud::with_capacity(self.len(), self.sh_rest_count());
         if self.has_filter_3d() {
             cloud.filter_3d = Some(Vec::with_capacity(self.len()).into());
@@ -474,11 +511,11 @@ impl<'a> SplatPly<'a> {
     /// [`SplatCloud::append`] does, and returns the per-splat values of the
     /// vertex properties named in `extras` (`None` for those the file lacks).
     pub fn read_into(
-        &self,
+        self,
         cloud: &mut SplatCloud,
         extras: &[&str],
     ) -> Result<ExtraValues, PlyError> {
-        match &self.layout {
+        match self.layout {
             Layout::Plain(plain) => plain.read_into(cloud, extras),
             Layout::Compressed(compressed) => {
                 compressed.read_into(cloud);
@@ -488,9 +525,9 @@ impl<'a> SplatPly<'a> {
     }
 }
 
-impl Plain<'_> {
+impl<R: BufRead> Plain<R> {
     /// [`SplatPly::read_into`].
-    fn read_into(&self, cloud: &mut SplatCloud, extras: &[&str]) -> Result<ExtraValues, PlyError> {
+    fn read_into(self, cloud: &mut SplatCloud, extras: &[&str]) -> Result<ExtraValues, PlyError> {
         let count = self.count;
         let extra_columns: Vec<Option<usize>> = extras
             .iter()
@@ -505,7 +542,7 @@ impl Plain<'_> {
             cloud.filter_3d = Some(vec![0.0; cloud.len()].into());
         }
         let columns = &self.columns;
-        let mut push = |cloud: &mut SplatCloud, row: &[f32]| {
+        let push = |row: &[f32]| {
             push_row(cloud, columns, row);
             for (values, col) in extra_values.iter_mut().zip(&extra_columns) {
                 if let (Some(values), Some(col)) = (values, col) {
@@ -514,53 +551,91 @@ impl Plain<'_> {
             }
         };
 
-        let mut row = vec![0f32; self.names.len()];
         match self.format {
-            Format::Ascii => {
-                let text = std::str::from_utf8(self.body)
-                    .map_err(|_| PlyError::BadHeader("ASCII body is not valid UTF-8".into()))?;
-                let mut tokens = text.split_ascii_whitespace();
-                for _ in 0..count {
-                    for value in row.iter_mut() {
-                        let tok = tokens.next().ok_or(PlyError::UnexpectedEof)?;
-                        *value = tok
-                            .parse()
-                            .map_err(|_| PlyError::BadAsciiValue(tok.to_owned()))?;
-                    }
-                    push(cloud, &row);
-                }
+            Format::Ascii => each_ascii_row(self.body, self.types.len(), count, push)?,
+            format => {
+                let big_endian = format == Format::BinaryBigEndian;
+                each_binary_row(self.body, &self.types, big_endian, count, push)?;
             }
-            Format::BinaryLittleEndian | Format::BinaryBigEndian => {
-                let big_endian = self.format == Format::BinaryBigEndian;
-                let types = &self.types;
-                let stride: usize = types.iter().map(|t| t.size()).sum();
-                let needed = stride.checked_mul(count).ok_or(PlyError::UnexpectedEof)?;
-                if self.body.len() < needed {
-                    return Err(PlyError::UnexpectedEof);
-                }
-                let all_le_f32 = !big_endian && types.iter().all(|t| *t == ScalarType::F32);
-                for record in self.body[..needed].chunks_exact(stride) {
-                    if all_le_f32 {
-                        // Fast path: the common case of all-float little-endian files.
-                        let (floats, _) = record.as_chunks::<4>();
-                        for (value, bytes) in row.iter_mut().zip(floats) {
-                            *value = f32::from_le_bytes(*bytes);
-                        }
-                    } else {
-                        let mut offset = 0;
-                        for (value, ty) in row.iter_mut().zip(types) {
-                            let size = ty.size();
-                            *value = ty.read(&record[offset..offset + size], big_endian);
-                            offset += size;
-                        }
-                    }
-                    push(cloud, &row);
+        }
+        Ok(extra_values)
+    }
+}
+
+/// Reads `count` rows of `values` numbers each from `body`, handing each to
+/// `push`.
+fn each_ascii_row(
+    mut body: impl BufRead,
+    values: usize,
+    count: usize,
+    mut push: impl FnMut(&[f32]),
+) -> Result<(), PlyError> {
+    // Rows are told apart by their number of values alone: a line may hold
+    // several, or part of one.
+    let mut row = Vec::with_capacity(values);
+    let mut line = Vec::new();
+    let mut read = 0;
+    while read < count {
+        line.clear();
+        if body.read_until(b'\n', &mut line)? == 0 {
+            return Err(PlyError::UnexpectedEof);
+        }
+        let text = std::str::from_utf8(&line)
+            .map_err(|_| PlyError::BadHeader("ASCII body is not valid UTF-8".into()))?;
+        for tok in text.split_ascii_whitespace() {
+            let value = tok.parse();
+            row.push(value.map_err(|_| PlyError::BadAsciiValue(tok.to_owned()))?);
+            if row.len() == values {
+                push(&row);
+                row.clear();
+                read += 1;
+                if read == count {
+                    break;
                 }
             }
         }
-
-        Ok(extra_values)
     }
+    Ok(())
+}
+
+/// Reads `count` binary rows from `body`, a value of each of `types` in each,
+/// handing each to `push`.
+fn each_binary_row(
+    mut body: impl Read,
+    types: &[ScalarType],
+    big_endian: bool,
+    count: usize,
+    mut push: impl FnMut(&[f32]),
+) -> Result<(), PlyError> {
+    let stride: usize = types.iter().map(|t| t.size()).sum();
+    let all_le_f32 = !big_endian && types.iter().all(|t| *t == ScalarType::F32);
+    let mut row = vec![0f32; types.len()];
+    let at_once = (PIECE / stride).max(1).min(count);
+    let mut piece = vec![0; at_once * stride];
+    let mut left = count;
+    while left > 0 {
+        let records = &mut piece[..at_once.min(left) * stride];
+        body.read_exact(records)?;
+        for record in records.chunks_exact(stride) {
+            if all_le_f32 {
+                // Fast path: the common case of all-float little-endian files.
+                let (floats, _) = record.as_chunks::<4>();
+                for (value, bytes) in row.iter_mut().zip(floats) {
+                    *value = f32::from_le_bytes(*bytes);
+                }
+            } else {
+                let mut offset = 0;
+                for (value, ty) in row.iter_mut().zip(types) {
+                    let size = ty.size();
+                    *value = ty.read(&record[offset..offset + size], big_endian);
+                    offset += size;
+                }
+            }
+            push(&row);
+        }
+        left -= records.len() / stride;
+    }
+    Ok(())
 }
 
 fn push_row(cloud: &mut SplatCloud, c: &Columns, row: &[f32]) {
@@ -595,65 +670,94 @@ fn push_row(cloud: &mut SplatCloud, c: &Columns, row: &[f32]) {
     }
 }
 
-/// Returns `body` advanced past every record of `element`.
-fn skip_element<'a>(
-    body: &'a [u8],
+/// Reads `body` past every record of `element`.
+fn skip_element(
+    body: &mut impl BufRead,
     element: &Element,
     format: Format,
-) -> Result<&'a [u8], PlyError> {
+) -> Result<(), PlyError> {
     if format == Format::Ascii {
         // ASCII PLY has one record per line.
-        let mut rest = body;
+        let mut line = Vec::new();
         for _ in 0..element.count {
-            let nl = rest
-                .iter()
-                .position(|&b| b == b'\n')
-                .ok_or(PlyError::UnexpectedEof)?;
-            rest = &rest[nl + 1..];
+            line.clear();
+            body.read_until(b'\n', &mut line)?;
+            if !line.ends_with(b"\n") {
+                return Err(PlyError::UnexpectedEof);
+            }
         }
-        return Ok(rest);
+        return Ok(());
     }
     let big_endian = format == Format::BinaryBigEndian;
-    let mut offset = 0;
     for _ in 0..element.count {
         for p in &element.properties {
-            match p {
-                Property::Scalar { ty, .. } => offset += ty.size(),
+            let bytes = match p {
+                Property::Scalar { ty, .. } => ty.size() as u64,
                 Property::List {
                     count_ty, item_ty, ..
                 } => {
-                    let bytes = body
-                        .get(offset..offset + count_ty.size())
-                        .ok_or(PlyError::UnexpectedEof)?;
-                    let n = count_ty.read(bytes, big_endian) as usize;
-                    offset += count_ty.size() + n * item_ty.size();
+                    let mut n = [0; 8];
+                    let n = &mut n[..count_ty.size()];
+                    body.read_exact(n)?;
+                    let n = count_ty.read(n, big_endian) as u64;
+                    n.saturating_mul(item_ty.size() as u64)
                 }
-            }
+            };
+            skip(body, bytes)?;
         }
     }
-    body.get(offset..).ok_or(PlyError::UnexpectedEof)
+    Ok(())
 }
 
-/// Whether `data` is a 3DGS splat PLY or a compressed one (rather than a
-/// mesh or point cloud).
-pub fn is_splat_ply(data: &[u8]) -> bool {
-    let Ok(header) = parse_header(data) else {
-        return false;
-    };
-    header.elements.iter().any(|e| {
-        compressed::is_packed_vertex(e)
-            || e.name == "vertex"
-                && ["scale_0", "opacity", "rot_0"].iter().all(|wanted| {
-                    e.properties
-                        .iter()
-                        .any(|p| matches!(p, Property::Scalar { name, .. } if name == wanted))
-                })
-    })
+/// Reads `body` past `bytes` bytes.
+fn skip(body: &mut impl BufRead, mut bytes: u64) -> Result<(), PlyError> {
+    while bytes > 0 {
+        let held = body.fill_buf()?.len();
+        if held == 0 {
+            return Err(PlyError::UnexpectedEof);
+        }
+        let skipped = held.min(usize::try_from(bytes).unwrap_or(usize::MAX));
+        body.consume(skipped);
+        bytes -= skipped as u64;
+    }
+    Ok(())
 }
 
-/// Whether `data` is PlayCanvas's compressed PLY.
-pub fn is_compressed_ply(data: &[u8]) -> bool {
-    parse_header(data).is_ok_and(|h| h.elements.iter().any(compressed::is_packed_vertex))
+/// What a PLY file holds, as its header says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlyKind {
+    /// 3DGS splats.
+    Splats,
+    /// PlayCanvas's compressed splats.
+    CompressedSplats,
+    /// A mesh: it has faces.
+    Mesh,
+    /// Neither: a point cloud, say.
+    Other,
+}
+
+impl PlyKind {
+    /// What `file` holds; `None` if it isn't a PLY, or its header is broken.
+    pub fn of(mut file: impl BufRead + Seek) -> Option<Self> {
+        let size = crate::size_of(&mut file).ok()?;
+        let elements = parse_header(&mut file, size).ok()?.elements;
+        let splats = |e: &Element| {
+            let has = |wanted: &&str| {
+                (e.properties.iter())
+                    .any(|p| matches!(p, Property::Scalar { name, .. } if name == wanted))
+            };
+            e.name == "vertex" && ["scale_0", "opacity", "rot_0"].iter().all(has)
+        };
+        Some(if elements.iter().any(compressed::is_packed_vertex) {
+            Self::CompressedSplats
+        } else if elements.iter().any(splats) {
+            Self::Splats
+        } else if elements.iter().any(|e| e.name == "face" && e.count > 0) {
+            Self::Mesh
+        } else {
+            Self::Other
+        })
+    }
 }
 
 /// Writes a standard binary 3DGS PLY file (the layout the reference trainer
@@ -800,6 +904,24 @@ mod tests {
         check(&read_splat_ply(text.as_bytes()).unwrap());
     }
 
+    /// Splats of more than one [`PIECE`], and none after it, at its ends too.
+    #[test]
+    fn splats_are_read_a_piece_at_a_time() {
+        let per_piece = PIECE / (4 * PROPS.len());
+        for count in [per_piece - 1, per_piece, per_piece + 1, 2 * per_piece] {
+            let mut data = header("binary_little_endian", count).into_bytes();
+            for i in 0..count {
+                for k in 0..PROPS.len() {
+                    data.extend(((i * PROPS.len() + k) as f32).to_le_bytes());
+                }
+            }
+            let cloud = read_splat_ply(&data).unwrap();
+            assert_eq!(cloud.len(), count);
+            let x = |i: usize| (i * PROPS.len()) as f32;
+            assert!((0..count).all(|i| cloud.positions[i][0] == x(i)));
+        }
+    }
+
     #[test]
     fn truncated() {
         let mut data = header("binary_little_endian", 2).into_bytes();
@@ -923,6 +1045,9 @@ element",
             read_splat_ply(data),
             Err(PlyError::MissingProperty(_))
         ));
-        assert!(!is_splat_ply(data) && !is_mesh_ply(data));
+        assert_eq!(
+            PlyKind::of(std::io::Cursor::new(data)),
+            Some(PlyKind::Other)
+        );
     }
 }

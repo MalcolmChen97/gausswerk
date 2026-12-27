@@ -13,7 +13,7 @@
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::Path;
 
-use gw_plugin_api::{FileTarget, PickedFile, PickedFiles};
+use gw_plugin_api::{FileTarget, PickedFile, PickedFiles, SourceFile, SourceReader};
 
 use crate::bindings::gausswerk::plugin::files::{
     Host, HostPickedFiles, HostResolver, HostSaveTarget,
@@ -88,37 +88,36 @@ impl Files {
     }
 }
 
-/// `path`'s file name, as `source.name` gives it; empty without one.
-pub(crate) fn file_name(path: Option<&Path>) -> String {
-    let name = path.and_then(Path::file_name);
-    name.map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+/// A file a plugin reads: a few bytes at a time, if it likes, wherever they are
+/// ([`SourceReader`] holds a part of the file for that).
+#[expect(
+    unreachable_pub,
+    reason = "`Source`, which `bindgen!` re-exports, has it"
+)]
+pub struct Opened {
+    /// Without its folder; empty when the app doesn't say.
+    name: String,
+    file: SourceReader,
 }
-
-/// A picked file the plugin opened, read through a window of it: a plugin
-/// may read a few bytes at a time, and on the web each read of the file is a
-/// request to the browser.
-pub(crate) struct Opened {
-    file: PickedFile,
-    /// Bytes of the file from `at` on.
-    window: Vec<u8>,
-    at: u64,
-}
-
-/// How much is read of a picked file at least, and the most kept of one.
-const WINDOW: u64 = 1 << 20;
 
 impl Opened {
-    fn new(file: PickedFile) -> Self {
+    /// `file`, which the plugin is told is called `name`.
+    pub(crate) fn of(file: &SourceFile, name: &str) -> Result<Self, String> {
+        Ok(Self {
+            name: name.to_owned(),
+            file: file.open()?,
+        })
+    }
+
+    fn picked(file: PickedFile) -> Self {
         Self {
-            file,
-            window: Vec::new(),
-            at: 0,
+            name: file.name().to_owned(),
+            file: SourceReader::new(file.size(), file),
         }
     }
 
     pub(crate) fn name(&self) -> &str {
-        self.file.name()
+        &self.name
     }
 
     pub(crate) fn size(&self) -> u64 {
@@ -129,27 +128,14 @@ impl Opened {
     pub(crate) fn read(&mut self, offset: u64, length: u32) -> Result<Vec<u8>, String> {
         let start = offset.min(self.size());
         let end = start.saturating_add(length.into()).min(self.size());
-        // As large as a window, so there's nothing to gain by one.
-        if end - start >= WINDOW {
-            return self.fetch(start, end);
-        }
-        let held = self.at..self.at + self.window.len() as u64;
-        if start < held.start || end > held.end {
-            let to = start.saturating_add(WINDOW).min(self.size());
-            self.window = self.fetch(start, to)?;
-            self.at = start;
-        }
-        let span = (start - self.at) as usize..(end - self.at) as usize;
-        Ok(self.window[span].to_vec())
-    }
-
-    /// Bytes `start..end` of the file, which has them, in one read (into a
-    /// buffer that grows, it would be many small ones).
-    fn fetch(&mut self, start: u64, end: u64) -> Result<Vec<u8>, String> {
+        // In one read: into a buffer that grows, it would be many small ones.
         let mut bytes = vec![0; (end - start) as usize];
         (self.file.seek(SeekFrom::Start(start)))
             .and_then(|_| self.file.read_exact(&mut bytes))
-            .map_err(|e| format!("{}: {e}", self.file.name()))?;
+            .map_err(|e| match &*self.name {
+                "" => e.to_string(),
+                name => format!("{name}: {e}"),
+            })?;
         Ok(bytes)
     }
 }
@@ -243,7 +229,7 @@ impl HostPickedFiles for State {
             Ok(file) => file,
             Err(why) => return Ok(Err(why)),
         };
-        let opened = self.table.push(Source::Picked(Opened::new(file)))?;
+        let opened = self.table.push(Source::Picked(Opened::picked(file)))?;
         self.open_files += 1;
         Ok(Ok(opened))
     }
@@ -277,15 +263,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_picked_file_is_read_in_any_order_through_its_window() {
+    fn a_picked_file_is_read_in_any_order_and_no_further_than_its_end() {
         let path = std::env::temp_dir().join(format!("gw-window-{}", std::process::id()));
-        let size = 2 * WINDOW as usize + 100;
+        // More than a `SourceReader` holds at once.
+        let window = 1 << 20;
+        let size = 2 * window + 100;
         let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
         std::fs::write(&path, &bytes).unwrap();
         let picked = PickedFiles::of_files([path.clone()]);
-        let mut opened = Opened::new(picked.open(picked.name()).unwrap());
+        let mut opened = Opened::picked(picked.open(picked.name()).unwrap());
         assert_eq!(opened.size(), size as u64);
-        let window = WINDOW as usize;
         for (start, length) in [
             (0, 10),
             (window - 5, 10),

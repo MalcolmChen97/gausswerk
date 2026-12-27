@@ -2,7 +2,7 @@
 //! Text: an `XYZ scene` header, an optional
 //! `camera ex ey ez tx ty tz up` line (eye, target, up axis `+Y`, `-Y`, `+Z`
 //! or `-Z`), then for each layer a `layer <name>` line and its points as
-//! [`XyzFormat`] reads them (`x y z [r g b]`, in world space).
+//! [`crate::XyzFormat`] reads them (`x y z [r g b]`, in world space).
 //!
 //! Once registered with `register_project_format`, it opens like a
 //! `.gwproj` (File → Open and dropped files replace the scene), and File →
@@ -15,9 +15,9 @@ use std::fmt::Write as _;
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::encoding::sh_dc_to_rgb;
 use gw_plugin_api::gw_core::{Document, Layer, LayerContent, SplatState, UpAxis};
-use gw_plugin_api::{ProjectFormat, Resolver, Scene, SceneCamera, SplatFormat, WriteSeek};
+use gw_plugin_api::{ProjectFormat, Resolver, Scene, SceneCamera, SourceFile, WriteSeek};
 
-use crate::XyzFormat;
+use crate::xyz_format::read_points;
 
 const HEADER: &str = "XYZ scene";
 
@@ -40,8 +40,8 @@ impl ProjectFormat for XyzSceneFormat {
         &["xyzs"]
     }
 
-    fn sniff(&self, data: &[u8]) -> bool {
-        data.starts_with(HEADER.as_bytes())
+    fn sniff(&self, file: &SourceFile) -> bool {
+        file.starts_with(HEADER.as_bytes())
     }
 
     fn can_read(&self) -> bool {
@@ -53,8 +53,9 @@ impl ProjectFormat for XyzSceneFormat {
     }
 
     /// The points are all in the file, so `_resolve` goes unused.
-    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<Scene, String> {
-        let text = std::str::from_utf8(data).map_err(|_| "not a text file")?;
+    fn read(&self, file: &SourceFile, _resolve: Resolver<'_>) -> Result<Scene, String> {
+        let data = file.bytes()?;
+        let text = std::str::from_utf8(&data).map_err(|_| "not a text file")?;
         let mut lines = text.lines();
         if lines.next().map(str::trim) != Some(HEADER) {
             return Err("no XYZ scene header".into());
@@ -79,10 +80,7 @@ impl ProjectFormat for XyzSceneFormat {
         }
         let mut document: Option<Document> = None;
         for (name, points) in layers {
-            let cloud = XyzFormat
-                .read(points.as_bytes(), resolve)
-                .map_err(|e| format!("layer {name}: {e}"))?
-                .cloud;
+            let cloud = read_points(&points).map_err(|e| format!("layer {name}: {e}"))?;
             let Some(doc) = &mut document else {
                 document = Some(Document::new(cloud, name));
                 continue;
@@ -178,7 +176,8 @@ layer Blue
 ";
 
     fn read(text: &str) -> Result<Scene, String> {
-        XyzSceneFormat.read(text.as_bytes(), &|_| None)
+        let file = SourceFile::from_bytes("a.xyzs", text.as_bytes().to_vec());
+        XyzSceneFormat.read(&file, &|_| None)
     }
 
     fn error(text: &str) -> String {
@@ -199,7 +198,7 @@ layer Blue
 
         let mut written = std::io::Cursor::new(Vec::new());
         XyzSceneFormat.write(&scene, &mut written).unwrap();
-        let written = written.into_inner();
+        let written = SourceFile::from_bytes("b.xyzs", written.into_inner());
         assert!(XyzSceneFormat.sniff(&written));
         let again = XyzSceneFormat.read(&written, &|_| None).unwrap();
         assert_eq!(again.document.layer_of(), doc.layer_of());

@@ -571,7 +571,7 @@ fn real_mesh_with_views() {
     let start = std::time::Instant::now();
     let (mut doc, layer) = if let Some(path) = var("GAUSSWERK_TEST_PROJECT") {
         let data = std::fs::read(&path).unwrap();
-        let project = gw_io::project::read_project(&data).unwrap();
+        let project = gw_io::project::read_project(std::io::Cursor::new(&data)).unwrap();
         let mut doc = project.document;
         let name = var("GAUSSWERK_TEST_LAYER").unwrap_or_else(|| "house".into());
         let layer = doc
@@ -1000,7 +1000,8 @@ fn test_layer_transform() -> Mat4 {
     let Some(path) = var("GAUSSWERK_TEST_PROJECT") else {
         return Mat4::IDENTITY;
     };
-    let project = gw_io::project::read_project(&std::fs::read(&path).unwrap()).unwrap();
+    let project =
+        gw_io::project::read_project(std::io::Cursor::new(std::fs::read(&path).unwrap())).unwrap();
     let layer = var("GAUSSWERK_TEST_LAYER").unwrap_or_else(|| "house".into());
     project
         .document

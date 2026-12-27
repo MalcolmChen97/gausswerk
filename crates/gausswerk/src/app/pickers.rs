@@ -2,11 +2,8 @@
 //! ([`gw_plugin_api::Request::OpenFiles`] and its kin), and where to save one.
 //!
 //! On the web a dialog is an `<input type="file">` of the app's own, as rfd
-//! has none for folders there. It hands over files the browser reads when
-//! asked, which are JavaScript objects of the page's thread, while plugins
-//! read in jobs on other threads. So the page makes each file a URL, a string
-//! any thread can hold, and a worker asks the browser for a range of it at a
-//! time, waiting for the answer (which only a worker may do).
+//! has none for folders there. Plugins read the files it hands over in jobs, on
+//! workers (`web_files`).
 
 #[cfg(target_arch = "wasm32")]
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -205,15 +202,14 @@ fn list<'a>(
 #[cfg(target_arch = "wasm32")]
 mod web {
     use std::collections::BTreeMap;
-    use std::io::{Error, Read, Seek, SeekFrom};
-    use std::sync::Arc;
 
     use eframe::wasm_bindgen::{JsCast as _, JsValue};
     use gw_plugin_api::{FileSource, PickedFiles, ReadSeek};
     use wasm_bindgen_futures::{JsFuture, spawn_local};
-    use web_sys::{HtmlInputElement, Url, XmlHttpRequest, XmlHttpRequestResponseType};
+    use web_sys::HtmlInputElement;
 
     use super::FileFilter;
+    use crate::web_files::WebFile;
 
     pub(super) enum Dialog<'a> {
         Files(&'a FileFilter),
@@ -286,43 +282,17 @@ mod web {
                 None => (file.name(), file.name()),
             };
             name.get_or_insert(top);
-            match Url::create_object_url_with_blob(&file) {
-                Ok(url) => {
-                    let size = file.size() as u64;
-                    files.insert(path, Entry { url, size });
-                }
-                Err(e) => log::error!("{path}: {e:?}"),
-            }
+            files.insert(path, WebFile::new(file));
         }
-        PickedFiles::new(name.unwrap_or_default(), Source(Arc::new(Files(files))))
+        PickedFiles::new(name.unwrap_or_default(), Source(files))
     }
 
-    struct Entry {
-        url: String,
-        size: u64,
-    }
-
-    /// The picked files by path. Their URLs hold them until revoked.
-    struct Files(BTreeMap<String, Entry>);
-
-    impl Drop for Files {
-        fn drop(&mut self) {
-            let files = std::mem::take(&mut self.0);
-            // Only the page that made them can.
-            gw_threads::on_page(move || {
-                for file in files.values() {
-                    let _ = Url::revoke_object_url(&file.url);
-                }
-            });
-        }
-    }
-
-    /// The files, which those opened hold on to as well.
-    struct Source(Arc<Files>);
+    /// The picked files by path.
+    struct Source(BTreeMap<String, WebFile>);
 
     impl Source {
         fn list(&self, folder: &str, files: bool) -> Result<Vec<String>, String> {
-            super::list(self.0.0.keys().map(String::as_str), folder, files)
+            super::list(self.0.keys().map(String::as_str), folder, files)
         }
     }
 
@@ -336,67 +306,8 @@ mod web {
         }
 
         fn open(&self, path: &str) -> Result<(Box<dyn ReadSeek>, u64), String> {
-            if gw_threads::is_page() {
-                return Err("read it in a job, as the page can't wait for it".into());
-            }
-            let file = self.0.0.get(path).ok_or("not found")?;
-            let reader = Reader {
-                url: file.url.clone(),
-                size: file.size,
-                at: 0,
-                _files: Arc::clone(&self.0),
-            };
-            Ok((Box::new(reader), file.size))
-        }
-    }
-
-    struct Reader {
-        url: String,
-        size: u64,
-        at: u64,
-        _files: Arc<Files>,
-    }
-
-    impl Read for Reader {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            let end = self.size.min(self.at.saturating_add(buf.len() as u64));
-            if end <= self.at {
-                return Ok(0);
-            }
-            let bytes = range(&self.url, self.at, end).map_err(|e| {
-                log::error!("a picked file: {e:?}");
-                Error::other("it couldn't be read (it may have changed since it was picked)")
-            })?;
-            let read = buf.len().min(bytes.length() as usize);
-            bytes.subarray(0, read as u32).copy_to(&mut buf[..read]);
-            self.at += read as u64;
-            Ok(read)
-        }
-    }
-
-    impl Seek for Reader {
-        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
-            let at = match to {
-                SeekFrom::Start(at) => Some(at),
-                SeekFrom::End(by) => self.size.checked_add_signed(by),
-                SeekFrom::Current(by) => self.at.checked_add_signed(by),
-            };
-            self.at = at.ok_or_else(|| Error::other("a seek to before the file's start"))?;
-            Ok(self.at)
-        }
-    }
-
-    /// Bytes `start..end` of the file at `url`, waited for. (Asking for the
-    /// file as a `Blob` to slice makes Chrome copy all of it first.)
-    fn range(url: &str, start: u64, end: u64) -> Result<js_sys::Uint8Array, JsValue> {
-        let request = XmlHttpRequest::new()?;
-        request.open_with_async("GET", url, false)?;
-        request.set_response_type(XmlHttpRequestResponseType::Arraybuffer);
-        request.set_request_header("Range", &format!("bytes={start}-{}", end - 1))?;
-        request.send()?;
-        match request.status()? {
-            206 => Ok(js_sys::Uint8Array::new(&request.response()?)),
-            status => Err(format!("status {status}").into()),
+            let file = self.0.get(path).ok_or("not found")?;
+            Ok((file.open().map_err(|e| e.to_string())?, file.size))
         }
     }
 }

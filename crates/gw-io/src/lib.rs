@@ -19,20 +19,45 @@ pub mod spz;
 pub mod video;
 
 use std::fmt;
+use std::io::{BufRead, Cursor, Read, Seek, SeekFrom};
 
 use gw_core::SplatCloud;
 use gw_core::mesh::MeshScene;
 
 pub use self::mesh::{Resolver, is_environment, read_environment};
+use self::ply::PlyKind;
 pub use self::ply::{PlyError, read_splat_ply, write_splat_ply};
 
+/// The size of `file`, in bytes, which is left at its start.
+pub(crate) fn size_of(file: &mut impl Seek) -> std::io::Result<u64> {
+    let size = file.seek(SeekFrom::End(0))?;
+    file.rewind()?;
+    Ok(size)
+}
+
+/// The first `length` bytes of `file`, which is left at its start: fewer if
+/// it's shorter.
+pub(crate) fn head(file: &mut (impl Read + Seek), length: u64) -> std::io::Result<Vec<u8>> {
+    let mut head = Vec::new();
+    file.rewind()?;
+    file.by_ref().take(length).read_to_end(&mut head)?;
+    file.rewind()?;
+    Ok(head)
+}
+
+/// Whether `file` is a zip with an entry called `name`.
+pub(crate) fn is_zip_with(mut file: impl Read + Seek, name: &str) -> bool {
+    head(&mut file, 4).is_ok_and(|head| head == b"PK\x03\x04")
+        && zip::ZipArchive::new(file).is_ok_and(|zip| zip.index_for_name(name).is_some())
+}
+
 /// Room to reserve for a zip entry that says it unpacks to `size` bytes,
-/// from an archive of `archive_len`: no more than deflate makes of that
+/// from an archive of `archive_size`: no more than deflate makes of that
 /// many bytes (about 1032 to 1), and at most 256 MB, so a broken or hostile
 /// size doesn't reserve gigabytes up front. A bigger entry still reads; its
 /// buffer grows as it does.
-pub(crate) fn zip_entry_capacity(size: u64, archive_len: usize) -> usize {
-    let most = (archive_len as u64).saturating_mul(1032).min(256 << 20);
+pub(crate) fn zip_entry_capacity(size: u64, archive_size: u64) -> usize {
+    let most = archive_size.saturating_mul(1032).min(256 << 20);
     size.min(most) as usize
 }
 
@@ -156,17 +181,23 @@ impl Format {
         Self::ALL.into_iter().find(|f| f.extension() == ext)
     }
 
-    /// Whether `data` is in this format by its content (`.splat` files have
+    /// Whether `file` is in this format by its content (`.splat` files have
     /// no header to tell).
-    pub fn sniff(self, data: &[u8]) -> bool {
+    pub fn sniff(self, mut file: impl BufRead + Seek) -> bool {
+        let head = head(&mut file, 4).unwrap_or_default();
         match self {
-            Self::Ply => data.starts_with(b"ply") && !ply::is_compressed_ply(data),
-            Self::Spz => spz::is_spz(data),
+            // One whose header is broken too: reading it says how.
+            Self::Ply => {
+                head.starts_with(b"ply") && PlyKind::of(file) != Some(PlyKind::CompressedSplats)
+            }
+            Self::Spz => spz::is_spz(&head),
             Self::Splat => false,
-            Self::Sog => sog::is_sog(data),
-            Self::CompressedPly => data.starts_with(b"ply") && ply::is_compressed_ply(data),
-            Self::Ksplat => ksplat::is_ksplat(data),
-            Self::GltfSplats => mesh::gltf::is_glb(data),
+            Self::Sog => sog::is_sog(file),
+            Self::CompressedPly => {
+                head.starts_with(b"ply") && PlyKind::of(file) == Some(PlyKind::CompressedSplats)
+            }
+            Self::Ksplat => ksplat::is_ksplat(file),
+            Self::GltfSplats => mesh::gltf::is_glb(&head),
         }
     }
 }
@@ -183,7 +214,7 @@ pub struct Imported {
 pub fn read_any(name: &str, data: &[u8]) -> Result<Imported, IoError> {
     let format = Format::ALL
         .into_iter()
-        .find(|f| f.sniff(data))
+        .find(|f| f.sniff(Cursor::new(data)))
         .or_else(|| Format::from_name(name))
         .ok_or_else(|| {
             IoError::Unsupported(format!(
@@ -196,16 +227,20 @@ pub fn read_any(name: &str, data: &[u8]) -> Result<Imported, IoError> {
     read_format(format, data)
 }
 
+/// Reads `file`, a 3DGS or compressed PLY of `size` bytes, without holding
+/// a 3DGS PLY whole.
+pub fn read_ply(file: impl BufRead, size: u64) -> Result<Imported, IoError> {
+    let ply = ply::SplatPly::from_reader(file, size)?;
+    Ok(Imported {
+        antialiased: ply.antialiased(),
+        cloud: ply.read(&[])?.0,
+    })
+}
+
 /// Reads a splat file in `format`.
 pub fn read_format(format: Format, data: &[u8]) -> Result<Imported, IoError> {
     Ok(match format {
-        Format::Ply | Format::CompressedPly => {
-            let ply = ply::SplatPly::parse(data)?;
-            Imported {
-                antialiased: ply.antialiased(),
-                cloud: ply.read(&[])?.0,
-            }
-        }
+        Format::Ply | Format::CompressedPly => read_ply(data, data.len() as u64)?,
         Format::Spz => {
             let (cloud, antialiased) = spz::read_spz(data)?;
             Imported { cloud, antialiased }
@@ -299,8 +334,10 @@ pub fn read_file(name: &str, data: &[u8], resolve: Resolver) -> Result<Content, 
 /// Reads a project or a mesh file; `None` for anything else.
 fn read_scene_file(name: &str, data: &[u8], resolve: Resolver) -> Option<Result<Content, IoError>> {
     let ext = extension(name);
-    if ext == project::EXTENSION || project::is_project(data) {
-        return Some(project::read_project(data).map(|p| Content::Project(Box::new(p))));
+    if ext == project::EXTENSION || project::is_project(Cursor::new(data)) {
+        return Some(
+            project::read_project(Cursor::new(data)).map(|p| Content::Project(Box::new(p))),
+        );
     }
     if mesh::gltf::is_glb(data) || ext == "gltf" || ext == "glb" {
         return Some(mesh::gltf::read_gltf(data, resolve).map(Content::Mesh));
@@ -308,7 +345,7 @@ fn read_scene_file(name: &str, data: &[u8], resolve: Resolver) -> Option<Result<
     if ext == "obj" {
         return Some(mesh::obj::read_obj(data, resolve).map(|f| Content::Mesh(f.scene)));
     }
-    if data.starts_with(b"ply") && !ply::is_splat_ply(data) && ply::is_mesh_ply(data) {
+    if PlyKind::of(Cursor::new(data)) == Some(PlyKind::Mesh) {
         return Some(ply::read_mesh_ply(data, resolve).map(|f| Content::Mesh(f.scene)));
     }
     None

@@ -20,9 +20,9 @@ fn a_plugins_format_writes_and_reads_files_on_another_thread() {
         let mut data = Vec::new();
         // With the viewport's anti-aliasing filter on, which it says.
         xyz.unwrap().write(document().splats(), true, &mut data)?;
-        let data = Arc::new(data);
-        let format = format_for(&formats, "points.xyz", &data).expect("found");
-        format.read(&data, &|_| None).map(|read| (data, read))
+        let file = SourceFile::from_bytes("points.xyz", data.clone());
+        let format = format_for(&formats, &file).expect("found");
+        format.read(&file, &|_| None).map(|read| (data, read))
     })
     .expect("written and read");
     let head = b"# x y z r g b\n# antialiased\n0 0 0 128 128 128\n1 0 0 255 255 255\n";
@@ -55,11 +55,17 @@ fn a_splat_format_fetches_files_from_its_folder() {
     std::fs::write(dir.join("broken.xyz"), "4 5\n").unwrap();
     let path = dir.join("points.xyz");
     let formats = registry.formats().to_vec();
-    let format = format_for(&formats, "points.xyz", &Arc::default()).expect("found by extension");
-    let read = |path: Option<&Path>, list: &str| {
-        format.read_from(path, Arc::new(list.as_bytes().to_vec()), &|_| None)
+    // In the folder, or not from the disk (as on the web).
+    let given = |there: bool, list: &str| match there {
+        true => file_at(&path, list),
+        false => SourceFile::from_bytes("points.xyz", list.as_bytes().to_vec()),
     };
-    let file = read(Some(&path), "1 2 3\n# include more.xyz\n7 8 9\n").expect("read");
+    let read = |there: bool, list: &str| {
+        let file = given(there, list);
+        let format = format_for(&formats, &file).expect("found by extension");
+        format.read(&file, &|_| None)
+    };
+    let file = read(true, "1 2 3\n# include more.xyz\n7 8 9\n").expect("read");
     let mut positions = file.cloud.positions.to_vec();
     positions.sort_by(|a, b| a[0].total_cmp(&b[0]));
     assert_eq!(
@@ -67,24 +73,21 @@ fn a_splat_format_fetches_files_from_its_folder() {
         [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]
     );
 
-    let error = |path, list| read(path, list).err().expect("an error");
+    let error = |there, list| read(there, list).err().expect("an error");
     assert_eq!(
-        error(Some(&path), "# include gone.xyz\n"),
+        error(true, "# include gone.xyz\n"),
         "line 1: gone.xyz: not found"
     );
     assert_eq!(
-        error(Some(&path), "# include broken.xyz\n"),
+        error(true, "# include broken.xyz\n"),
         "broken.xyz: line 1: 2 numbers, not 3 or 6"
     );
-    let nowhere = error(None, "# include more.xyz\n");
+    let nowhere = error(false, "# include more.xyz\n");
     assert!(nowhere.contains("isn't in a folder"), "{nowhere}");
 
-    // It's told the file's name without its folder, if it has one.
-    let asks = Arc::new(b"misbehave:name".to_vec());
-    let format = format_for(&formats, "a.misbehave", &asks).expect("a format");
-    for (path, said) in [(Some(&path), "I'm \"points.xyz\""), (None, "I'm \"\"")] {
-        let read = format.read_from(path.map(|p| &**p), Arc::clone(&asks), &|_| None);
-        assert_eq!(read.err().as_deref(), Some(said));
+    // It's told the file's name, without its folder if it's in one.
+    for there in [true, false] {
+        assert_eq!(error(there, "misbehave:name"), "I'm \"points.xyz\"");
     }
 }
 
@@ -116,8 +119,8 @@ fn a_plugins_formats_say_which_files_are_theirs_by_content() {
     registry.register(plugin);
     let formats = registry.file_formats();
     let reader = |name: &str, data: &[u8]| {
-        let found = formats.reader_for(name, &Arc::new(data.to_vec()));
-        found.map(|reader| match reader {
+        let file = SourceFile::from_bytes(name, data.to_vec());
+        formats.reader_for(&file).map(|reader| match reader {
             FileFormat::Splats(format) => format.name().to_owned(),
             FileFormat::Mesh(format) => format.name().to_owned(),
             FileFormat::Project(format) => format.name().to_owned(),
@@ -140,9 +143,6 @@ fn a_plugins_formats_say_which_files_are_theirs_by_content() {
     check("a.txt", b"misbehave:sniff", None);
     check("a.xyz", b"misbehave:sniff", points);
     check("a.txt", b"misbehave:lists", Some("Misbehaving"));
-    // Asked without the app's sharing the file, too.
-    let xyz = &registry.formats()[0];
-    assert!(xyz.sniff(b"1 2 3\n") && !xyz.sniff(b"solid"));
 }
 
 #[test]
@@ -167,9 +167,9 @@ fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     registry.register(plugin);
     let formats = registry.formats().to_vec();
     let read = |name: &str, data: &[u8]| {
-        let data = &Arc::new(data.to_vec());
-        let format = format_for(&formats, name, data).expect("a format");
-        format.read(data, &|_| None).err().expect("an error")
+        let file = SourceFile::from_bytes(name, data.to_vec());
+        let format = format_for(&formats, &file).expect("a format");
+        format.read(&file, &|_| None).err().expect("an error")
     };
     assert_eq!(
         read("a.xyz", b"1 2 3\n4 5\n"),
@@ -211,17 +211,11 @@ fn a_format_over_its_time_limit_fails_once_it_returns_on_wcmp() {
     let mut registry = Registry::default();
     registry.register(plugin);
     let formats = registry.formats().to_vec();
-    let points = Arc::new(b"1 2 3\n".to_vec());
-    let xyz = format_for(&formats, "a.xyz", &points).expect("a format");
+    let points = SourceFile::from_bytes("a.xyz", b"1 2 3\n".to_vec());
+    let xyz = format_for(&formats, &points).expect("a format");
     for _ in 0..2 {
-        let why = xyz
-            .read(
-                b"1 2 3
-",
-                &|_| None,
-            )
-            .err()
-            .expect("over its limit");
+        let read = xyz.read(&points, &|_| None);
+        let why = read.err().expect("over its limit");
         assert!(
             why.contains("the plugin stopped: it ran for")
                 && why.ends_with("over its time limit of 0 ms"),

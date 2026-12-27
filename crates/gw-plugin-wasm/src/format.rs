@@ -5,18 +5,17 @@
 //! interface is what those calls are lent: the cloud being built or written,
 //! and the file being written.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use gw_plugin_api::gw_core::SplatCloud;
-use gw_plugin_api::{Resolver, SplatFile, SplatFormat};
+use gw_plugin_api::{Resolver, SourceFile, SplatFile, SplatFormat};
 
 use crate::bindings::gausswerk::plugin::splat_io::{
     Host, HostCloud, HostOutput, HostSource, Splats,
 };
 use crate::cloud_builder::CloudBuilder;
 use crate::engine::{HostResult, Resource, format_err};
-use crate::files::{Files, file_name};
+use crate::files::{Files, Opened};
 use crate::host::{State, span};
 use crate::registry::FormatSpec;
 use crate::{Template, engine};
@@ -35,14 +34,24 @@ pub struct Output;
 /// The host's side of a `source` handle.
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub enum Source {
-    /// The file a format's read is lent, which the app holds.
-    Lent {
-        /// Without its folder; empty when the app doesn't say.
-        name: String,
-        data: Arc<Vec<u8>>,
-    },
+    /// The file a format's read is lent.
+    Lent(Opened),
     /// One the plugin opened of those the user picked.
-    Picked(crate::files::Opened),
+    Picked(Opened),
+}
+
+impl Source {
+    fn file(&self) -> &Opened {
+        match self {
+            Self::Lent(file) | Self::Picked(file) => file,
+        }
+    }
+
+    fn file_mut(&mut self) -> &mut Opened {
+        match self {
+            Self::Lent(file) | Self::Picked(file) => file,
+        }
+    }
 }
 
 /// The most bytes one `source.read` hands over.
@@ -50,32 +59,18 @@ const MAX_READ: u32 = 64 << 20;
 
 impl HostSource for State {
     fn name(&mut self, source: Resource<Source>) -> engine::Result<String> {
-        Ok(match self.table.get(&source)? {
-            Source::Lent { name, .. } => name.clone(),
-            Source::Picked(file) => file.name().to_owned(),
-        })
+        Ok(self.table.get(&source)?.file().name().to_owned())
     }
 
     fn size(&mut self, source: Resource<Source>) -> engine::Result<u64> {
-        Ok(match self.table.get(&source)? {
-            Source::Lent { data, .. } => data.len() as u64,
-            Source::Picked(file) => file.size(),
-        })
+        Ok(self.table.get(&source)?.file().size())
     }
 
     fn read(&mut self, source: Resource<Source>, offset: u64, length: u32) -> HostResult<Vec<u8>> {
         if length > MAX_READ {
             return Ok(Err(format!("{length} bytes at once (at most {MAX_READ})")));
         }
-        let data = match self.table.get_mut(&source)? {
-            Source::Lent { data, .. } => data,
-            Source::Picked(file) => return Ok(file.read(offset, length)),
-        };
-        let start = usize::try_from(offset)
-            .unwrap_or(usize::MAX)
-            .min(data.len());
-        let end = start.saturating_add(length as usize).min(data.len());
-        Ok(Ok(data[start..end].to_vec()))
+        Ok((self.table.get_mut(&source)?.file_mut()).read(offset, length))
     }
 
     // Plugins own only those they opened.
@@ -230,15 +225,9 @@ impl SplatFormat for WasmFormat {
         &self.extensions
     }
 
-    /// Copies `data` if the plugin is asked: the app calls
-    /// [`Self::sniff_shared`].
-    fn sniff(&self, data: &[u8]) -> bool {
-        (self.info.by_magic(data)).unwrap_or_else(|| self.sniff_shared(&Arc::new(data.to_vec())))
-    }
-
-    fn sniff_shared(&self, data: &Arc<Vec<u8>>) -> bool {
-        (self.info.by_magic(data))
-            .unwrap_or_else(|| sniff(&self.template, Kind::Splats, &self.info.id, data))
+    fn sniff(&self, file: &SourceFile) -> bool {
+        (self.info.by_magic(file))
+            .unwrap_or_else(|| sniff(&self.template, Kind::Splats, &self.info.id, file))
     }
 
     fn can_read(&self) -> bool {
@@ -249,41 +238,24 @@ impl SplatFormat for WasmFormat {
         self.info.writes
     }
 
-    /// Without the file's path, there are no files to fetch. Copies `data`:
-    /// the app calls [`Self::read_from`].
-    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<SplatFile, String> {
-        self.read_from(None, Arc::new(data.to_vec()), resolve)
-    }
-
-    /// The app's `_resolve` isn't used: the plugin fetches files from
-    /// `path`'s folder alone (see `files.rs`). The call owns the file: on
-    /// wcmp it's a value ([`crate::call::Call`]), which on the web goes
+    /// The app's `_resolve` isn't used: the plugin fetches files from the
+    /// folder of `file` alone (see `files.rs`). The call has a clone of the
+    /// file: on wcmp it's a value ([`crate::call::Call`]), which on the web goes
     /// to the plugin's worker for them.
     #[cfg(wcmp)]
-    fn read_from(
-        &self,
-        path: Option<&Path>,
-        data: Arc<Vec<u8>>,
-        _resolve: Resolver<'_>,
-    ) -> Result<SplatFile, String> {
+    fn read(&self, file: &SourceFile, _resolve: Resolver<'_>) -> Result<SplatFile, String> {
         let call = crate::call::Call::Read {
             format: self.info.id.clone(),
-            path: path.map(Path::to_path_buf),
-            data,
+            file: file.clone(),
         };
         self.template.call(call, None)?.into_splats()
     }
 
     #[cfg(not(wcmp))]
-    fn read_from(
-        &self,
-        path: Option<&Path>,
-        data: Arc<Vec<u8>>,
-        _resolve: Resolver<'_>,
-    ) -> Result<SplatFile, String> {
+    fn read(&self, file: &SourceFile, _resolve: Resolver<'_>) -> Result<SplatFile, String> {
         let limits = &self.template.limits;
         (self.template).formats_call(limits.file_time, |guest, store| {
-            read_with(guest, store, &self.info.id, path, &data, limits.host_memory)
+            read_with(guest, store, &self.info.id, file, limits.host_memory)
         })
     }
 
@@ -297,7 +269,7 @@ impl SplatFormat for WasmFormat {
         self.write_shared(Arc::new(cloud.clone()), antialiased, out)
     }
 
-    /// The call owns `cloud`, as [`Self::read_from`]'s the file.
+    /// The call owns `cloud`, as [`Self::read`]'s the file.
     #[cfg(wcmp)]
     fn write_shared(
         &self,
@@ -338,35 +310,37 @@ pub(crate) enum Kind {
     Meshes,
 }
 
-/// Whether the file `data` is in format `id` by its content, as the plugin
-/// says. One that fails to say, or takes longer than a menu item may,
-/// doesn't recognize it (the log says why).
-pub(crate) fn sniff(template: &Template, kind: Kind, id: &str, data: &Arc<Vec<u8>>) -> bool {
-    let data = Arc::clone(data);
+/// Whether `file` is in format `id` by its content, as the plugin says. One
+/// that fails to say, or takes longer than a menu item may, doesn't recognize
+/// it (the log says why).
+pub(crate) fn sniff(template: &Template, kind: Kind, id: &str, file: &SourceFile) -> bool {
     #[cfg(wcmp)]
     let answer = {
-        let format = id.to_owned();
-        let call = crate::call::Call::Sniff { kind, format, data };
+        let (format, file) = (id.to_owned(), file.clone());
+        let call = crate::call::Call::Sniff { kind, format, file };
         (template.call(call, None)).and_then(crate::call::Return::into_sniffed)
     };
     #[cfg(not(wcmp))]
     let answer = template.formats_call(template.limits.time, |guest, store| {
-        sniff_with(guest, store, kind, id, data)
+        sniff_with(guest, store, kind, id, file)
     });
     answer.unwrap_or(false)
 }
 
-/// Asks `guest` whether the file `data` is in its format `id`.
+/// Asks `guest` whether `file` is in its format `id`.
 pub(crate) fn sniff_with(
     guest: &crate::bindings::exports::gausswerk::plugin::formats::Guest,
     store: &mut engine::Store<State>,
     kind: Kind,
     id: &str,
-    data: Arc<Vec<u8>>,
+    file: &SourceFile,
 ) -> HostResult<bool> {
     // By content alone: the file's name isn't given.
-    let name = String::new();
-    let lent = store.data_mut().table.push(Source::Lent { name, data })?;
+    let file = match Opened::of(file, "") {
+        Ok(file) => file,
+        Err(why) => return Ok(Err(why)),
+    };
+    let lent = store.data_mut().table.push(Source::Lent(file))?;
     let source = Resource::new_borrow(lent.rep());
     let found = match kind {
         Kind::Splats => engine::now(guest.call_sniff(&mut *store, id, source)),
@@ -376,23 +350,22 @@ pub(crate) fn sniff_with(
     Ok(Ok(found?))
 }
 
-/// Reads the file `data` (at `path`, if known: the files it refers to are
-/// fetched from its folder) with format `id` of `guest`, holding up to `room`
-/// bytes of it in the host.
+/// Reads `file` with format `id` of `guest`. The files it refers to are fetched
+/// from its folder, if it's in one, up to `room` bytes.
 pub(crate) fn read_with(
     guest: &crate::bindings::exports::gausswerk::plugin::formats::Guest,
     store: &mut engine::Store<State>,
     id: &str,
-    path: Option<&Path>,
-    data: &Arc<Vec<u8>>,
+    file: &SourceFile,
     room: usize,
 ) -> HostResult<SplatFile> {
+    let opened = match Opened::of(file, file.name()) {
+        Ok(opened) => opened,
+        Err(why) => return Ok(Err(why)),
+    };
     let state = store.data_mut();
-    state.files = Files::new(path, room);
-    let lent = state.table.push(Source::Lent {
-        name: file_name(path),
-        data: Arc::clone(data),
-    })?;
+    state.files = Files::new(file.path(), room);
+    let lent = state.table.push(Source::Lent(opened))?;
     let builder = CloudBuilder::reading(&state.builders);
     let builder = state.table.push(builder)?;
     let (source, files) = (Resource::new_borrow(lent.rep()), Resource::new_borrow(0));

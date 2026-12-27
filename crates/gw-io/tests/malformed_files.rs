@@ -361,7 +361,7 @@ fn ksplat_file() -> Vec<u8> {
 #[test]
 fn ksplat() {
     let data = ksplat_file();
-    assert!(gw_io::ksplat::is_ksplat(&data));
+    assert!(gw_io::ksplat::is_ksplat(Cursor::new(&data)));
     gw_io::read_format(Format::Ksplat, &data).expect("the unbroken file reads");
     check(".ksplat", mutations(&data, 6), |d| {
         let _ = gw_io::read_format(Format::Ksplat, d);
@@ -433,11 +433,11 @@ fn project() -> Vec<u8> {
 #[test]
 fn projects() {
     let data = project();
-    gw_io::project::read_project(&data).expect("the unbroken file reads");
+    gw_io::project::read_project(Cursor::new(&data)).expect("the unbroken file reads");
     let mut cases = mutations(&data, 5);
     cases.extend(zip_entry_mutations(&data, 50));
     check("project", cases, |d| {
-        let _ = gw_io::project::read_project(d);
+        let _ = gw_io::project::read_project(Cursor::new(d));
     });
 }
 

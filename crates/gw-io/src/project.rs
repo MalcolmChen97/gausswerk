@@ -1,8 +1,9 @@
 //! Project files (`.gwproj`): a whole scene with its layers and editor state,
 //! to carry on working in a later session.
 //!
-//! A project is a zip of stored (uncompressed) entries, so big ones read
-//! straight out of the file's bytes and every part is an ordinary file:
+//! A project is a zip of stored (uncompressed) entries, so the splats of a big
+//! one are read straight from the file, a piece at a time, and every part is
+//! an ordinary file:
 //!
 //! - `project.json`: the manifest (format version, layers with their
 //!   transforms and colour adjustments, the app's own settings), its entries
@@ -27,8 +28,7 @@
 
 mod faces;
 mod manifest;
-use std::borrow::Cow;
-use std::io::{Cursor, Read, Seek, Write};
+use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::sync::Arc;
 
 use gw_core::capture::{LostCapture, Similarity};
@@ -37,6 +37,7 @@ use gw_core::{
     Document, DocumentParts, Layer, LayerContent, SplatCloud, SplatState, StateFlags, sh_bands,
 };
 use serde_json::Value;
+use zip::read::ZipFile;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
@@ -76,11 +77,9 @@ pub struct Project {
     pub left_out: Vec<String>,
 }
 
-/// Whether `data` looks like a project (a zip with a manifest).
-pub fn is_project(data: &[u8]) -> bool {
-    data.starts_with(b"PK\x03\x04")
-        && ZipArchive::new(Cursor::new(data))
-            .is_ok_and(|zip| zip.index_for_name(MANIFEST).is_some())
+/// Whether `file` looks like a project (a zip with a manifest).
+pub fn is_project(file: impl Read + Seek) -> bool {
+    crate::is_zip_with(file, MANIFEST)
 }
 
 /// What a project file is written from. The document is shared rather than
@@ -254,10 +253,15 @@ fn set_parts(layer: &mut Layer, saved: &LayerEntry, left_out: &mut Vec<String>) 
     }
 }
 
-/// Reads a project file.
-pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
-    let mut zip = ZipArchive::new(Cursor::new(data)).map_err(zip_error)?;
-    let manifest: Manifest = serde_json::from_slice(&entry(&mut zip, data, MANIFEST)?)
+/// Reads a project file. Buffered, as a zip's directory is read a few bytes at
+/// a time.
+pub fn read_project(mut file: impl BufRead + Seek) -> Result<Project, IoError> {
+    let file_size = crate::size_of(&mut file)?;
+    let mut zip = Zip {
+        archive: ZipArchive::new(file).map_err(zip_error)?,
+        file_size,
+    };
+    let manifest: Manifest = serde_json::from_slice(&zip.entry(MANIFEST)?)
         .map_err(|e| IoError::Invalid(format!("project manifest: {e}")))?;
     if manifest.format != FORMAT {
         return Err(IoError::Invalid("not a Gausswerk project".into()));
@@ -276,11 +280,11 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         let mut layer = match &saved.content {
             ContentEntry::Splats { .. } => Layer::new(saved.name.clone()),
             ContentEntry::Mesh { file, faces } => {
-                let bytes = entry(&mut zip, data, file)?;
+                let bytes = zip.entry(file)?;
                 let scene = crate::mesh::gltf::read_gltf(&bytes, &no_files)
                     .map_err(|e| IoError::Invalid(format!("{file}: {e}")))?;
                 if let Some(faces) = faces {
-                    let bytes = entry(&mut zip, data, faces)?;
+                    let bytes = zip.entry(faces)?;
                     faces::read(&bytes, faces, layers.len(), &scene, &mut face_states)?;
                 }
                 Layer::mesh(saved.name.clone(), scene)
@@ -304,27 +308,30 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
             files.push((file, Some(index as u16)));
         }
     }
-    let bytes = files
+    let entries = files
         .iter()
-        .map(|(file, _)| entry(&mut zip, data, file))
-        .collect::<Result<Vec<_>, _>>()?;
-    let plys = bytes
-        .iter()
-        .map(|b| SplatPly::parse(b))
+        .map(|(file, _)| zip.splats(file))
         .collect::<Result<Vec<_>, _>>()?;
 
-    // One cloud in the widest file's SH layout, read straight into.
-    let total = plys.iter().map(SplatPly::len).sum();
-    let sh_rest_count = plys.iter().map(SplatPly::sh_rest_count).max().unwrap_or(0);
+    // One cloud in the widest file's SH layout, read straight into. Its size
+    // takes every file's header, so each file is opened twice.
+    let (mut total, mut sh_rest_count, mut filter_3d) = (0, 0, false);
+    for entry in &entries {
+        let ply = zip.ply(entry)?;
+        total += ply.len();
+        sh_rest_count = sh_rest_count.max(ply.sh_rest_count());
+        filter_3d |= ply.has_filter_3d();
+    }
     let mut splats = SplatCloud::with_capacity(total, sh_rest_count);
-    if plys.iter().any(SplatPly::has_filter_3d) {
+    if filter_3d {
         splats.filter_3d = Some(Vec::with_capacity(total).into());
     }
     let mut state = Vec::with_capacity(total);
     let mut layer_of = Vec::with_capacity(total);
-    for (ply, &(file, layer)) in plys.iter().zip(&files) {
-        let mut extras = ply.read_into(&mut splats, &[STATE_PROPERTY, LAYER_PROPERTY])?;
+    for (entry, &(file, layer)) in entries.iter().zip(&files) {
+        let ply = zip.ply(entry)?;
         let (start, n) = (layer_of.len(), ply.len());
+        let mut extras = ply.read_into(&mut splats, &[STATE_PROPERTY, LAYER_PROPERTY])?;
         match (layer, extras.pop().flatten()) {
             (Some(layer), _) => layer_of.extend(std::iter::repeat_n(layer, n)),
             (None, Some(values)) => layer_of.extend(values.into_iter().map(|v| v as u16)),
@@ -385,7 +392,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
     }
 
     if let Some(env) = &manifest.environment {
-        let bytes = entry(&mut zip, data, &env.file)?;
+        let bytes = zip.entry(&env.file)?;
         let mut image = crate::mesh::read_environment(&env.file, &bytes)?;
         image.name = env.name.clone();
         document.set_environment(Some(Arc::new(image)));
@@ -398,33 +405,68 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
     })
 }
 
-/// The bytes of the zip entry `name`: borrowed straight from `data` if it's
-/// stored uncompressed (as projects are written), else decompressed.
-fn entry<'a>(
-    zip: &mut ZipArchive<Cursor<&'a [u8]>>,
-    data: &'a [u8],
-    name: &str,
-) -> Result<Cow<'a, [u8]>, IoError> {
-    let mut file = zip
-        .by_name(name)
-        .map_err(|e| IoError::Invalid(format!("project entry {name}: {e}")))?;
-    // Opening the entry has read its local header, so its start is known.
-    if file.compression() == CompressionMethod::Stored
-        && let Some(start) = file.data_start()
-    {
-        let start = start as usize;
-        // Sizes come from the file: checked, never trusted.
-        let end = usize::try_from(file.size())
-            .ok()
-            .and_then(|size| start.checked_add(size));
-        return end
-            .and_then(|end| data.get(start..end))
-            .map(Cow::Borrowed)
-            .ok_or(IoError::Truncated);
+/// A project file being read.
+struct Zip<R> {
+    archive: ZipArchive<R>,
+    file_size: u64,
+}
+
+/// A splat file in a project.
+enum SplatEntry {
+    /// Stored as it is, at this index: read from the project a piece at a time.
+    Stored(usize),
+    /// Compressed (a project zipped again by another tool), so unpacked whole.
+    Unpacked(Vec<u8>),
+}
+
+impl<R: Read + Seek> Zip<R> {
+    /// The entry `name`, whole.
+    fn entry(&mut self, name: &str) -> Result<Vec<u8>, IoError> {
+        let archive_size = self.file_size;
+        let mut file = self.open(name)?;
+        let capacity = crate::zip_entry_capacity(file.size(), archive_size);
+        let mut bytes = Vec::with_capacity(capacity);
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
     }
-    let mut bytes = Vec::with_capacity(crate::zip_entry_capacity(file.size(), data.len()));
-    file.read_to_end(&mut bytes)?;
-    Ok(Cow::Owned(bytes))
+
+    fn open(&mut self, name: &str) -> Result<ZipFile<'_, R>, IoError> {
+        self.archive
+            .by_name(name)
+            .map_err(|e| IoError::Invalid(format!("project entry {name}: {e}")))
+    }
+
+    /// The splat file `name`, for [`Self::ply`].
+    fn splats(&mut self, name: &str) -> Result<SplatEntry, IoError> {
+        if self.open(name)?.compression() == CompressionMethod::Stored
+            && let Some(index) = self.archive.index_for_name(name)
+        {
+            return Ok(SplatEntry::Stored(index));
+        }
+        self.entry(name).map(SplatEntry::Unpacked)
+    }
+
+    /// Reads the header of a splat file, whose splats are read from what this
+    /// returns. (Its reader is a trait object: the two kinds of entry are read
+    /// from different types.)
+    fn ply<'a>(
+        &'a mut self,
+        entry: &'a SplatEntry,
+    ) -> Result<SplatPly<Box<dyn BufRead + 'a>>, IoError> {
+        let file_size = self.file_size;
+        let (reader, size): (Box<dyn BufRead + 'a>, u64) = match entry {
+            SplatEntry::Unpacked(bytes) => (Box::new(&bytes[..]), bytes.len() as u64),
+            SplatEntry::Stored(index) => {
+                // Raw: without the zip's checksum, which takes a while over
+                // gigabytes.
+                let file = self.archive.by_index_raw(*index).map_err(zip_error)?;
+                // Sizes come from the file: checked, never trusted.
+                let size = file.compressed_size().min(file_size);
+                (Box::new(BufReader::new(file)), size)
+            }
+        };
+        Ok(SplatPly::from_reader(reader, size)?)
+    }
 }
 
 fn zip_error(e: zip::result::ZipError) -> IoError {

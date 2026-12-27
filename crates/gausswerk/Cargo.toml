@@ -178,14 +178,12 @@ web-sys = { version = "0.3.106", features = [
     "Storage",
     "Location",
     "UrlSearchParams",
-    # Files and folders picked for plugins, read by range.
+    # Files and folders picked for plugins.
     "Event",
     "FileList",
     "HtmlElement",
     "HtmlInputElement",
     "UserActivation",
-    "XmlHttpRequest",
-    "XmlHttpRequestResponseType",
 ] }
 js-sys = "0.3"
 kittest = { version = "0.4.0", optional = true }

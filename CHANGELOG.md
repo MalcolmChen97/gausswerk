@@ -41,7 +41,7 @@ only.
 - **Big scenes are faster, and keep their color.** Moving, turning and painting many splats, and
   undoing it, takes a fraction of the time, and an edit made while a job or a sandboxed plugin
   reads the scene no longer copies all of it. The web app opens a scene of 12 million splats some three times
-  faster, in three quarters of the memory, and a big scene fills in as it reaches the GPU rather
+  faster, in little more than half the memory, and a big scene fills in as it reaches the GPU rather
   than holding up the interface until it's all there. View-dependent color past what one GPU buffer holds (22
   million splats at SH degree 3 on many cards) is kept in several, where its degree was lowered.
 - **Separate needs fewer strokes**: a short one on the object and one on its surroundings
@@ -128,11 +128,16 @@ What breaks plugins, by subject, with what to change:
 - **Breaking: notices can have details, and jobs warn.** `JobError::Failed`, `JobOutcome::Failed` and
   `ToolAction::Notify` hold a `Message`: read its `text`, or make one with `.into()` or
   `Message::new(..).with_details(..)`. `Notice` has a kind `Warning`, and `JobOutput` a `warning`.
-- **Breaking: file formats.** `SplatFormat::read` takes a `resolve`, as `MeshFormat::read` does, for
-  files beside the one read, and `read_shared` is `read_from(path, data, resolve)`. The kit's
-  `FileFormats::of(registry)` is `registry.file_formats()`, `Reader` is `FileFormat`, and
-  `format_for` and `reader_for` take an `&Arc<Vec<u8>>`. A format says what it left out of a file in
-  `left_out`: build a `MeshFile` and a `Scene` with `..` from their `new`.
+- **Breaking: file formats** read a `SourceFile`, which needn't be in memory whole.
+  - `sniff` and `read` take a `&SourceFile` rather than a `&[u8]`: `file.bytes()?` is what `data` was,
+    `file.starts_with(magic)` does for most `sniff`s, and `file.open()?` reads a part at a time.
+    `read_shared` and `read_from` are gone: the file's path is `file.path()`.
+  - `format_for` and `reader_for` take one too, for the name and data. `SourceFile::at(path)` is a file
+    on the disk, `SourceFile::from_bytes(name, bytes)` one in memory.
+  - `SplatFormat::read` takes a `resolve`, as `MeshFormat::read` does, for files beside the one read.
+  - The kit's `FileFormats::of(registry)` is `registry.file_formats()`, and `Reader` is `FileFormat`.
+  - A format says what it left out of a file in `left_out`: build a `MeshFile` and a `Scene` with `..`
+    from their `new`.
 - **Breaking: `gw_core` and the kit have fewer public items.**
   - Private to `gw_core`: `attributes::{Evaluator, format_significant, hsv, top_eigenvalues}`,
     `color::linear_to_srgb`, `layer::bake_color`, `mesh::smooth_normals`, `paint::layer_looks`,

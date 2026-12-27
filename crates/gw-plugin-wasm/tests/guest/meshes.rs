@@ -91,7 +91,9 @@ fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
     let (text, read) = elsewhere(move || {
         let mut data = Vec::new();
         stl.write(&scene, &mut data)?;
-        let read = stl.read(&data, &|_| None)?.scene;
+        let read = stl
+            .read(&SourceFile::from_bytes("a.stl", data.clone()), &|_| None)?
+            .scene;
         Ok::<_, String>((String::from_utf8(data).unwrap(), read))
     })
     .expect("written and read");
@@ -110,7 +112,7 @@ fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
 
     let binary = [b"solid".as_slice(), &[0xff; 80]].concat();
     let error = mesh_format(&registry, "STL (ASCII)")
-        .read(&binary, &|_| None)
+        .read(&SourceFile::from_bytes("a.stl", binary), &|_| None)
         .unwrap_err();
     assert!(error.contains("binary STL"), "{error}");
 }
@@ -135,16 +137,14 @@ texture look.ppm
 stl ./parts/tri.stl 0 0 3
 ";
     let path = dir.join("scene.gwlist");
-    std::fs::write(&path, list).unwrap();
     // Found by its first bytes, whatever its name.
+    let nowhere = SourceFile::from_bytes("scene.txt", list.as_bytes().to_vec());
     let formats = registry.file_formats();
-    let Some(FileFormat::Mesh(format)) =
-        formats.reader_for("scene.txt", &Arc::new(list.as_bytes().to_vec()))
-    else {
+    let Some(FileFormat::Mesh(format)) = formats.reader_for(&nowhere) else {
         panic!("not read as a mesh");
     };
     let scene = format
-        .read_from(Some(&path), Arc::new(list.as_bytes().to_vec()), &|_| None)
+        .read(&file_at(&path, list), &|_| None)
         .expect("read")
         .scene;
     assert_eq!(scene.nodes.len(), 3);
@@ -175,28 +175,24 @@ stl ./parts/tri.stl 0 0 3
     // Listed twice: one mesh, two nodes.
     let twice = "gwlist\nstl parts/tri.stl\nstl parts/tri.stl 1 0 0\n";
     let scene = format
-        .read_from(Some(&path), Arc::new(twice.as_bytes().to_vec()), &|_| None)
+        .read(&file_at(&path, twice), &|_| None)
         .unwrap()
         .scene;
     let [a, b] = [0, 1].map(|n| scene.nodes[n].mesh.clone().unwrap());
     assert!(Arc::ptr_eq(&a, &b));
 
     // Without the file's folder there's nothing to fetch.
-    let error = format.read(list.as_bytes(), &|_| None).unwrap_err();
+    let error = format.read(&nowhere, &|_| None).unwrap_err();
     assert!(error.contains("isn't in a folder"), "{error}");
     let missing = "gwlist\nstl parts/gone.stl\n";
     let error = format
-        .read_from(Some(&path), Arc::new(missing.as_bytes().to_vec()), &|_| {
-            None
-        })
+        .read(&file_at(&path, missing), &|_| None)
         .unwrap_err();
     assert_eq!(error, "line 2: parts/gone.stl: not found");
 
     // Its meshes can go without a texture.
     let plain = "gwlist\ntexture gone.ppm\nstl parts/tri.stl\nstl parts/tri.stl 1 0 0\n";
-    let file = format
-        .read_from(Some(&path), Arc::new(plain.as_bytes().to_vec()), &|_| None)
-        .unwrap();
+    let file = format.read(&file_at(&path, plain), &|_| None).unwrap();
     assert_eq!(file.scene.nodes.len(), 2);
     assert_eq!(file.left_out, ["texture gone.ppm not found"]);
 }
@@ -223,9 +219,7 @@ fn the_resolver_keeps_to_the_files_folder() {
     // What the resolver said, as the plugin reports it.
     let say = |what: &str| {
         let data = format!("misbehave-mesh:{what}");
-        format
-            .read_from(Some(&path), Arc::new(data.as_bytes().to_vec()), &|_| None)
-            .unwrap_err()
+        format.read(&file_at(&path, &data), &|_| None).unwrap_err()
     };
     assert_eq!(say("resolve sub/near.txt"), "read 4 bytes");
     assert_eq!(say("resolve sub\\near.txt"), "read 4 bytes");
@@ -311,7 +305,8 @@ fn meshes_that_dont_add_up_are_turned_away_with_a_reason() {
     let format = mesh_format(&registry, "Misbehaving mesh");
     let read = |how: &str| {
         let data = format!("misbehave-mesh:{how}");
-        format.read(data.as_bytes(), &|_| None).unwrap_err()
+        let file = SourceFile::from_bytes("a.misbehave-mesh", data.into_bytes());
+        format.read(&file, &|_| None).unwrap_err()
     };
     assert_eq!(read("indices"), "vertex 3 of a primitive with 3");
     assert!(read("lists").contains("don't agree"));

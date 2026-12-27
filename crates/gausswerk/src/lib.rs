@@ -21,6 +21,8 @@ mod theme;
 mod threads;
 mod viewport;
 mod walk;
+#[cfg(target_arch = "wasm32")]
+mod web_files;
 #[cfg(windows)]
 mod wheel_ctrl;
 

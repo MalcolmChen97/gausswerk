@@ -10,6 +10,8 @@
 //! (c) 2023 Mark Kellogg) and splat-transform's `read-ksplat.ts` (MIT,
 //! Copyright (c) 2011-2026 PlayCanvas Ltd.).
 
+use std::io::{Read, Seek};
+
 use gw_core::encoding::SH_C0;
 use gw_core::{SplatCloud, convert_sh_rest};
 
@@ -107,7 +109,8 @@ struct Layout {
 }
 
 impl Layout {
-    fn parse(data: &[u8]) -> Result<Self, IoError> {
+    /// Reads the headers, which `data` starts with, of a file of `size` bytes.
+    fn parse(data: &[u8], size: usize) -> Result<Self, IoError> {
         if data.len() < HEADER {
             return Err(IoError::Truncated);
         }
@@ -160,7 +163,7 @@ impl Layout {
             let records = base.checked_add(buckets_bytes).ok_or(IoError::Truncated)?;
             let end = records
                 .checked_add(sized(max_splats, stride)?)
-                .filter(|&end| end <= data.len())
+                .filter(|&end| end <= size)
                 .ok_or(IoError::Truncated)?;
             if level != Level::Floats && bucket_storage < 12 && bucket_count > 0 {
                 return Err(IoError::Invalid(format!(
@@ -353,13 +356,28 @@ fn sh_index(k: usize, count: usize) -> usize {
 
 /// Whether `data` is a `.ksplat` file: the format has no magic number,
 /// but its headers say how long it is.
-pub fn is_ksplat(data: &[u8]) -> bool {
-    Layout::parse(data).is_ok_and(|layout| layout.end == data.len())
+pub fn is_ksplat(file: impl Read + Seek) -> bool {
+    is_whole(file).unwrap_or(false)
+}
+
+/// Whether the headers of `file` read, and say it's as long as it is.
+fn is_whole(mut file: impl Read + Seek) -> Result<bool, IoError> {
+    let size = usize::try_from(crate::size_of(&mut file)?).map_err(|_| IoError::Truncated)?;
+    let header = crate::head(&mut file, HEADER as u64)?;
+    // Checked first: in a file of another kind, the number of sections could
+    // be any.
+    if !header.starts_with(&[0]) || header.get(1) == Some(&0) {
+        return Ok(false);
+    }
+    let sections = u32_at(&header, 4)? as u64;
+    let headers = HEADER as u64 + sections.saturating_mul(SECTION_HEADER as u64);
+    let headers = crate::head(&mut file, headers.min(size as u64))?;
+    Ok(Layout::parse(&headers, size)?.end == size)
 }
 
 /// Reads a `.ksplat` file.
 pub fn read_ksplat(data: &[u8]) -> Result<SplatCloud, IoError> {
-    Layout::parse(data)?.read(data)
+    Layout::parse(data, data.len())?.read(data)
 }
 
 #[cfg(test)]
@@ -528,7 +546,7 @@ mod tests {
             for degree in [0, 1, 2] {
                 let want = cloud(10, SH_COUNTS[degree]);
                 let data = encode(&want, level, degree, 4);
-                assert!(is_ksplat(&data));
+                assert!(is_ksplat(std::io::Cursor::new(&data)));
                 let got = read_ksplat(&data).unwrap();
                 let flat = |v: &gw_core::Column<[f32; 3]>| v.to_vec().into_flattened();
                 assert!(near(
@@ -576,18 +594,23 @@ mod tests {
     #[test]
     fn other_files_and_broken_ones_arent_ksplat() {
         let data = encode(&cloud(10, 9), Level::Halves, 1, 4);
-        assert!(!is_ksplat(&data[..data.len() - 1]));
+        assert!(!is_ksplat(std::io::Cursor::new(&data[..data.len() - 1])));
         assert!(matches!(
             read_ksplat(&data[..data.len() - 1]),
             Err(IoError::Truncated)
         ));
         let mut longer = data.clone();
         longer.push(0);
-        assert!(!is_ksplat(&longer) && read_ksplat(&longer).is_ok());
+        assert!(!is_ksplat(std::io::Cursor::new(&longer)) && read_ksplat(&longer).is_ok());
         let mut empty = vec![0u8; HEADER];
         empty[1] = 1;
-        assert!(!is_ksplat(&empty), "no sections, no splats");
-        assert!(!is_ksplat(b"ply\nformat binary_little_endian 1.0\n"));
+        assert!(
+            !is_ksplat(std::io::Cursor::new(&empty)),
+            "no sections, no splats"
+        );
+        assert!(!is_ksplat(std::io::Cursor::new(
+            b"ply\nformat binary_little_endian 1.0\n"
+        )));
     }
 
     #[test]

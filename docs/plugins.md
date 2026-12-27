@@ -583,8 +583,11 @@ for a value worked out from the document, a kit `PerEdit` (below) is simpler.
 
 A `SplatFormat` has a `name`, `extensions` (it saves with the first), `read` and/or
 `write` with `can_read`/`can_write` saying which (both `false` by default), and `sniff` if
-files can be recognized by their content. `read` gets a `resolve` to fetch the files it
-refers to, for a format of more than one file. A `MeshFormat` is the same for meshes (its
+files can be recognized by their content. Both get the file as a `SourceFile`: `open()` reads it
+a part at a time (`Read`, `BufRead` and `Seek`), `bytes()` is all of it, and `starts_with(magic)`
+is what most `sniff`s need. Read big files with `open()`: on the web, a file held whole takes from
+the 4 GB its splats have. In tests, `SourceFile::from_bytes(name, bytes)` makes one. `read` also
+gets a `resolve` to fetch the files it refers to, for a format of more than one file. A `MeshFormat` is the same for meshes (its
 `read` returns a `MeshFile`: the meshes,
 and any splats the file places among them, which the app adds as splat layers). What the
 file has that its meshes can go without, such as a texture that isn't found, goes in the
@@ -596,9 +599,8 @@ asks for the same, off by default (glTF splats turn it on). A `ProjectFormat` re
 whole scenes; one that writes is listed under File → Export scene as. Formats run on
 worker threads, so they must be `Send + Sync` (a plain struct is).
 
-The app calls `sniff_shared`, `read_from`, with the file's path, and `write_shared`, whose
-defaults call `sniff`, `read` and `write`: keep them, unless the format reads on a thread that may go on
-after its caller stops waiting, as sandboxed plugins' formats do.
+The app calls `write_shared`, whose default calls `write`: keep it, unless the format writes on a
+thread that may go on after its caller stops waiting, as sandboxed plugins' formats do.
 
 A file is read by a project, mesh or splat format that recognizes its content, in that
 order, then by extension (`FileFormats::reader_for`, which a plugin reading files itself can

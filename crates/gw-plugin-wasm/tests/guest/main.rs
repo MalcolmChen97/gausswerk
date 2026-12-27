@@ -29,7 +29,7 @@ use gw_plugin_api::{
     Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, FileFormat, Job, JobError,
     JobOutcome, JobOutput, Menu, MeshFormat, Message, Notice, Orientation, OverlayContext,
     PanelKind, Registry, Request, RequestId, Role, ScenePainter, SelectionSettings, SelectionStep,
-    SharedOptions, SplatFormat, StepKey, StrokeUse, Tool, ToolAction, ToolContext,
+    SharedOptions, SourceFile, SplatFormat, StepKey, StrokeUse, Tool, ToolAction, ToolContext,
     TransformSettings, TransformTarget, ViewInfo, ViewSettings, egui, format_for, icons,
 };
 use gw_plugin_wasm::{
@@ -95,6 +95,12 @@ fn component() -> Option<&'static Path> {
             Some(target_dir.join("wasm32-wasip2/release/gw_wasm_example.wasm"))
         })
         .as_deref()
+}
+
+/// The file at `path`, written to hold `text`.
+fn file_at(path: &Path, text: &str) -> SourceFile {
+    std::fs::write(path, text).unwrap();
+    SourceFile::at(path).unwrap()
 }
 
 /// The app's limits, but with more time for views: these tests run a

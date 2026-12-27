@@ -4,14 +4,13 @@
 //! came to ([`Return`]); natively, for the tests, in place (`side.rs`).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gw_plugin_api::SplatFile;
 use gw_plugin_api::gw_core::mesh::{MeshFile, MeshScene};
 use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
+use gw_plugin_api::{SourceFile, SplatFile};
 
 use crate::bindings::exports::gausswerk::plugin::formats;
 use crate::edit::Labeled;
@@ -26,18 +25,16 @@ use crate::{Action, Limits};
 
 /// A call to a plugin's formats or jobs, with what it reads.
 pub(crate) enum Call {
-    /// Asks whether the file `data` is in `format`.
+    /// Asks whether `file` is in `format`.
     Sniff {
         kind: Kind,
         format: String,
-        data: Arc<Vec<u8>>,
+        file: SourceFile,
     },
-    /// Reads the splat file `data` with `format`.
+    /// Reads the splat file `file` with `format`.
     Read {
         format: String,
-        /// Where the file is, if known, for the files it refers to.
-        path: Option<PathBuf>,
-        data: Arc<Vec<u8>>,
+        file: SourceFile,
     },
     Write {
         format: String,
@@ -47,8 +44,7 @@ pub(crate) enum Call {
     /// As `Read`, a mesh file.
     ReadMesh {
         format: String,
-        path: Option<PathBuf>,
-        data: Arc<Vec<u8>>,
+        file: SourceFile,
     },
     WriteMesh {
         format: String,
@@ -104,12 +100,12 @@ impl Call {
         progress: Option<Progress>,
     ) -> HostResult<Return> {
         Ok(match self {
-            Self::Sniff { kind, format, data } => with_formats(side, |guest, store| {
-                crate::format::sniff_with(guest, store, *kind, format, Arc::clone(data))
+            Self::Sniff { kind, format, file } => with_formats(side, |guest, store| {
+                crate::format::sniff_with(guest, store, *kind, format, file)
             })?
             .map(Return::Sniffed),
-            Self::Read { format, path, data } => with_formats(side, |guest, store| {
-                crate::format::read_with(guest, store, format, path.as_deref(), data, room)
+            Self::Read { format, file } => with_formats(side, |guest, store| {
+                crate::format::read_with(guest, store, format, file, room)
             })?
             .map(Return::Splats),
             Self::Write {
@@ -120,9 +116,8 @@ impl Call {
                 crate::format::write_with(guest, store, format, cloud, *antialiased, room)
             })?
             .map(Return::Bytes),
-            Self::ReadMesh { format, path, data } => with_formats(side, |guest, store| {
-                let data = Arc::clone(data);
-                crate::mesh::read_mesh_with(guest, store, format, path.as_deref(), data, room)
+            Self::ReadMesh { format, file } => with_formats(side, |guest, store| {
+                crate::mesh::read_mesh_with(guest, store, format, file, room)
             })?
             // It has no splats: the contract's builder takes none.
             .map(|file| Return::Mesh(file.scene, file.left_out)),

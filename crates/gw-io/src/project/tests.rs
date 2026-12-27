@@ -1,3 +1,5 @@
+use std::io::Cursor;
+
 use glam::{Mat4, Quat, Vec3};
 use gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
 use gw_core::crop::{Crop, CropShape, CropVolume};
@@ -154,8 +156,8 @@ fn round_trip(doc: &Arc<Document>) -> Project {
     };
     save.write(&mut bytes).unwrap();
     let bytes = bytes.into_inner();
-    assert!(is_project(&bytes));
-    read_project(&bytes).unwrap()
+    assert!(is_project(Cursor::new(&bytes)));
+    read_project(Cursor::new(&bytes)).unwrap()
 }
 
 #[test]
@@ -362,8 +364,11 @@ fn written(doc: &Arc<Document>) -> Vec<u8> {
 
 /// The SH rest coefficients per splat of a project's splat file.
 fn file_sh_rest_count(bytes: &[u8], file: &str) -> usize {
-    let mut zip = ZipArchive::new(Cursor::new(bytes)).unwrap();
-    let ply = entry(&mut zip, bytes, file).unwrap();
+    let mut zip = Zip {
+        archive: ZipArchive::new(Cursor::new(bytes)).unwrap(),
+        file_size: bytes.len() as u64,
+    };
+    let ply = zip.entry(file).unwrap();
     SplatPly::parse(&ply).unwrap().sh_rest_count()
 }
 
@@ -401,7 +406,7 @@ fn layers_keep_only_the_sh_bands_they_use() {
     assert_eq!(file_sh_rest_count(&bytes, "splats/2.ply"), 45);
 
     // Read back into the widest layout, padded with zeros.
-    let back = read_project(&bytes).unwrap().document;
+    let back = read_project(Cursor::new(&bytes)).unwrap().document;
     assert_eq!(back.splats().sh_rest_count(), 45);
     assert_eq!(back.layer_of(), [0, 1, 1, 2]);
     for (j, i) in [0, 2, 3, 4].into_iter().enumerate() {
@@ -416,7 +421,9 @@ fn layers_keep_only_the_sh_bands_they_use() {
     // Without the SH-3 layer, the layout shrinks to SH 1.
     let mut doc = Arc::into_inner(doc).unwrap();
     doc.layer_mut(2).removed = true;
-    let back = read_project(&written(&Arc::new(doc))).unwrap().document;
+    let back = read_project(Cursor::new(written(&Arc::new(doc))))
+        .unwrap()
+        .document;
     assert_eq!(back.splats().sh_rest_count(), 9);
     let first: Vec<f32> = (0..9).map(|k| k as f32).collect();
     assert_eq!(back.splats().sh_rest.row(0), first);
@@ -450,7 +457,7 @@ fn version_1_projects_with_one_splat_file_still_read() {
     .unwrap();
     zip.finish().unwrap();
 
-    let back = read_project(&bytes.into_inner()).unwrap().document;
+    let back = read_project(bytes).unwrap().document;
     assert_eq!(back.layers().len(), 2);
     assert_eq!(back.active_layer(), 1);
     assert_eq!(back.layer_of(), [1, 0, 1]);
@@ -603,9 +610,9 @@ fn real_project_round_trip() {
         return;
     };
     let data = std::fs::read(&path).unwrap();
-    let (doc, settings) = if is_project(&data) {
+    let (doc, settings) = if is_project(Cursor::new(&data)) {
         let t = std::time::Instant::now();
-        let project = read_project(&data).unwrap();
+        let project = read_project(Cursor::new(&data)).unwrap();
         eprintln!(
             "opened {path} ({:.2} GB) in {:.2?}",
             data.len() as f64 / 1e9,
@@ -657,8 +664,8 @@ fn real_project_round_trip() {
     drop(save);
     let size = std::fs::metadata(&file).unwrap().len();
     let t = std::time::Instant::now();
-    let bytes = std::fs::read(&file).unwrap();
-    let project = read_project(&bytes).unwrap();
+    let written = std::fs::File::open(&file).unwrap();
+    let project = read_project(BufReader::new(written)).unwrap();
     let opened = t.elapsed();
     std::fs::remove_file(&file).ok();
     eprintln!(
@@ -678,6 +685,40 @@ fn newer_versions_are_refused() {
     zip.write_all(br#"{"format": "gausswerk-project", "version": 99, "layers": []}"#)
         .unwrap();
     zip.finish().unwrap();
-    let err = read_project(&bytes.into_inner()).err().unwrap();
+    let err = read_project(bytes).err().unwrap();
     assert!(err.to_string().contains("newer"), "{err}");
+}
+
+/// A file that fails if more than a part of it is read at once.
+struct InPieces(Cursor<Vec<u8>>);
+
+impl Read for InPieces {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let most = self.0.get_ref().len() / 2;
+        assert!(buf.len() < most, "{} bytes at once", buf.len());
+        self.0.read(buf)
+    }
+}
+
+impl Seek for InPieces {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.0.seek(to)
+    }
+}
+
+#[test]
+fn splats_are_read_without_holding_the_project() {
+    let n = 200_000;
+    let mut cloud = SplatCloud::with_capacity(n, 0);
+    for i in 0..n {
+        cloud.positions.push([i as f32; 3]);
+        cloud.scales.push([0.0; 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(0.0);
+        cloud.sh_dc.push([0.0; 3]);
+    }
+    let bytes = written(&Arc::new(Document::new(cloud, "Splats")));
+    let file = BufReader::new(InPieces(Cursor::new(bytes)));
+    let back = read_project(file).unwrap().document;
+    assert_eq!(back.splats().positions[n - 1], [(n - 1) as f32; 3]);
 }

@@ -9,18 +9,17 @@ pub(crate) mod builder;
 pub(crate) mod material;
 pub(crate) mod scene;
 
-use std::path::Path;
 use std::sync::Arc;
 
 use gw_plugin_api::gw_core::mesh::{MeshFile, MeshScene};
-use gw_plugin_api::{MeshFormat, Resolver};
+use gw_plugin_api::{MeshFormat, Resolver, SourceFile};
 
 use self::builder::Builder;
 use self::scene::Catalog;
 use crate::bindings::exports::gausswerk::plugin::formats::Guest;
 use crate::bindings::gausswerk::plugin::mesh_io::Host;
 use crate::engine::{HostResult, Resource};
-use crate::files::{Files, file_name};
+use crate::files::{Files, Opened};
 use crate::format::{FileState, Kind, sniff, too_large};
 use crate::host::State;
 use crate::{Template, engine};
@@ -89,15 +88,9 @@ impl MeshFormat for WasmMeshFormat {
         &self.extensions
     }
 
-    /// Copies `data` if the plugin is asked: the app calls
-    /// [`Self::sniff_shared`].
-    fn sniff(&self, data: &[u8]) -> bool {
-        (self.info.by_magic(data)).unwrap_or_else(|| self.sniff_shared(&Arc::new(data.to_vec())))
-    }
-
-    fn sniff_shared(&self, data: &Arc<Vec<u8>>) -> bool {
-        (self.info.by_magic(data))
-            .unwrap_or_else(|| sniff(&self.template, Kind::Meshes, &self.info.id, data))
+    fn sniff(&self, file: &SourceFile) -> bool {
+        (self.info.by_magic(file))
+            .unwrap_or_else(|| sniff(&self.template, Kind::Meshes, &self.info.id, file))
     }
 
     fn can_read(&self) -> bool {
@@ -112,40 +105,22 @@ impl MeshFormat for WasmMeshFormat {
         self.info.y_up
     }
 
-    /// Without the file's path, there are no files to fetch. Copies `data`:
-    /// the app calls [`Self::read_from`].
-    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshFile, String> {
-        self.read_from(None, Arc::new(data.to_vec()), resolve)
-    }
-
-    /// The app's `_resolve` isn't used: the plugin fetches files from
-    /// `path`'s folder alone (see `files.rs`). The call owns the file, as
-    /// `WasmFormat::read_from`'s.
+    /// The app's `_resolve` isn't used, and the call has a clone of the file,
+    /// as `WasmFormat::read` says.
     #[cfg(wcmp)]
-    fn read_from(
-        &self,
-        path: Option<&Path>,
-        data: Arc<Vec<u8>>,
-        _resolve: Resolver<'_>,
-    ) -> Result<MeshFile, String> {
+    fn read(&self, file: &SourceFile, _resolve: Resolver<'_>) -> Result<MeshFile, String> {
         let call = crate::call::Call::ReadMesh {
             format: self.info.id.clone(),
-            path: path.map(Path::to_path_buf),
-            data,
+            file: file.clone(),
         };
         self.template.call(call, None)?.into_mesh()
     }
 
     #[cfg(not(wcmp))]
-    fn read_from(
-        &self,
-        path: Option<&Path>,
-        data: Arc<Vec<u8>>,
-        _resolve: Resolver<'_>,
-    ) -> Result<MeshFile, String> {
+    fn read(&self, file: &SourceFile, _resolve: Resolver<'_>) -> Result<MeshFile, String> {
         let limits = &self.template.limits;
         (self.template).formats_call(limits.file_time, |guest, store| {
-            read_mesh_with(guest, store, &self.info.id, path, data, limits.host_memory)
+            read_mesh_with(guest, store, &self.info.id, file, limits.host_memory)
         })
     }
 
@@ -170,23 +145,22 @@ impl MeshFormat for WasmMeshFormat {
     }
 }
 
-/// Reads the mesh file `data` (at `path`, if known: the files it refers to
-/// are fetched from its folder, up to `room` bytes) with format `id` of
-/// `guest`.
+/// Reads the mesh file `file` with format `id` of `guest`, as
+/// [`crate::format::read_with`] does a splat file.
 pub(crate) fn read_mesh_with(
     guest: &Guest,
     store: &mut engine::Store<State>,
     id: &str,
-    path: Option<&Path>,
-    data: Arc<Vec<u8>>,
+    file: &SourceFile,
     room: usize,
 ) -> HostResult<MeshFile> {
+    let opened = match Opened::of(file, file.name()) {
+        Ok(opened) => opened,
+        Err(why) => return Ok(Err(why)),
+    };
     let state = store.data_mut();
-    state.files = Files::new(path, room);
-    let lent = state.table.push(crate::format::Source::Lent {
-        name: file_name(path),
-        data,
-    })?;
+    state.files = Files::new(file.path(), room);
+    let lent = state.table.push(crate::format::Source::Lent(opened))?;
     let builder = Builder::reading(&state.builders);
     let builder = state.table.push(builder)?;
     let (source, files) = (Resource::new_borrow(lent.rep()), Resource::new_borrow(0));

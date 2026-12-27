@@ -29,8 +29,8 @@ fn main() {
     let path = std::env::args().nth(1).expect("usage: sh_bands <file>");
     let t = Instant::now();
     let data = std::fs::read(&path).expect("read file");
-    let mut doc = if gw_io::project::is_project(&data) {
-        gw_io::project::read_project(&data)
+    let mut doc = if gw_io::project::is_project(std::io::Cursor::new(&data)) {
+        gw_io::project::read_project(std::io::Cursor::new(&data))
             .expect("read project")
             .document
     } else {

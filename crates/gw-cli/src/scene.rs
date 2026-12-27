@@ -11,7 +11,8 @@ use gw_core::{
     SplatState, Touch, Trs,
 };
 use gw_plugin_headless::{
-    FileFormat, FileFormats, SceneCamera, ViewSettings, mesh_file_document, splats_to_write,
+    FileFormat, FileFormats, SceneCamera, SourceFile, ViewSettings, mesh_file_document,
+    splats_to_write,
 };
 
 use crate::plugins;
@@ -39,8 +40,7 @@ fn formats() -> FileFormats {
 /// its splats: a layer for each, stood upright, and no meshes.
 pub(crate) fn read(path: &Path) -> Result<Scene, String> {
     let in_file = |e: String| format!("{}: {e}", path.display());
-    let data = Arc::new(std::fs::read(path).map_err(|e| in_file(e.to_string()))?);
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let file = SourceFile::at(path).map_err(in_file)?;
     let beside = |file: &str| std::fs::read(path.with_file_name(file)).ok();
     let formats = formats();
     let scene = |kind: &str, document: Document| Scene {
@@ -51,18 +51,16 @@ pub(crate) fn read(path: &Path) -> Result<Scene, String> {
         camera: None,
         view: None,
     };
-    match formats.reader_for(&name, &data) {
+    match formats.reader_for(&file) {
         Some(FileFormat::Splats(format)) => {
-            let file = format.read_from(Some(path), Arc::clone(&data), &beside);
-            let file = file.map_err(in_file)?;
+            let file = format.read(&file, &beside).map_err(in_file)?;
             Ok(Scene {
                 antialiased: file.antialiased,
                 ..scene(format.name(), Document::new(file.cloud, stem(path)))
             })
         }
         Some(FileFormat::Mesh(format)) => {
-            let file = format.read_from(Some(path), Arc::clone(&data), &beside);
-            let mut file = file.map_err(in_file)?;
+            let mut file = format.read(&file, &beside).map_err(in_file)?;
             if file.splats.is_empty() {
                 return Err(in_file(
                     "a mesh; gwcli reads splat files and projects".into(),
@@ -74,7 +72,7 @@ pub(crate) fn read(path: &Path) -> Result<Scene, String> {
             Ok(scene(format.name(), document))
         }
         Some(FileFormat::Project(format)) => {
-            let read = format.read(&data, &beside).map_err(in_file)?;
+            let read = format.read(&file, &beside).map_err(in_file)?;
             for what in &read.left_out {
                 eprintln!("warning: {}: {what}", path.display());
             }

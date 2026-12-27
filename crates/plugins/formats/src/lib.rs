@@ -16,11 +16,13 @@ use gw_core::SplatCloud;
 use gw_core::lighting::LightingSettings;
 use gw_core::mesh::{FlatMesh, MeshFile, MeshScene};
 use gw_io::Format;
+use gw_io::ply::PlyKind;
 use gw_io::project::{Project, ProjectSave};
 use gw_plugin_headless::serde::{Deserialize, Serialize};
 use gw_plugin_headless::{
     FileFormats, HeadlessPlugin, HeadlessRegistry, MeshFormat, ProjectFormat, Resolver, Scene,
-    SceneCamera, SplatFile, SplatFormat, ViewSettings, WriteSeek, glam, gw_core, serde_json,
+    SceneCamera, SourceFile, SplatFile, SplatFormat, ViewSettings, WriteSeek, glam, gw_core,
+    serde_json,
 };
 
 /// The File Formats plugin.
@@ -65,8 +67,8 @@ impl SplatFormat for IoFormat {
         self.format.suffix()
     }
 
-    fn sniff(&self, data: &[u8]) -> bool {
-        self.format.sniff(data)
+    fn sniff(&self, file: &SourceFile) -> bool {
+        file.open().is_ok_and(|file| self.format.sniff(file))
     }
 
     /// glTF's splats are read by [`Gltf`], the mesh format, which keeps
@@ -83,8 +85,14 @@ impl SplatFormat for IoFormat {
         self.format == Format::GltfSplats
     }
 
-    fn read(&self, data: &[u8], _resolve: Resolver<'_>) -> Result<SplatFile, String> {
-        let imported = gw_io::read_format(self.format, data).map_err(|e| e.to_string())?;
+    /// PLY is read a part at a time, as its files are the big ones: the others
+    /// are compressed.
+    fn read(&self, file: &SourceFile, _resolve: Resolver<'_>) -> Result<SplatFile, String> {
+        let imported = match self.format {
+            Format::Ply | Format::CompressedPly => gw_io::read_ply(file.open()?, file.size()),
+            format => gw_io::read_format(format, &file.bytes()?),
+        };
+        let imported = imported.map_err(|e| e.to_string())?;
         // Every field, not `..SplatFile::new`: a field added to the API
         // should stop this building until the formats say what they read.
         Ok(SplatFile {
@@ -115,8 +123,8 @@ impl MeshFormat for Gltf {
         &["glb", "gltf"]
     }
 
-    fn sniff(&self, data: &[u8]) -> bool {
-        gw_io::mesh::gltf::is_glb(data)
+    fn sniff(&self, file: &SourceFile) -> bool {
+        gw_io::mesh::gltf::is_glb(&file.head(4))
     }
 
     fn can_read(&self) -> bool {
@@ -127,8 +135,8 @@ impl MeshFormat for Gltf {
         true
     }
 
-    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshFile, String> {
-        gw_io::mesh::gltf::read_gltf_file(data, resolve).map_err(|e| e.to_string())
+    fn read(&self, file: &SourceFile, resolve: Resolver<'_>) -> Result<MeshFile, String> {
+        gw_io::mesh::gltf::read_gltf_file(&file.bytes()?, resolve).map_err(|e| e.to_string())
     }
 
     fn write(&self, scene: &MeshScene, mut out: &mut dyn std::io::Write) -> Result<(), String> {
@@ -152,8 +160,8 @@ impl MeshFormat for Obj {
         true
     }
 
-    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshFile, String> {
-        gw_io::mesh::obj::read_obj(data, resolve).map_err(|e| e.to_string())
+    fn read(&self, file: &SourceFile, resolve: Resolver<'_>) -> Result<MeshFile, String> {
+        gw_io::mesh::obj::read_obj(&file.bytes()?, resolve).map_err(|e| e.to_string())
     }
 }
 
@@ -171,8 +179,8 @@ impl MeshFormat for PlyMesh {
         &["ply"]
     }
 
-    fn sniff(&self, data: &[u8]) -> bool {
-        data.starts_with(b"ply") && !gw_io::ply::is_splat_ply(data) && gw_io::ply::is_mesh_ply(data)
+    fn sniff(&self, file: &SourceFile) -> bool {
+        (file.open()).is_ok_and(|file| PlyKind::of(file) == Some(PlyKind::Mesh))
     }
 
     fn can_read(&self) -> bool {
@@ -187,8 +195,8 @@ impl MeshFormat for PlyMesh {
         false
     }
 
-    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshFile, String> {
-        gw_io::ply::read_mesh_ply(data, resolve).map_err(|e| e.to_string())
+    fn read(&self, file: &SourceFile, resolve: Resolver<'_>) -> Result<MeshFile, String> {
+        gw_io::ply::read_mesh_ply(&file.bytes()?, resolve).map_err(|e| e.to_string())
     }
 
     fn write(&self, scene: &MeshScene, mut out: &mut dyn std::io::Write) -> Result<(), String> {
@@ -270,8 +278,8 @@ impl ProjectFormat for GwProject {
         &[gw_io::project::EXTENSION]
     }
 
-    fn sniff(&self, data: &[u8]) -> bool {
-        gw_io::project::is_project(data)
+    fn sniff(&self, file: &SourceFile) -> bool {
+        file.open().is_ok_and(gw_io::project::is_project)
     }
 
     fn can_read(&self) -> bool {
@@ -283,12 +291,12 @@ impl ProjectFormat for GwProject {
     }
 
     /// Projects hold every file they need.
-    fn read(&self, data: &[u8], _resolve: Resolver<'_>) -> Result<Scene, String> {
+    fn read(&self, file: &SourceFile, _resolve: Resolver<'_>) -> Result<Scene, String> {
         let Project {
             mut document,
             settings,
             left_out,
-        } = gw_io::project::read_project(data).map_err(|e| e.to_string())?;
+        } = gw_io::project::read_project(file.open()?).map_err(|e| e.to_string())?;
         // Projects of 0.8 and before have one captured light, the scene's.
         let captured_light = settings["lighting"]["captured_light"].as_f64();
         if let Some(light) = captured_light.map(|l| l as f32).filter(|l| *l > 0.0) {
@@ -404,9 +412,10 @@ mod tests {
     /// What `formats` read `data` (named `name`) as: a mesh's
     /// triangle count, or `None` for splats.
     fn read(formats: &FileFormats, name: &str, data: &[u8]) -> Option<usize> {
-        match formats.reader_for(name, &Arc::new(data.to_vec())) {
+        let file = SourceFile::from_bytes(name, data.to_vec());
+        match formats.reader_for(&file) {
             Some(FileFormat::Mesh(format)) => {
-                let file = format.read(data, &gw_io::mesh::no_files).unwrap();
+                let file = format.read(&file, &gw_io::mesh::no_files).unwrap();
                 Some(file.scene.stats().triangles)
             }
             Some(FileFormat::Splats(_)) => None,
@@ -478,13 +487,13 @@ mod tests {
         };
         let mut bytes = std::io::Cursor::new(Vec::new());
         GwProject.write(&scene, &mut bytes).unwrap();
-        let bytes = Arc::new(bytes.into_inner());
         // By content, whatever the name.
+        let file = SourceFile::from_bytes("scene.zip", bytes.into_inner());
         let formats = formats();
-        let Some(FileFormat::Project(format)) = formats.reader_for("scene.zip", &bytes) else {
+        let Some(FileFormat::Project(format)) = formats.reader_for(&file) else {
             panic!("not read as a project");
         };
-        let read = format.read(&bytes, &gw_io::mesh::no_files).unwrap();
+        let read = format.read(&file, &gw_io::mesh::no_files).unwrap();
         assert_eq!(read.document.layers()[0].name, "Tri");
         let got = read.camera.unwrap();
         let up = read.document.up_axis();
@@ -512,9 +521,8 @@ mod tests {
         };
         let mut bytes = std::io::Cursor::new(Vec::new());
         save.write(&mut bytes).unwrap();
-        let read = GwProject
-            .read(&bytes.into_inner(), &gw_io::mesh::no_files)
-            .unwrap();
+        let file = SourceFile::from_bytes("a.gwproj", bytes.into_inner());
+        let read = GwProject.read(&file, &gw_io::mesh::no_files).unwrap();
         assert_eq!(read.document.layers()[0].captured_light, 2.0);
         assert!(read.document.lighting().relight);
     }
@@ -537,11 +545,11 @@ mod tests {
         cloud.sh_dc.push([0.0; 3]);
         let mut bytes = Vec::new();
         splats.write(&cloud, false, &mut bytes).unwrap();
-        let bytes = Arc::new(bytes);
-        let Some(FileFormat::Mesh(format)) = formats.reader_for("s.glb", &bytes) else {
+        let file = SourceFile::from_bytes("s.glb", bytes);
+        let Some(FileFormat::Mesh(format)) = formats.reader_for(&file) else {
             panic!("not read as a glTF");
         };
-        let file = format.read(&bytes, &gw_io::mesh::no_files).unwrap();
+        let file = format.read(&file, &gw_io::mesh::no_files).unwrap();
         assert_eq!(file.scene.stats().meshes, 0);
         assert_eq!(file.splats[0].cloud.positions, cloud.positions);
     }

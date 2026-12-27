@@ -3,11 +3,6 @@
 
 use super::{Element, Format, Header, PlyError, Property, ScalarType, parse_header};
 
-/// Whether `data` is a PLY with faces.
-pub fn is_mesh_ply(data: &[u8]) -> bool {
-    parse_header(data).is_ok_and(|h| h.elements.iter().any(|e| e.name == "face" && e.count > 0))
-}
-
 /// The body of a PLY file, read one value at a time.
 enum Body<'a> {
     Ascii(std::str::SplitAsciiWhitespace<'a>),
@@ -19,8 +14,7 @@ enum Body<'a> {
 }
 
 impl<'a> Body<'a> {
-    fn new(data: &'a [u8], header: &Header) -> Result<Self, PlyError> {
-        let body = &data[header.body_offset..];
+    fn new(body: &'a [u8], header: &Header) -> Result<Self, PlyError> {
         Ok(match header.format {
             Format::Ascii => Self::Ascii(
                 std::str::from_utf8(body)
@@ -62,14 +56,15 @@ impl<'a> Body<'a> {
 /// polygon faces. A texture named in a `comment TextureFile` line is loaded
 /// through `resolve`.
 pub fn read_mesh_ply(
-    data: &[u8],
+    mut data: &[u8],
     resolve: crate::mesh::Resolver,
 ) -> Result<gw_core::mesh::MeshFile, crate::IoError> {
     use std::sync::Arc;
 
     use gw_core::mesh::{Material, Mesh, MeshFile, MeshScene, Primitive, TextureRef};
 
-    let header = parse_header(data)?;
+    let size = data.len() as u64;
+    let header = parse_header(&mut data, size)?;
     let mut body = Body::new(data, &header)?;
 
     let mut columns: [Vec<f32>; 12] = Default::default();
@@ -323,7 +318,7 @@ fn skip_element_values(body: &mut Body, element: &Element) -> Result<(), PlyErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ply::is_splat_ply;
+    use crate::ply::PlyKind;
 
     #[test]
     fn ascii_mesh_with_colors_and_a_quad() {
@@ -346,7 +341,8 @@ end_header
 0 1 0 255 0 0
 4 0 1 2 3
 ";
-        assert!(is_mesh_ply(data.as_bytes()) && !is_splat_ply(data.as_bytes()));
+        let kind = PlyKind::of(std::io::Cursor::new(data));
+        assert_eq!(kind, Some(PlyKind::Mesh));
         let scene = read_mesh_ply(data.as_bytes(), &crate::mesh::no_files)
             .unwrap()
             .scene;

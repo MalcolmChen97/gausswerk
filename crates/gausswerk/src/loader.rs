@@ -15,9 +15,12 @@ use gw_core::mesh::{MeshFile, MeshScene};
 use gw_core::{Base, SplatCloud};
 pub(crate) use gw_plugin_api::FileFormats as Formats;
 use gw_plugin_api::{
-    FileFormat, MeshFormat, Message, ProjectFormat, Scene, SplatFormat, WriteSeek,
+    FileFormat, MeshFormat, Message, ProjectFormat, Scene, SourceFile, SplatFormat, WriteSeek,
 };
 use gw_plugin_kit::files::{base_name, file_error};
+
+#[cfg(target_arch = "wasm32")]
+use crate::web_files::WebFile;
 
 /// What to do with a loaded file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,22 +197,19 @@ fn is_primary(name: &str, formats: &Formats) -> bool {
 }
 
 /// Reads splats, a mesh or a whole scene with the format that recognizes
-/// the file (see [`Formats::reader_for`]). `path`: where the file is, if
-/// it was read from disk.
+/// `file` (see [`Formats::reader_for`]).
 ///
 /// Splats are put in Morton order of where they are in the scene
 /// (`SplatCloud::morton_order`), so that they draw fast whatever order the
 /// file kept them in: nothing refers to them by index yet.
 fn read_with_formats(
-    name: &str,
-    path: Option<&std::path::Path>,
-    bytes: &Arc<Vec<u8>>,
+    file: &SourceFile,
     resolve: gw_io::Resolver,
     formats: &Formats,
 ) -> Result<Content, Message> {
-    match formats.reader_for(name, bytes) {
+    match formats.reader_for(file) {
         Some(FileFormat::Splats(format)) => {
-            let mut file = format.read_from(path, Arc::clone(bytes), resolve)?;
+            let mut file = format.read(file, resolve)?;
             let order = file.cloud.morton_order();
             file.cloud.permute(&order);
             Ok(Content::Splats {
@@ -218,7 +218,7 @@ fn read_with_formats(
             })
         }
         Some(FileFormat::Mesh(format)) => {
-            let mut file = format.read_from(path, Arc::clone(bytes), resolve)?;
+            let mut file = format.read(file, resolve)?;
             for placed in &mut file.splats {
                 let order = placed.cloud.morton_order();
                 placed.cloud.permute(&order);
@@ -226,7 +226,7 @@ fn read_with_formats(
             Ok(Content::Mesh(file))
         }
         Some(FileFormat::Project(format)) => {
-            let mut scene = format.read(bytes, resolve)?;
+            let mut scene = format.read(file, resolve)?;
             // A format that kept a share of the document leaves it as it
             // is (`open_project` then refuses it).
             if let Some(doc) = Arc::get_mut(&mut scene.document) {
@@ -250,37 +250,47 @@ fn read_with_formats(
     }
 }
 
+fn read_content(
+    file: &SourceFile,
+    mode: LoadMode,
+    resolve: gw_io::Resolver,
+    formats: &Formats,
+) -> Result<Content, Message> {
+    let name = file.name();
+    if mode == LoadMode::Recipe {
+        String::from_utf8(file.bytes()?.to_vec())
+            .map(Content::Recipe)
+            .map_err(|_| "it isn't text".into())
+    } else if mode == LoadMode::Environment || gw_io::is_environment(name) {
+        gw_io::read_environment(name, &file.bytes()?)
+            .map(Content::Environment)
+            .map_err(|e| e.to_string().into())
+    } else {
+        read_with_formats(file, resolve, formats)
+    }
+}
+
 fn parse(
-    name: String,
-    path: Option<&std::path::Path>,
-    bytes: &Arc<Vec<u8>>,
+    file: &SourceFile,
     mode: LoadMode,
     resolve: gw_io::Resolver,
     formats: &Formats,
 ) -> FileResult {
-    let content = if mode == LoadMode::Recipe {
-        String::from_utf8(bytes.to_vec())
-            .map(Content::Recipe)
-            .map_err(|_| "it isn't text".into())
-    } else if mode == LoadMode::Environment || gw_io::is_environment(&name) {
-        gw_io::read_environment(&name, bytes)
-            .map(Content::Environment)
-            .map_err(|e| e.to_string().into())
-    } else {
-        read_with_formats(&name, path, bytes, resolve, formats)
-    };
+    let content = read_content(file, mode, resolve, formats);
     // Environment maps don't replace or add to the scene.
     let mode = match content {
         Ok(Content::Environment(_)) => LoadMode::Environment,
         _ => mode,
     };
-    let whole = path.map_or_else(|| name.clone(), |p| p.display().to_string());
+    let name = file.name().to_owned();
+    let path = file.path().map(std::path::Path::to_path_buf);
+    let whole = (path.as_ref()).map_or_else(|| name.clone(), |p| p.display().to_string());
     FileResult::Loaded(
         content
             .map(|content| {
                 Box::new(Loaded {
                     name,
-                    path: None,
+                    path,
                     content,
                     mode,
                 })
@@ -289,27 +299,23 @@ fn parse(
     )
 }
 
-/// Parses every primary file among `files` (name, bytes), resolving the
-/// files they refer to among the others by name.
+/// Parses every primary file among `files`, resolving the files they refer to
+/// among the others by name.
 #[cfg(target_arch = "wasm32")]
-fn parse_batch(
-    files: &[(String, Arc<Vec<u8>>)],
-    mode: LoadMode,
-    formats: &Formats,
-) -> Vec<FileResult> {
+fn parse_batch(files: &[SourceFile], mode: LoadMode, formats: &Formats) -> Vec<FileResult> {
     let resolve = |path: &str| {
         let wanted = base_name(path);
-        files
-            .iter()
-            .find(|(name, _)| base_name(name).eq_ignore_ascii_case(wanted))
-            .map(|(_, bytes)| bytes.to_vec())
+        let mut named = files.iter();
+        let file = named.find(|f| base_name(f.name()).eq_ignore_ascii_case(wanted))?;
+        file.bytes().ok().map(|bytes| bytes.to_vec())
     };
     files
         .iter()
-        .filter(|(name, _)| {
-            is_primary(name, formats) || matches!(mode, LoadMode::Environment | LoadMode::Recipe)
+        .filter(|file| {
+            is_primary(file.name(), formats)
+                || matches!(mode, LoadMode::Environment | LoadMode::Recipe)
         })
-        .map(|(name, bytes)| parse(name.clone(), None, bytes, mode, &resolve, formats))
+        .map(|file| parse(file, mode, &resolve, formats))
         .collect()
 }
 
@@ -320,24 +326,18 @@ fn parse_batch(
 fn parse_in_background(
     ctx: &egui::Context,
     tx: Sender<(Option<u64>, FileResult)>,
-    files: Vec<(String, Vec<u8>)>,
+    files: Vec<SourceFile>,
     mode: LoadMode,
     formats: Formats,
     count: usize,
     finish: impl FnOnce(Vec<FileResult>) -> Vec<FileResult> + Send + 'static,
 ) {
-    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    let names: Vec<&str> = files.iter().map(SourceFile::name).collect();
     let crash_message = Message::new(format!(
         "Couldn't open {}: the reader crashed.",
         names.join(", ")
     ));
     let crash_tx = tx.clone();
-    // Shared with the formats: a sandboxed plugin's may read on its own
-    // worker, and keep a file after this stops waiting for it.
-    let files: Vec<_> = files
-        .into_iter()
-        .map(|(name, bytes)| (name, Arc::new(bytes)))
-        .collect();
     let parse = move || {
         for result in finish(parse_batch(&files, mode, &formats)) {
             let _ = tx.send((None, result));
@@ -496,15 +496,7 @@ impl Loader {
             let mut files = Vec::new();
             for file in picked {
                 let name = file.file_name();
-                match read_file(file.inner()).await {
-                    Ok(bytes) => files.push((name, bytes)),
-                    Err(e) => {
-                        let error = file_error("open", &name, e);
-                        let _ = tx.send((None, FileResult::Loaded(Err(error))));
-                        ctx.request_repaint();
-                        return;
-                    }
-                }
+                files.push(WebFile::new(file.inner().clone()).source(name));
             }
             parse_in_background(&ctx, tx, files, mode, formats, 1, |results| {
                 vec![Self::batch_result(results)]
@@ -546,10 +538,6 @@ impl Loader {
         let tx = self.tx.clone();
         let crash_tx = self.tx.clone();
         let formats = self.formats.clone();
-        let name = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        );
         let whole = path.display().to_string();
         let crash_message = file_error("open", &whole, "the reader crashed");
         let read = move || {
@@ -565,17 +553,9 @@ impl Loader {
                     .or_else(|_| std::fs::read(dir.join(base_name(rel))))
                     .ok()
             };
-            let result = match std::fs::read(&path).map(Arc::new) {
-                Ok(bytes) => {
-                    match parse(name.clone(), Some(&path), &bytes, mode, &resolve, &formats) {
-                        FileResult::Loaded(Ok(mut loaded)) => {
-                            loaded.path = Some(path.clone());
-                            FileResult::Loaded(Ok(loaded))
-                        }
-                        result => result,
-                    }
-                }
-                Err(e) => FileResult::Loaded(Err(file_error("open", &whole, e.to_string()))),
+            let result = match SourceFile::at(&path) {
+                Ok(file) => parse(&file, mode, &resolve, &formats),
+                Err(e) => FileResult::Loaded(Err(file_error("open", &whole, e))),
             };
             let _ = tx.send((None, result));
         };
@@ -626,12 +606,13 @@ impl Loader {
                 let mut files = Vec::new();
                 for file in dropped {
                     let name = name(&file);
-                    let bytes = match file.web_file() {
-                        Some(file) => read_file(file).await,
-                        None => file.bytes_async().await,
+                    let source = match file.web_file() {
+                        Some(file) => Ok(WebFile::new(file.clone()).source(name.as_str())),
+                        None => (file.bytes_async().await)
+                            .map(|bytes| SourceFile::from_bytes(name.as_str(), bytes)),
                     };
-                    match bytes {
-                        Ok(bytes) => files.push((name, bytes)),
+                    match source {
+                        Ok(file) => files.push(file),
                         Err(e) => log::warn!("{name}: {e}"),
                     }
                 }
@@ -882,33 +863,6 @@ impl Loader {
     }
 }
 
-/// The bytes of `file`, read a piece at a time: the browser hands over each in
-/// memory of its own, which it may keep for long after it's copied from.
-#[cfg(target_arch = "wasm32")]
-async fn read_file(file: &web_sys::File) -> Result<Vec<u8>, String> {
-    use eframe::wasm_bindgen::JsValue;
-    const PIECE: usize = 16 << 20;
-    let err = |e: JsValue| format!("the browser couldn't read it: {e:?}");
-    let too_big = |_| "it doesn't fit in the browser's memory".to_owned();
-    // Past `usize`, the cast gives its highest value, which doesn't fit either.
-    let size = file.size() as usize;
-    let mut bytes = Vec::new();
-    bytes.try_reserve_exact(size).map_err(too_big)?;
-    while bytes.len() < size {
-        let start = bytes.len();
-        let end = size.min(start + PIECE);
-        let piece = file.slice_with_f64_and_f64(start as f64, end as f64);
-        let piece = wasm_bindgen_futures::JsFuture::from(piece.map_err(err)?.array_buffer());
-        let piece = js_sys::Uint8Array::new(&piece.await.map_err(err)?);
-        if piece.length() as usize != end - start {
-            return Err("it changed while it was read".into());
-        }
-        bytes.resize(end, 0);
-        piece.copy_to(&mut bytes[start..]);
-    }
-    Ok(bytes)
-}
-
 /// Makes the browser download `bytes` as a file called `name`.
 #[cfg(target_arch = "wasm32")]
 fn download(name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -993,13 +947,10 @@ mod tests {
         fn can_read(&self) -> bool {
             true
         }
-        fn read_from(
-            &self,
-            path: Option<&std::path::Path>,
-            _: Arc<Vec<u8>>,
-            _: gw_io::Resolver,
-        ) -> Result<MeshFile, String> {
-            let name = path.map_or("none".into(), |p| p.display().to_string());
+        fn read(&self, file: &SourceFile, _: gw_io::Resolver) -> Result<MeshFile, String> {
+            let name = file
+                .path()
+                .map_or("none".into(), |p| p.display().to_string());
             let mesh = gw_core::mesh::Mesh::new(name, Vec::new());
             Ok(MeshFile::new(MeshScene::single(mesh)))
         }
@@ -1010,18 +961,17 @@ mod tests {
         let mut registry = gw_plugin_api::Registry::default();
         registry.register_mesh_format(WherePath);
         let formats = registry.file_formats().clone();
-        let read = |path: Option<&std::path::Path>| {
-            let empty = Arc::new(Vec::new());
-            let content =
-                read_with_formats("m.where", path, &empty, &gw_io::mesh::no_files, &formats);
-            match content {
+        let read =
+            |file: &SourceFile| match read_with_formats(file, &gw_io::mesh::no_files, &formats) {
                 Ok(Content::Mesh(file)) => file.scene.nodes[0].name.clone(),
                 _ => panic!("not read as a mesh"),
-            }
-        };
-        let path = std::path::Path::new("models").join("m.where");
-        assert_eq!(read(Some(&path)), path.display().to_string());
-        assert_eq!(read(None), "none");
+            };
+        let path = std::env::temp_dir().join(format!("gw_loader_{}.where", std::process::id()));
+        std::fs::write(&path, b"").unwrap();
+        let there = SourceFile::at(&path).unwrap();
+        assert_eq!(read(&there), path.display().to_string());
+        assert_eq!(read(&SourceFile::from_bytes("m.where", Vec::new())), "none");
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// A mesh format whose reader panics.
@@ -1037,12 +987,7 @@ mod tests {
         fn can_read(&self) -> bool {
             true
         }
-        fn read_from(
-            &self,
-            _: Option<&std::path::Path>,
-            _: Arc<Vec<u8>>,
-            _: gw_io::Resolver,
-        ) -> Result<MeshFile, String> {
+        fn read(&self, _: &SourceFile, _: gw_io::Resolver) -> Result<MeshFile, String> {
             panic!("a reader's bug")
         }
     }

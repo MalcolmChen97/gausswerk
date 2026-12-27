@@ -6,19 +6,18 @@
 use std::cmp::Reverse;
 use std::sync::Arc;
 
-use crate::{MeshFormat, ProjectFormat, SplatFormat};
+use crate::{MeshFormat, ProjectFormat, SourceFile, SplatFormat};
 
-/// The splat format to read the file `name` with: the first readable one
+/// The splat format to read `file` with: the first readable one
 /// that recognizes its content, else the first whose extension it has.
 pub fn format_for<'a>(
     formats: &'a [Arc<dyn SplatFormat>],
-    name: &str,
-    data: &Arc<Vec<u8>>,
+    file: &SourceFile,
 ) -> Option<&'a Arc<dyn SplatFormat>> {
     let readable = || formats.iter().filter(|f| f.can_read());
-    let ext = extension(name);
+    let ext = extension(file.name());
     readable()
-        .find(|f| f.sniff_shared(data))
+        .find(|f| f.sniff(file))
         .or_else(|| readable().find(|f| f.extensions().contains(&ext.as_str())))
 }
 
@@ -55,25 +54,25 @@ impl FileFormats {
         self.projects.push(Arc::new(format));
     }
 
-    /// The format to read the file `name` with: one that recognizes its
+    /// The format to read `file` with: one that recognizes its
     /// content (project formats first, then mesh, then splat formats), else
     /// one whose extension it has (project, then splat, then mesh formats,
     /// so a `.ply` that nothing recognizes is read as splats). Each format
     /// is asked about the content once: a sandboxed plugin's starts the
     /// plugin to answer.
-    pub fn reader_for(&self, name: &str, data: &Arc<Vec<u8>>) -> Option<FileFormat<'_>> {
+    pub fn reader_for(&self, file: &SourceFile) -> Option<FileFormat<'_>> {
         let projects = || self.projects.iter().filter(|f| f.can_read());
         let meshes = || self.meshes.iter().filter(|f| f.can_read());
         let splats = || self.splats.iter().filter(|f| f.can_read());
-        let ext = extension(name);
+        let ext = extension(file.name());
         let has_ext = |exts: &[&str]| exts.contains(&ext.as_str());
-        if let Some(project) = projects().find(|f| f.sniff(data)) {
+        if let Some(project) = projects().find(|f| f.sniff(file)) {
             return Some(FileFormat::Project(project));
         }
-        if let Some(mesh) = meshes().find(|f| f.sniff_shared(data)) {
+        if let Some(mesh) = meshes().find(|f| f.sniff(file)) {
             return Some(FileFormat::Mesh(mesh));
         }
-        if let Some(format) = splats().find(|f| f.sniff_shared(data)) {
+        if let Some(format) = splats().find(|f| f.sniff(file)) {
             return Some(FileFormat::Splats(format));
         }
         if let Some(project) = projects().find(|f| has_ext(f.extensions())) {
@@ -156,8 +155,8 @@ mod tests {
         fn extensions(&self) -> &[&str] {
             self.0
         }
-        fn sniff(&self, data: &[u8]) -> bool {
-            self.1.is_some_and(|h| data.starts_with(h))
+        fn sniff(&self, file: &SourceFile) -> bool {
+            self.1.is_some_and(|h| file.starts_with(h))
         }
         fn can_read(&self) -> bool {
             true
@@ -171,8 +170,8 @@ mod tests {
         fn extensions(&self) -> &[&str] {
             self.0
         }
-        fn sniff(&self, data: &[u8]) -> bool {
-            self.1.is_some_and(|h| data.starts_with(h))
+        fn sniff(&self, file: &SourceFile) -> bool {
+            self.1.is_some_and(|h| file.starts_with(h))
         }
         fn can_read(&self) -> bool {
             true
@@ -186,8 +185,8 @@ mod tests {
         fn extensions(&self) -> &[&str] {
             self.0
         }
-        fn sniff(&self, data: &[u8]) -> bool {
-            self.1.is_some_and(|h| data.starts_with(h))
+        fn sniff(&self, file: &SourceFile) -> bool {
+            self.1.is_some_and(|h| file.starts_with(h))
         }
         fn can_read(&self) -> bool {
             true
@@ -207,11 +206,13 @@ mod tests {
             projects: [Arc::new(Ext(&["proj"], Some(b"PK project"))) as Arc<dyn ProjectFormat>]
                 .into(),
         };
-        let kind = |name, data: &[u8]| match formats.reader_for(name, &Arc::new(data.to_vec())) {
-            Some(FileFormat::Project(_)) => Some("project"),
-            Some(FileFormat::Mesh(_)) => Some("mesh"),
-            Some(FileFormat::Splats(_)) => Some("splats"),
-            None => None,
+        let kind = |name, data: &[u8]| {
+            let file = SourceFile::from_bytes(name, data.to_vec());
+            formats.reader_for(&file).map(|format| match format {
+                FileFormat::Project(_) => "project",
+                FileFormat::Mesh(_) => "mesh",
+                FileFormat::Splats(_) => "splats",
+            })
         };
         assert_eq!(kind("a.ply", b"ply mesh"), Some("mesh"));
         assert_eq!(kind("a.ply", b"ply splats"), Some("splats"));

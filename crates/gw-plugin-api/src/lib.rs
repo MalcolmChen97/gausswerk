@@ -56,11 +56,11 @@ pub use gw_plugin_headless::{
     BarButton, Check, Command, CommandAbout, CommandInput, CommandPlace, Commands, FileFormat,
     FileFormats, HandBack, HeadlessPlugin, HeadlessRegistry, JobError, JobOutput, JobWork, Menu,
     MeshFormat, Message, Param, ParamChoice, ParamKind, ParamRange, ParamValues, ProjectFormat,
-    ReadyStep, Recipe, RecipeStep, RefinePart, RefineRequest, RefineThen, Refined, Resolver, Role,
-    Run, Scene, SceneCamera, SplatFile, SplatFormat, SplatRefine, StepDone, ViewSettings, When,
-    WriteSeek, command_problems, command_values, format_for, from_values, has_effect,
-    mesh_file_document, mesh_file_edit, mesh_layer, saved_values, splats_to_write, to_values,
-    values_from_text, views,
+    ReadSeek, ReadyStep, Recipe, RecipeStep, RefinePart, RefineRequest, RefineThen, Refined,
+    Resolver, Role, Run, Scene, SceneCamera, SourceFile, SourceReader, SplatFile, SplatFormat,
+    SplatRefine, StepDone, ViewSettings, When, WriteSeek, command_problems, command_values,
+    format_for, from_values, has_effect, mesh_file_document, mesh_file_edit, mesh_layer,
+    saved_values, splats_to_write, to_values, values_from_text, views,
 };
 pub use serde;
 pub use serde_json;
@@ -82,7 +82,7 @@ pub use self::panel::{
     ActiveObject, AppliesTo, CommandAction, PICK_REACH, Panel, PanelAbout, PanelKind, RunState,
     Section, SectionGroup, SectionRow,
 };
-pub use self::picked::{FileSource, PickedFile, PickedFiles, ReadSeek};
+pub use self::picked::{FileSource, PickedFile, PickedFiles};
 pub use self::registry::{PluginInfo, PluginKey, Registry, Unregistered};
 pub use self::request::{
     Answer, Asker, Request, RequestId, SelectionStep, StepKey, StrokeUse, Values,

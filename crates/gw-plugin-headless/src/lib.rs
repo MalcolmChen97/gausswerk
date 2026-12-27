@@ -21,6 +21,7 @@ mod param;
 mod place;
 mod recipe;
 mod registry;
+mod source;
 mod view;
 pub mod views;
 
@@ -52,6 +53,7 @@ pub use self::param::{
 pub use self::place::{BarButton, Menu, Role};
 pub use self::recipe::{ReadyStep, Recipe, RecipeStep, StepDone};
 pub use self::registry::HeadlessRegistry;
+pub use self::source::{ReadSeek, SourceFile, SourceReader};
 pub use self::view::ViewSettings;
 
 /// A plugin that needs no window: one of file formats and commands. The app
