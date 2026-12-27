@@ -66,7 +66,8 @@
 
   `_X` is short for `GAUSSWERK_TEST_X`. Benchmarks outside the tests:
   `gw-render/examples/render_bench.rs` (a `.gwproj`'s saved camera, GPU timestamps;
-  `RELIGHT=1`, `UNCHUNKED=1`, `FILE_ORDER=1`), `ops/collision/examples/collision.rs` (walk tiles around a file's middle;
+  `RELIGHT=1`, `UNCHUNKED=1`, `FILE_ORDER=1`), `gw-render/examples/edit_bench.rs` (edits, undo, what the history
+  keeps and uploads, on a `.gwproj` or a scene of its own; `REPEATS`), `ops/collision/examples/collision.rs` (walk tiles around a file's middle;
   `ALL=1` for every tile), and `gw-io`'s examples (`inspect`, `convert`, `sh_bands`).
 - Driving the web app (`automation.rs`, feature `automation`:
   `crates/gausswerk/web.sh serve --features automation`): `window.gausswerk` reads the UI through egui's
