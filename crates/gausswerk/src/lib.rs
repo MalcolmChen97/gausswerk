@@ -10,6 +10,8 @@
 mod app;
 #[cfg(all(target_arch = "wasm32", feature = "automation"))]
 mod automation;
+#[cfg(target_arch = "wasm32")]
+mod frames_in_flight;
 // The web app's window icon is the favicon (`assets/icon.ico`); both
 // show the logo on the welcome screen.
 mod icon;
@@ -252,6 +254,7 @@ fn start(registry: Registry) -> Result<(), Box<dyn std::error::Error>> {
                 Box::new(|cc| {
                     #[cfg(feature = "automation")]
                     automation::install(&cc.egui_ctx);
+                    frames_in_flight::install(cc);
                     Ok(Box::new(GausswerkApp::new(cc, registry)))
                 }),
             )

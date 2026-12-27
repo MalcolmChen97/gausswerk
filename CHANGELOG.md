@@ -44,6 +44,8 @@ only.
   faster, in little more than half the memory, and a big scene fills in as it reaches the GPU rather
   than holding up the interface until it's all there. View-dependent color past what one GPU buffer holds (22
   million splats at SH degree 3 on many cards) is kept in several, where its degree was lowered.
+- **The web app keeps up with the pointer** where the GPU is slower than the screen: the picture
+  follows it by two frames at most, where the browser let four or five queue up.
 - **Separate needs fewer strokes**: a short one on the object and one on its surroundings
   usually take all of it, straps and undersides included. A stroke on a part with a clear edge
   around it, such as a pocket, can take that part alone: another stroke adds the rest.
