@@ -17,7 +17,9 @@
 //   splat_local_position(i) -> vec3<f32>   its center in its layer's space
 //   splat_position(i) -> vec3<f32>    its center in the world
 //   splat_opacity(i) -> f32           as seen: after the sigmoid and the layer's opacity
-//   splat_color(i) -> vec3<f32>       its base color (0–1), with the layer's color adjustment
+//   splat_color(i) -> vec3<f32>       its base color (0–1), with the layer's color adjustment;
+//                                     black for a splat other than the one asked about, if
+//                                     the scene's colors take several buffers (`gw_sh_part`)
 //   splat_covariance(i) -> mat3x3<f32>  its shape in the world (the 3D covariance)
 // Filters and values ask only selectable splats (not hidden, locked, deleted
 // or cropped away, in a shown layer); colors ask every drawn one.
@@ -40,10 +42,13 @@ struct GwFilterParams {
 // Upper triangle of the local 3D covariance per splat.
 @group(0) @binding(2) var<storage, read> gw_covs: array<f32>;
 // f16 SH coefficients, as in `splat.wgsl`; coefficient 0 is 0.5 + C0 * dc.
+// Only the splats of `gw_sh_part`, which a dispatch is over.
 @group(0) @binding(3) var<storage, read> gw_sh: array<u32>;
 @group(0) @binding(4) var<storage, read> gw_state: array<u32>;
 @group(0) @binding(5) var<storage, read> gw_layers: array<LayerGpu>;
 // Binding 6 is the output, declared by the entry point's file.
+// The splats `gw_sh` holds: x = the first, y = the first after them.
+@group(0) @binding(7) var<uniform> gw_sh_part: vec4<u32>;
 
 // `project.wgsl`'s crop code reads crop volumes through this.
 fn layer_entry(i: u32) -> LayerGpu {
@@ -103,7 +108,10 @@ fn gw_sh_half(base: u32, h: u32) -> f32 {
 }
 
 fn splat_color(i: u32) -> vec3<f32> {
-    let base = i * gw_params.counts.z;
+    if i < gw_sh_part.x || i >= gw_sh_part.y {
+        return vec3<f32>(0.0);
+    }
+    let base = (i - gw_sh_part.x) * gw_params.counts.z;
     let dc = vec3<f32>(gw_sh_half(base, 0u), gw_sh_half(base, 1u), gw_sh_half(base, 2u));
     return clamp(splat_layer(i).color * dc, vec3<f32>(0.0), vec3<f32>(1.0));
 }
@@ -124,7 +132,13 @@ const GW_UNSELECTABLE: u32 = 14u;
 
 // The index of the splat this invocation works on.
 fn gw_index(lid: u32, wg: vec3<u32>) -> u32 {
-    return (wg.y * gw_params.counts.y + wg.x) * 256u + lid;
+    return gw_sh_part.x + (wg.y * gw_params.counts.y + wg.x) * 256u + lid;
+}
+
+// The first index past those of this dispatch, whose last row of workgroups
+// may go on past them.
+fn gw_end() -> u32 {
+    return min(gw_params.counts.x, gw_sh_part.y);
 }
 
 // Whether splat `i` is one plugins' shaders are asked about: selectable,

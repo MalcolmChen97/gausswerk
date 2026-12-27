@@ -61,6 +61,7 @@ struct AttributeParams {
 // Upper triangle of the local 3D covariance per splat.
 @group(0) @binding(2) var<storage, read> covs: array<f32>;
 // f16 SH coefficients, as in `splat.wgsl`; coefficient 0 is 0.5 + C0 * dc.
+// Only the splats of `sh_part`, which a dispatch is over.
 @group(0) @binding(3) var<storage, read> sh: array<u32>;
 @group(0) @binding(4) var<storage, read> state: array<u32>;
 @group(0) @binding(5) var<storage, read> layers: array<LayerGpu>;
@@ -71,6 +72,8 @@ struct AttributeParams {
 // from zero), then per attribute SLOTS counts of all splats, then SLOTS
 // counts of the selected ones.
 @group(0) @binding(7) var<storage, read_write> histogram: array<atomic<u32>>;
+// The splats `sh` holds: x = the first, y = the first after them.
+@group(0) @binding(8) var<uniform> sh_part: vec4<u32>;
 
 // `project.wgsl`'s crop code reads crop volumes through this.
 fn layer_entry(i: u32) -> LayerGpu {
@@ -97,7 +100,7 @@ const SELECTED: u32 = 1u;
 const UNSELECTABLE: u32 = 14u;
 
 fn splat_index(lid: u32, wg: vec3<u32>) -> u32 {
-    return (wg.y * params.counts.y + wg.x) * 256u + lid;
+    return sh_part.x + (wg.y * params.counts.y + wg.x) * 256u + lid;
 }
 
 fn sh_half(base: u32, h: u32) -> f32 {
@@ -187,7 +190,7 @@ const FOUR_PI: f32 = 12.566370614359172;
 // All attributes of splat `i` in `layer` (gw_core::attributes::Evaluator::values).
 fn splat_values(i: u32, layer: LayerGpu) -> array<f32, 14> {
     var v: array<f32, 14>;
-    let base = i * params.counts.z;
+    let base = (i - sh_part.x) * params.counts.z;
     let rgb = clamp(layer.color * sh_coeff(base, 0u), vec3<f32>(0.0), vec3<f32>(1.0));
     let h = hsv(rgb);
     v[HUE] = h.x;
@@ -241,7 +244,7 @@ struct Splat {
 fn splat_at(i: u32) -> Splat {
     var s: Splat;
     s.ok = false;
-    if i >= params.counts.x {
+    if i >= min(params.counts.x, sh_part.y) {
         return s;
     }
     let word = state[i];

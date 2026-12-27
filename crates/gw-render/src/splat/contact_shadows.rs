@@ -5,7 +5,7 @@
 use glam::Vec3;
 use gw_gpu::compute::{buffer_entry, dispatch_size};
 
-use super::layouts::make_bind_group;
+use super::layouts::{SplatBuffers, splat_group};
 use super::{FrameParams, GpuSplats, SkyView, SplatRenderer, Uniforms};
 use crate::placement::{LatticePoints, Placement};
 use crate::relight::RelightGpu;
@@ -163,21 +163,21 @@ impl SplatRenderer {
                         U::UNIFORM | U::COPY_DST,
                     );
                     // The listed splats take the place of the depth order.
-                    let bind_group = make_bind_group(
+                    let bind_group = splat_group(
                         device,
                         "splat contact shadow occluder",
                         &self.bind_group_layout,
-                        &[
-                            &uniforms,
+                        &SplatBuffers {
+                            uniforms: &uniforms,
                             centers,
                             covs,
-                            &candidates,
-                            sh,
+                            order: &candidates,
+                            sh: sh.any(),
                             state,
-                            &selection.hits,
+                            hits: &selection.hits,
                             layers,
                             contact_shade,
-                        ],
+                        },
                     );
                     (uniforms, bind_group)
                 })

@@ -26,11 +26,17 @@ struct Painted {
 impl Painted {
     /// `None` without a GPU.
     fn new(cloud: &SplatCloud) -> Option<Self> {
+        Self::with_sh_parts(cloud, u64::MAX)
+    }
+
+    /// With the splats' SH in buffers of at most `bytes`.
+    fn with_sh_parts(cloud: &SplatCloud, bytes: u64) -> Option<Self> {
         let Some((device, queue)) = device() else {
             eprintln!("no GPU adapter; skipping");
             return None;
         };
-        let renderer = SplatRenderer::new(&device, FORMAT);
+        let mut renderer = SplatRenderer::new(&device, FORMAT);
+        renderer.limit_sh_parts(bytes);
         let mut splats = renderer.upload(&device, &queue, cloud).unwrap();
         let n = cloud.len();
         splats.write_state(
@@ -321,6 +327,40 @@ fn a_stamp_preview_copies_the_colors_at_its_offset() {
     // From off the viewport: as they are.
     let (off, _) = draw(Vec2::new(-200.0, 0.0), Some(true));
     assert_eq!(off, red);
+}
+
+/// A big scene's SH takes several buffers: Blend sums over all of them, and
+/// Stamp copies from splats in others than the one it paints.
+#[test]
+fn previews_are_the_same_with_the_sh_in_parts() {
+    let cloud = wall();
+    // 8 bytes a splat: 256 splats a part.
+    let bytes = [u64::MAX, 8 * 256];
+    let [Some(mut whole), Some(mut parted)] =
+        bytes.map(|bytes| Painted::with_sh_parts(&cloud, bytes))
+    else {
+        return;
+    };
+    assert!(cloud.len() > 2 * 256);
+    let camera = Camera::new(1.0, [SIZE as u32; 2]);
+    let (middle, pixel) = (SIZE / 2.0, wall_pixel());
+    let ends = [[middle, 4.0], [middle, SIZE - 4.0]];
+    let blend = PaintPreview {
+        blend: Some(1.0),
+        ..brush(0.5)
+    };
+    // From below and across the seam: other rows, so other parts.
+    let stamp = PaintPreview {
+        stamp: Some(Vec2::new(2.0 / pixel, 2.0 / pixel)),
+        ..brush(1.0)
+    };
+    for (paint, name) in [(blend, "blend"), (stamp, "stamp")] {
+        let step = || Some(step(ends[0], ends[1], 1.0 / pixel, 0.5, true));
+        let expected = whole.draw(&camera, paint, step());
+        assert_eq!(parted.draw(&camera, paint, step()), expected, "{name}");
+        let undone = whole.draw(&camera, brush(0.0), None);
+        assert!(expected != undone, "{name} changes nothing");
+    }
 }
 
 #[test]

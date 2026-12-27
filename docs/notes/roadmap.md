@@ -224,11 +224,11 @@ the blending of the fragments in front, at low ones taking in the triangles.
   - Less headroom when the growth itself is big (the 25 % is for repeated pastes).
   - Writing the added splats (`GpuSplats::write_splats`) stages them all before one
     submission: submitting every so many chunks would cap the staging memory.
-- Buffers beyond the per-binding limit. SH reaches it first (96 B per splat at SH 3: ~22M
-  splats on a 2 GiB binding, as on DX12 and much of WebGPU; past that the SH degree drops, and
-  past ~76M the upload fails). `cs_project` already binds 8 storage buffers, WebGPU's
-  guaranteed maximum, so SH can't take a second binding: several buffers under the limit, with
-  a `cs_project` dispatch per chunk and a splat offset.
+- Buffers beyond the per-binding limit. The SH is in parts (`splat/sh_parts.rs`); the others are
+  bound whole, and the biggest (`projected`, 32 B per splat) reaches the limit at ~67M splats on
+  a 2 GiB binding, where the upload fails. Few cards have the memory for that many anyway.
+- On the web the SH degree isn't lowered when the GPU is out of memory: the browser says so too
+  late to try fewer (`SplatRenderer::allocate_sh`).
 
 ## Command line
 

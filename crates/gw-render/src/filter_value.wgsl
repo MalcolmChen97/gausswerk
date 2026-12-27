@@ -6,7 +6,7 @@
 @compute @workgroup_size(256)
 fn gw_cs_value(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
     let i = gw_index(lid, wg);
-    if i >= gw_params.counts.x {
+    if i >= gw_end() {
         return;
     }
     // WGSL has no NaN literal, and folds constant expressions that make one:

@@ -202,7 +202,7 @@ fn take(
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
     let w = invocation(lid, wg, groups);
-    if w >= stage.hits_at.w {
+    if w >= stage.hits_at.w || !in_part(w * 32u) {
         return;
     }
     let hit = hits[w];

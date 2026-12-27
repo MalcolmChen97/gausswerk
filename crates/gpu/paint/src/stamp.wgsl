@@ -153,6 +153,10 @@ fn colors(
         var seen = 0u;
         var base = 0u;
         let s = select(NONE, source_at(px.xy + params.offset.xy), px.z > 0.0);
+        if s != NONE && !in_part(s) {
+            // The dispatch with its source's part bound takes it.
+            continue;
+        }
         if s != NONE {
             var c: array<f32, 49>;
             for (var h = 0u; h + 1u < n; h++) {

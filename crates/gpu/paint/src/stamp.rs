@@ -202,13 +202,17 @@ impl StampGrid {
                 label: Some("stamp"),
                 timestamp_writes: None,
             });
-        pass.set_bind_group(0, &inputs, &[]);
         pass.set_bind_group(1, &self.bind_group, &[]);
-        let keep = (&passes.keep, cells);
-        let colors = (&passes.colors, words);
-        for (pipeline, (x, y)) in [keep].into_iter().filter(|_| fills).chain([colors]) {
-            pass.set_pipeline(pipeline);
-            pass.dispatch_workgroups(x, y, 1);
+        if fills {
+            pass.set_pipeline(&passes.keep);
+            pass.set_bind_group(0, inputs.any(), &[]);
+            pass.dispatch_workgroups(cells.0, cells.1, 1);
+        }
+        // Reads the SH of the splats' sources, wherever those are.
+        pass.set_pipeline(&passes.colors);
+        for part in inputs.parts() {
+            pass.set_bind_group(0, part, &[]);
+            pass.dispatch_workgroups(words.0, words.1, 1);
         }
         true
     }

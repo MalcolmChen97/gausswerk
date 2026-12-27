@@ -45,7 +45,7 @@ fn render_center_pixel_layer(
     ))
 }
 
-const TEST_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+pub(super) const TEST_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Renders `splats` with an identity camera looking down -Z, and returns
 /// the center pixel.
@@ -66,27 +66,27 @@ fn render_center(
 
 /// What a frame previews, for [`render_center_with`].
 #[derive(Default)]
-struct Previews<'a> {
+pub(super) struct Previews<'a> {
     /// Moves the selected splats.
-    transform: Option<Mat4>,
+    pub(super) transform: Option<Mat4>,
     /// Bends the selected splats.
-    lattice: Option<Lattice>,
+    pub(super) lattice: Option<Lattice>,
     /// A selection stroke in progress: its shape and mode.
-    stroke: Option<(SelectionRequest, SelectionMode)>,
+    pub(super) stroke: Option<(SelectionRequest, SelectionMode)>,
     /// Relights the splats.
-    relight: Option<Relight>,
+    pub(super) relight: Option<Relight>,
     /// Draws rings at the splats' edges.
-    rings: bool,
+    pub(super) rings: bool,
     /// A plugin's colors.
-    colors: Option<ShaderColors>,
+    pub(super) colors: Option<ShaderColors>,
     /// The selection's color (the default if `None`).
-    selection_color: Option<Vec3>,
+    pub(super) selection_color: Option<Vec3>,
     /// The SH degree drawn (0 unless set).
-    sh_degree: u32,
+    pub(super) sh_degree: u32,
     /// Recolors `stroke`'s hits (which then aren't a selection to show).
-    recolor: Option<Recolor>,
+    pub(super) recolor: Option<Recolor>,
     /// A feature's passes.
-    preview: Option<&'a mut dyn SplatPreview>,
+    pub(super) preview: Option<&'a mut dyn SplatPreview>,
 }
 
 /// Side of the image [`render_image`] draws, in pixels.
@@ -108,7 +108,7 @@ fn render_center_with(
 
 /// Renders `splats` like [`render_center_with`], and returns the whole
 /// `TEST_SIZE`² image (RGBA, row by row).
-fn render_image(
+pub(super) fn render_image(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     renderer: &SplatRenderer,
@@ -546,7 +546,7 @@ impl SplatPreview for EvenGreen {
         let inputs = stage.inputs();
         let mut pass = stage.encoder.begin_compute_pass(&Default::default());
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &inputs, &[]);
+        pass.set_bind_group(0, inputs.any(), &[]);
         pass.dispatch_workgroups(1, 1, 1);
         true
     }

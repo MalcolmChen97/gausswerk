@@ -866,7 +866,7 @@ The source may use these helpers, for splat `i` (`crates/gw-render/src/filter.wg
 | `splat_count()` | the number of splats |
 | `param(k)` | parameter `k` (`params`, up to 16 `vec4<f32>`) |
 | `splat_position(i)` / `splat_local_position(i)` | the center, in the world / in its layer |
-| `splat_color(i)` | the base color, 0–1, with the layer's color adjustment |
+| `splat_color(i)` | the base color, 0–1, with the layer's color adjustment; ask it of the splat the function is called for only, as on scenes of tens of millions of splats others may give black |
 | `splat_opacity(i)` | the opacity as seen (after the sigmoid and the layer's opacity) |
 | `splat_covariance(i)` | the shape in the world, a `mat3x3<f32>` |
 | `splat_selected(i)` | whether it's selected |

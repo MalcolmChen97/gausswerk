@@ -9,6 +9,8 @@ use gw_core::attributes::{
 };
 use gw_gpu::readback::Readback;
 
+use crate::splat::sh_parts::{ShPart, ShParts, ShSplit};
+
 /// The WGSL of the attribute passes.
 pub(crate) const SOURCE: &str = concat!(
     include_str!("project.wgsl"),
@@ -42,9 +44,22 @@ pub(crate) struct SplatLayout {
     pub count: u32,
     /// Workgroups of a dispatch over the splats (`dispatch_size`).
     pub groups: (u32, u32),
-    /// u32 words per splat in the SH buffer.
+    /// How the SH is divided, whose parts a pass is dispatched with.
+    pub sh_split: ShSplit,
+    /// u32 words per splat in the SH.
     pub sh_words: u32,
     pub sh_degree: u32,
+}
+
+impl SplatLayout {
+    /// Records a dispatch over the splats into `pass` with each of `groups`,
+    /// which bind the SH's parts in their order.
+    pub(crate) fn dispatch(self, pass: &mut wgpu::ComputePass<'_>, groups: &[wgpu::BindGroup]) {
+        for (group, (x, y)) in groups.iter().zip(self.sh_split.dispatches(self.count)) {
+            pass.set_bind_group(0, group, &[]);
+            pass.dispatch_workgroups(x, y, 1);
+        }
+    }
 }
 
 impl AttributeParams {
@@ -103,7 +118,7 @@ impl AttributePipelines {
 pub(crate) struct AttributeInputs<'a> {
     pub centers: &'a wgpu::Buffer,
     pub covs: &'a wgpu::Buffer,
-    pub sh: &'a wgpu::Buffer,
+    pub sh: &'a ShParts,
     pub state: &'a wgpu::Buffer,
     pub layers: &'a wgpu::Buffer,
     pub hits: &'a wgpu::Buffer,
@@ -117,9 +132,10 @@ pub(crate) struct AttributeBuffers {
     filter_params: wgpu::Buffer,
     histogram_params: wgpu::Buffer,
     histogram: wgpu::Buffer,
-    filter_bind_group: wgpu::BindGroup,
-    bounds_bind_group: wgpu::BindGroup,
-    histogram_bind_group: wgpu::BindGroup,
+    /// One per part of the SH, as the next two.
+    filter_bind_groups: Vec<wgpu::BindGroup>,
+    bounds_bind_groups: Vec<wgpu::BindGroup>,
+    histogram_bind_groups: Vec<wgpu::BindGroup>,
     readback: Readback,
     /// The request whose answer is being read back, or (with no splats to
     /// count) answered at the next poll.
@@ -153,26 +169,30 @@ impl AttributeBuffers {
             mapped_at_creation: false,
         });
         let bind = |label, pipeline: &wgpu::ComputePipeline, list: &[(u32, &wgpu::Buffer)]| {
-            let entries = gw_gpu::compute::buffer_entries(list);
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout: &pipeline.get_bind_group_layout(0),
-                entries: &entries,
-            })
+            let layout = pipeline.get_bind_group_layout(0);
+            let with_part = |part: &ShPart| {
+                let part = [(3, &part.sh), (8, &part.span)];
+                let entries = gw_gpu::compute::buffer_entries(&[list, &part].concat());
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(label),
+                    layout: &layout,
+                    entries: &entries,
+                })
+            };
+            inputs.sh.parts().iter().map(with_part).collect::<Vec<_>>()
         };
         let splats = [
             (1, inputs.centers),
             (2, inputs.covs),
-            (3, inputs.sh),
             (4, inputs.state),
             (5, inputs.layers),
         ];
         let filter = [&[(0, &filter_params)], &splats[..], &[(6, inputs.hits)]].concat();
         let counting = [&[(0, &histogram_params)], &splats[..], &[(7, &histogram)]].concat();
         Self {
-            filter_bind_group: bind("attribute filter", &pipelines.filter, &filter),
-            bounds_bind_group: bind("attribute bounds", &pipelines.bounds, &counting),
-            histogram_bind_group: bind("attribute histogram", &pipelines.histogram, &counting),
+            filter_bind_groups: bind("attribute filter", &pipelines.filter, &filter),
+            bounds_bind_groups: bind("attribute bounds", &pipelines.bounds, &counting),
+            histogram_bind_groups: bind("attribute histogram", &pipelines.histogram, &counting),
             readback: Readback::new(device, "attribute histogram readback", bytes),
             filter_params,
             histogram_params,
@@ -211,8 +231,7 @@ impl AttributeBuffers {
             timestamp_writes: None,
         });
         pass.set_pipeline(&pipelines.filter);
-        pass.set_bind_group(0, &self.filter_bind_group, &[]);
-        pass.dispatch_workgroups(splats.groups.0, splats.groups.1, 1);
+        splats.dispatch(&mut pass, &self.filter_bind_groups);
     }
 
     pub(crate) fn busy(&self) -> bool {
@@ -253,11 +272,9 @@ impl AttributeBuffers {
                 timestamp_writes: None,
             });
             pass.set_pipeline(&pipelines.bounds);
-            pass.set_bind_group(0, &self.bounds_bind_group, &[]);
-            pass.dispatch_workgroups(splats.groups.0, splats.groups.1, 1);
+            splats.dispatch(&mut pass, &self.bounds_bind_groups);
             pass.set_pipeline(&pipelines.histogram);
-            pass.set_bind_group(0, &self.histogram_bind_group, &[]);
-            pass.dispatch_workgroups(splats.groups.0, splats.groups.1, 1);
+            splats.dispatch(&mut pass, &self.histogram_bind_groups);
         }
         self.readback.copy(encoder, &self.histogram);
     }

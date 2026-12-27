@@ -20,6 +20,7 @@ wgpu.workspace = true
 
 [dev-dependencies]
 gw-gpu = { workspace = true, features = ["testing"] }
+gw-render = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

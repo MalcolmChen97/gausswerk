@@ -28,6 +28,7 @@ mod draw;
 mod layouts;
 pub mod preview;
 mod queries;
+pub(crate) mod sh_parts;
 pub mod shading;
 pub(crate) mod sky_light;
 mod soft;
@@ -35,8 +36,9 @@ pub(crate) mod sun;
 mod upload;
 
 pub(crate) use self::contact_shadows::ContactShadowBatch;
-use self::layouts::{draw_layout, no_occluder, splat_layout};
+use self::layouts::{PassGroups, draw_layout, no_occluder, splat_layout};
 use self::preview::{PreviewInputs, PreviewStage, Recolor, RecolorGpu, SplatPreview};
+use self::sh_parts::ShParts;
 pub(crate) use self::sun::SUN_MAP_SIZE;
 use self::upload::StateHashes;
 pub use self::upload::UploadError;
@@ -235,7 +237,8 @@ struct Uniforms {
     selection_color: [f32; 4],
     // Contact shadow strength; depth-map units per world unit (occluder pass).
     sky: [f32; 4],
-    // `cs_project`: splat count, workgroups per row of its dispatch.
+    // Splat count, workgroups per row of a dispatch over them, where the
+    // projected records start, workgroups the splats take.
     prepass: [u32; 4],
     // The plane to split the draw at, positive on the camera's side (or 0).
     split: [f32; 4],
@@ -297,6 +300,8 @@ pub struct SplatRenderer {
     filters: FilterPipelines,
     /// Group 0 of previews' passes.
     preview_layout: wgpu::BindGroupLayout,
+    /// Most bytes of SH in one buffer, below what the device can bind.
+    sh_part_bytes: u64,
 }
 
 /// A splat cloud uploaded to the GPU, plus what's needed to keep it sorted.
@@ -317,8 +322,11 @@ pub struct GpuSplats {
     sh_words: u32,
     centers: wgpu::Buffer,
     covs: wgpu::Buffer,
-    sh: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
+    sh: ShParts,
+    /// Of shading and listing the drawn splats (`cs_project`, `cs_offsets`,
+    /// `cs_compact`) and drawing them. The working buffer `group_counts` in
+    /// `splat.wgsl` lives only in these, which keep it alive.
+    groups: PassGroups,
     /// Mirror of `gw_core::Document::state`, four splats per word.
     state: wgpu::Buffer,
     selection: SelectionBuffers,
@@ -329,16 +337,8 @@ pub struct GpuSplats {
     values: Option<SplatValues>,
     /// Sorts the drawn splats back to front (keys and indices from `cs_compact`).
     sort: SortBuffers,
-    /// Shading and listing the drawn splats (`cs_project`, `cs_offsets`,
-    /// `cs_compact`). Their working buffers (`projected_out`, `group_counts`
-    /// in `splat.wgsl`) live only in these bind groups and `draw_bind_group`,
-    /// which keep them alive.
-    project_bind_group: wgpu::BindGroup,
-    offsets_bind_group: wgpu::BindGroup,
-    compact_bind_group: wgpu::BindGroup,
     /// The main draw's arguments, written by `cs_offsets`.
     draw_args: wgpu::Buffer,
-    draw_bind_group: wgpu::BindGroup,
     /// `projected_out`, for plugins' colors ([`FrameParams::colors`]).
     projected: wgpu::Buffer,
     /// What `projected` and the sort were made for; `None` makes them again.
@@ -544,7 +544,15 @@ impl SplatRenderer {
             attributes: AttributePipelines::new(device),
             filters: FilterPipelines::new(device),
             preview_layout: preview::layout(device),
+            sh_part_bytes: u64::MAX,
         }
+    }
+
+    /// Uploads clouds with their SH in buffers of at most `bytes` each (but
+    /// at least 256 splats), as on a device that binds no more.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn limit_sh_parts(&mut self, bytes: u64) {
+        self.sh_part_bytes = bytes;
     }
 
     /// Updates uniforms and records shading the splats and sorting the visible
@@ -746,7 +754,7 @@ impl SplatRenderer {
         }
         splats.projected_for = Some(key);
 
-        self.encode_projection(device, queue, encoder, splats, frame, groups);
+        self.encode_projection(device, queue, encoder, splats, frame);
         between(encoder);
         self.encode_list(encoder, splats, groups);
         between(encoder);
@@ -795,7 +803,12 @@ impl SplatRenderer {
             recolor_goal: recolor.goal,
             selection_color: frame.selection_color.extend(0.0).to_array(),
             sky: [splats.contact_strength, 0.0, 0.0, 0.0],
-            prepass: [splats.count, groups.0, splats.capacity, groups.0 * groups.1],
+            prepass: [
+                splats.count,
+                groups.0,
+                splats.capacity,
+                splats.count.div_ceil(256),
+            ],
             split: frame.split_plane.map_or([0.0; 4], |plane| {
                 // Flipped to be positive on the camera's side.
                 let side = if plane.dot(eye) < 0.0 { -1.0 } else { 1.0 };
@@ -819,8 +832,8 @@ impl SplatRenderer {
         encoder: &mut wgpu::CommandEncoder,
         splats: &GpuSplats,
         frame: &FrameParams,
-        groups: (u32, u32),
     ) {
+        let layout = splats.layout();
         {
             // The pass borrows `encoder` mutably; the block ends that borrow
             // before the colors need the encoder again. wgpu orders the
@@ -830,12 +843,11 @@ impl SplatRenderer {
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.project_pipeline);
-            pass.set_bind_group(0, &splats.project_bind_group, &[]);
             let relight = splats.relight_group.as_ref();
             pass.set_bind_group(2, relight.unwrap_or(&self.no_sun_project), &[]);
             let soft = splats.soft.as_ref().map(|s| &s.group);
             pass.set_bind_group(3, soft.unwrap_or(&self.no_soft_project), &[]);
-            pass.dispatch_workgroups(groups.0, groups.1, 1);
+            layout.dispatch(&mut pass, &splats.groups.project);
         }
         if let Some(colors) = &frame.colors {
             let inputs = FilterInputs {
@@ -852,7 +864,6 @@ impl SplatRenderer {
                 tint_selected: frame.tint_selected,
                 selection_color: frame.selection_color,
             };
-            let layout = splats.layout();
             self.filters
                 .encode_colors(device, queue, encoder, colors, inputs, layout, draw);
         }
@@ -871,10 +882,10 @@ impl SplatRenderer {
             timestamp_writes: None,
         });
         pass.set_pipeline(&self.offsets_pipeline);
-        pass.set_bind_group(0, &splats.offsets_bind_group, &[]);
+        pass.set_bind_group(0, &splats.groups.offsets, &[]);
         pass.dispatch_workgroups(1, 1, 1);
         pass.set_pipeline(&self.compact_pipeline);
-        pass.set_bind_group(0, &splats.compact_bind_group, &[]);
+        pass.set_bind_group(0, &splats.groups.compact, &[]);
         pass.dispatch_workgroups(groups.0, groups.1, 1);
     }
 
@@ -919,7 +930,8 @@ impl GpuSplats {
         self.count == 0
     }
 
-    /// Highest SH degree uploaded (lower than the file's if it didn't fit).
+    /// Highest SH degree uploaded (lower than the file's if the GPU hadn't the
+    /// memory for it).
     pub fn sh_degree(&self) -> u32 {
         self.sh_degree
     }
@@ -947,6 +959,7 @@ impl GpuSplats {
         SplatLayout {
             count: self.count,
             groups: dispatch_size(self.count.div_ceil(256)),
+            sh_split: self.sh.split(),
             sh_words: self.sh_words,
             sh_degree: self.sh_degree,
         }

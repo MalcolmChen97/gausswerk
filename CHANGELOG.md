@@ -47,6 +47,9 @@ only.
 - **Editing goes on smoothly beside jobs and sandboxed plugins** that read the scene: an edit made
   meanwhile copies the splats around those it changes, not the whole scene, which took a tenth of a
   second and the scene's memory again on big ones.
+- **Big scenes show all of their view-dependent color**: past what one GPU buffer holds (22 million
+  splats at SH degree 3 on many cards, fewer in some browsers) it's kept in several, where the
+  SH degree was lowered. It still is when the GPU runs out of memory, on the desktop.
 - Locked splats and faces show gray and darker, rather than tinted blue, so they aren't taken
   for a selection.
 - Edit → Hide Unselected, Unhide All and Unlock All work in the active layer, as the other
@@ -115,6 +118,8 @@ only.
 - **Breaking: `set_tool`, `active_tool`, `show_panel` and `AppEvent::ToolChanged` go by id**,
   the plugin's and the item's: `ctx.set_tool(Some("gausswerk.select/box-select"))` rather
   than `Some("Box Select")`. Settings are saved by id too: those saved by name are dropped.
+- In a shader, ask `splat_color(i)` only of the splat its function is called for: when a big scene's
+  color takes several GPU buffers, it gives black for splats in another one.
 - **Breaking: a `SplatCloud`'s arrays are columns** rather than `Vec`s, stored in blocks that clones
   share until they're written to, so a copy of a cloud costs next to nothing: `Column<T>`, and `Rows<f32>` for `sh_rest`. `cloud.positions[i]`, `push`, `extend`,
   `iter`, `len` and the like are as they were, and `vec.into()` makes one. Where you took a slice,

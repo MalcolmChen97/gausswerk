@@ -318,10 +318,14 @@ impl BlendGrid {
                     label: Some("blend"),
                     timestamp_writes: None,
                 });
-            pass.set_bind_group(0, &inputs, &[]);
             pass.set_bind_group(1, &self.bind_group, &[]);
+            // The one that reads the splats' SH. The rest go with any part.
+            pass.set_pipeline(&passes.take);
+            for part in inputs.parts() {
+                pass.set_bind_group(0, part, &[]);
+                pass.dispatch_workgroups(words.0, words.1, 1);
+            }
             for (pipeline, (x, y)) in [
-                (&passes.take, words),
                 (&passes.reach, words),
                 (&passes.stale, slots),
                 (&passes.blur, slots),

@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use gw_core::{ShaderColors, ShaderFilter, ShaderValues};
 
 use crate::attributes::SplatLayout;
+use crate::splat::sh_parts::{ShPart, ShParts};
 
 /// Distinct filters kept compiled; more empties the cache (plugins are
 /// meant to change `params`, not `source`).
@@ -40,7 +41,7 @@ struct FilterParams {
 pub(crate) struct FilterInputs<'a> {
     pub centers: &'a wgpu::Buffer,
     pub covs: &'a wgpu::Buffer,
-    pub sh: &'a wgpu::Buffer,
+    pub sh: &'a ShParts,
     pub state: &'a wgpu::Buffer,
     pub layers: &'a wgpu::Buffer,
     pub output: &'a wgpu::Buffer,
@@ -152,35 +153,30 @@ pub(crate) struct FilterPipelines {
 
 impl FilterPipelines {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Storage { read_only },
+                ty,
                 has_dynamic_offset: false,
                 min_binding_size: None,
             },
             count: None,
         };
+        let uniform = |binding| entry(binding, wgpu::BufferBindingType::Uniform);
+        let storage =
+            |binding, read_only| entry(binding, wgpu::BufferBindingType::Storage { read_only });
         let bind_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("splat filter"),
             entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
+                uniform(0),
                 storage(1, true),
                 storage(2, true),
                 storage(3, true),
                 storage(4, true),
                 storage(5, true),
                 storage(6, false),
+                uniform(7),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -340,26 +336,29 @@ impl FilterPipelines {
         queue.write_buffer(params_buffer, 0, bytemuck::bytes_of(&params));
         use gw_gpu::compute::buffer_entry as entry;
         // Made per run: these run once per selection or request.
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("splat filter"),
-            layout: &self.bind_layout,
-            entries: &[
-                entry(0, params_buffer),
-                entry(1, inputs.centers),
-                entry(2, inputs.covs),
-                entry(3, inputs.sh),
-                entry(4, inputs.state),
-                entry(5, inputs.layers),
-                entry(6, inputs.output),
-            ],
-        });
+        let with_part = |part: &ShPart| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("splat filter"),
+                layout: &self.bind_layout,
+                entries: &[
+                    entry(0, params_buffer),
+                    entry(1, inputs.centers),
+                    entry(2, inputs.covs),
+                    entry(3, &part.sh),
+                    entry(4, inputs.state),
+                    entry(5, inputs.layers),
+                    entry(6, inputs.output),
+                    entry(7, &part.span),
+                ],
+            })
+        };
+        let bind_groups: Vec<_> = inputs.sh.parts().iter().map(with_part).collect();
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("splat filter"),
             timestamp_writes: None,
         });
         pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &bind_group, &[]);
-        pass.dispatch_workgroups(splats.groups.0, splats.groups.1, 1);
+        splats.dispatch(&mut pass, &bind_groups);
         Ok(())
     }
 }
@@ -482,7 +481,7 @@ fn compile(
 }
 
 /// `future`'s output if it's ready without waiting.
-fn ready<F: Future>(future: F) -> Option<F::Output> {
+pub(crate) fn ready<F: Future>(future: F) -> Option<F::Output> {
     let mut future = std::pin::pin!(future);
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     match future.as_mut().poll(&mut cx) {

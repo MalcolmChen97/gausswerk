@@ -7,7 +7,7 @@
 
 use glam::{Mat4, Vec3};
 
-use super::layouts::make_bind_group;
+use super::layouts::{SplatBuffers, splat_group};
 use super::{FrameParams, GpuSplats, SplatRenderer, Uniforms};
 use crate::placement::Placement;
 use crate::relight::{RelightGpu, SunShadowParams};
@@ -279,21 +279,21 @@ impl SplatRenderer {
                     mapped_at_creation: false,
                 });
                 // The listed splats take the place of the depth order.
-                let bind_group = make_bind_group(
+                let bind_group = splat_group(
                     device,
                     "splat occluders",
                     &self.bind_group_layout,
-                    &[
-                        &uniforms,
+                    &SplatBuffers {
+                        uniforms: &uniforms,
                         centers,
                         covs,
-                        &list.listed,
-                        sh,
+                        order: &list.listed,
+                        sh: sh.any(),
                         state,
-                        &selection.hits,
+                        hits: &selection.hits,
                         layers,
                         contact_shade,
-                    ],
+                    },
                 );
                 list.occluders.push((uniforms, bind_group));
             }

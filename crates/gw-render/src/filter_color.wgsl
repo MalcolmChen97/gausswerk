@@ -12,7 +12,7 @@ const GW_NOT_DRAWN: u32 = 0xffffffffu;
 @compute @workgroup_size(256)
 fn gw_cs_color(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
     let i = gw_index(lid, wg);
-    if i >= gw_params.counts.x || gw_projected[i] == GW_NOT_DRAWN {
+    if i >= gw_end() || gw_projected[i] == GW_NOT_DRAWN {
         return;
     }
     let base = gw_params.draw.x + i * 7u + 4u;

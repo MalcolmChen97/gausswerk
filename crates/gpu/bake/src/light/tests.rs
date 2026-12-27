@@ -83,6 +83,37 @@ fn baked_light_fits_the_splats_sh_degree() {
     assert!(mean < 1.2 && worst <= 6, "worst {worst}, mean {mean}");
 }
 
+/// A big scene's SH takes several buffers, which batches keep to.
+#[test]
+fn baked_light_is_the_same_with_the_sh_in_parts() {
+    let Some((device, queue)) = gw_gpu::testing::device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut cloud = SplatCloud::default();
+    splat_sheet(&mut cloud, 1, -2.0, [-2.0, 2.0], [-6.0, -2.0], 0.1);
+    cloud.set_sh_rest_count(9);
+    let n = cloud.len();
+    for i in 0..n {
+        cloud.sh_dc[i] = [0.3, (i as f32 * 0.37).sin(), -0.2];
+        cloud.sh_rest.row_mut(i).fill((i as f32 * 0.11).cos() * 0.1);
+    }
+    let (_, layers) = relit_with(Vec3::new(0.2, 1.0, 0.1), false, false);
+    let frame = splat_frame(glam::Mat4::IDENTITY, &layers, 1, false);
+    // 24 bytes a splat: 256 splats a part.
+    let [whole, parted] = [u64::MAX, 24 * 256].map(|bytes| {
+        let mut renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        renderer.limit_sh_parts(bytes);
+        let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+        let states = vec![gw_core::SplatState::default(); n];
+        splats.write_state(&queue, &states, &vec![0; n], &[0..n]);
+        LightBakeJob::new(&device, &renderer, &splats, &frame, &[0]).finish(&device, &queue)
+    });
+    assert!(n > 2 * 256);
+    assert!(whole.chunks(LIGHT_BAKED_FLOATS).all(|b| b[48] == 1.0));
+    assert!(whole == parted);
+}
+
 /// Relit splats baked and shown unrelit look as they
 /// did relit, from the front, at an angle and from behind.
 #[test]

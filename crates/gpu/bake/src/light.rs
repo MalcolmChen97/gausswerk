@@ -44,7 +44,10 @@ struct BakeLightParams {
 /// until it hands back the colors.
 pub struct LightBakeJob {
     pipeline: wgpu::ComputePipeline,
-    groups: [wgpu::BindGroup; 4],
+    /// Groups 0, 2 and 3.
+    shading: ShadingGroups,
+    /// Group 1.
+    io: wgpu::BindGroup,
     params: wgpu::Buffer,
     output: wgpu::Buffer,
     staging: wgpu::Buffer,
@@ -122,12 +125,8 @@ impl LightBakeJob {
             mapped_at_creation: false,
         });
 
-        let ShadingGroups {
-            splats: group0,
-            relight,
-            soft,
-        } = renderer.shading_groups(device, &pipeline, splats, frame);
-        let group1 = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let shading = renderer.shading_groups(device, &pipeline, splats, frame);
+        let io = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat light bake io"),
             layout: &pipeline.get_bind_group_layout(1),
             entries: &buffer_entries(&[(2, &params), (3, &fit), (4, &output)]),
@@ -138,7 +137,8 @@ impl LightBakeJob {
         }
         Self {
             pipeline,
-            groups: [group0, group1, relight, soft],
+            shading,
+            io,
             params,
             output,
             staging,
@@ -193,7 +193,8 @@ impl LightBakeJob {
     /// Sends the next batch to the GPU and starts mapping its output.
     fn send(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let first = self.next;
-        let count = (self.count - first).min(BATCH);
+        let (splats, end) = self.shading.splats_from(first);
+        let count = (self.count.min(end) - first).min(BATCH);
         self.next += count;
         let params = BakeLightParams {
             range: [first, count, self.directions, THICKNESS_CLASSES as u32],
@@ -204,7 +205,8 @@ impl LightBakeJob {
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_pipeline(&self.pipeline);
-            for (i, group) in self.groups.iter().enumerate() {
+            let groups = [splats, &self.io, &self.shading.relight, &self.shading.soft];
+            for (i, group) in groups.into_iter().enumerate() {
                 pass.set_bind_group(i as u32, group, &[]);
             }
             pass.dispatch_workgroups(count.div_ceil(64), 1, 1);

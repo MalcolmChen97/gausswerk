@@ -13,6 +13,7 @@ use super::*;
 
 mod drawing;
 mod selection;
+mod sh_parts;
 mod sorting;
 
 /// An opaque, mid-gray splat.

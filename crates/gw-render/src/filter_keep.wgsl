@@ -6,7 +6,7 @@
 @compute @workgroup_size(256)
 fn gw_cs_keep(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
     let i = gw_index(lid, wg);
-    if i >= gw_params.counts.x || !gw_asked(i) {
+    if i >= gw_end() || !gw_asked(i) {
         return;
     }
     if keep(i) {

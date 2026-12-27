@@ -15,6 +15,7 @@
 use glam::Vec3;
 use gw_gpu::compute::buffer_entries;
 
+use super::sh_parts::ShPart;
 use super::{FrameParams, GpuSplats, SplatRenderer};
 use crate::selection::{SelectFrame, SurfaceKey};
 
@@ -132,7 +133,7 @@ impl PreviewStage<'_> {
 
     /// Group 0 of the passes, whose shaders start with [`SOURCE`] and whose
     /// layouts with [`SplatRenderer::preview_layout`], written for this frame.
-    pub fn inputs(&mut self) -> wgpu::BindGroup {
+    pub fn inputs(&mut self) -> StageInputs {
         let params = StageParams::new(self.splats, self.frame);
         let device = self.device;
         let layout = &self.renderer.preview_layout;
@@ -142,9 +143,9 @@ impl PreviewStage<'_> {
         };
         self.queue
             .write_buffer(&inputs.params, 0, bytemuck::bytes_of(&params));
-        let group = inputs.group.clone();
+        let groups = inputs.groups.clone();
         self.splats.preview = Some(inputs);
-        group
+        groups
     }
 
     /// The splat seen at each pixel, a viewport-sized `R32Uint` texture to
@@ -167,6 +168,25 @@ impl PreviewStage<'_> {
     /// 1 × 1.
     pub fn size(&self) -> [u32; 2] {
         self.select_frame.size()
+    }
+}
+
+/// Group 0 of a preview's passes, with each part of the splats' SH bound: a
+/// big scene's SH takes more than one buffer can hold.
+#[derive(Clone)]
+pub struct StageInputs(Vec<wgpu::BindGroup>);
+
+impl StageInputs {
+    /// For a pass that doesn't read the SH (`sh_half`).
+    pub fn any(&self) -> &wgpu::BindGroup {
+        &self.0[0]
+    }
+
+    /// For one that does: it's dispatched over everything with each of
+    /// these, and does the splats whose SH is bound (`in_part`). There's one
+    /// unless the scene is big.
+    pub fn parts(&self) -> &[wgpu::BindGroup] {
+        &self.0
     }
 }
 
@@ -217,7 +237,7 @@ impl StageParams {
 /// A cloud's group 0 for previews' passes, made on first use.
 pub(super) struct PreviewInputs {
     params: wgpu::Buffer,
-    group: wgpu::BindGroup,
+    groups: StageInputs,
 }
 
 impl PreviewInputs {
@@ -228,19 +248,23 @@ impl PreviewInputs {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("splat preview stage"),
-            layout,
-            entries: &buffer_entries(&[
-                (0, &params),
-                (1, &splats.layers),
-                (2, &splats.centers),
-                (3, &splats.sh),
-                (4, &splats.state),
-                (5, &splats.selection.hits),
-            ]),
-        });
-        Self { params, group }
+        let with_part = |part: &ShPart| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("splat preview stage"),
+                layout,
+                entries: &buffer_entries(&[
+                    (0, &params),
+                    (1, &splats.layers),
+                    (2, &splats.centers),
+                    (3, &part.sh),
+                    (4, &splats.state),
+                    (5, &splats.selection.hits),
+                    (6, &part.span),
+                ]),
+            })
+        };
+        let groups = StageInputs(splats.sh.parts().iter().map(with_part).collect());
+        Self { params, groups }
     }
 }
 
@@ -266,6 +290,7 @@ pub(super) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             entry(3, storage(true)),
             entry(4, storage(true)),
             entry(5, storage(false)),
+            entry(6, wgpu::BufferBindingType::Uniform),
         ],
     })
 }

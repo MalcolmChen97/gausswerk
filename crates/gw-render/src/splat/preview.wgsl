@@ -24,6 +24,7 @@ struct Stage {
 @group(0) @binding(0) var<uniform> stage: Stage;
 @group(0) @binding(1) var<storage, read> layers: array<LayerGpu>;
 @group(0) @binding(2) var<storage, read> centers: array<vec4<f32>>;
+// Only the splats of `sh_part` (`in_part`).
 @group(0) @binding(3) var<storage, read> sh: array<u32>;
 @group(0) @binding(4) var<storage, read> state: array<u32>;
 // The selection's hits (`SelectionBuffers::hits`): bits, weights, then the
@@ -31,6 +32,9 @@ struct Stage {
 // `stage.hits_at.y + i`, its base color at `stage.hits_at.z + i`, both from
 // `pack_color` (0: drawn as it is).
 @group(0) @binding(5) var<storage, read_write> hits: array<u32>;
+// The splats `sh` holds: x = the first, y = the first after them. Both are
+// multiples of 32 (or past every splat), so a word of hits is in one part.
+@group(0) @binding(6) var<uniform> sh_part: vec4<u32>;
 
 const NONE: u32 = 0xffffffffu;
 
@@ -63,8 +67,16 @@ fn world_center(i: u32) -> vec3<f32> {
     return (layer.model * vec4<f32>(centers[i].xyz, 1.0)).xyz;
 }
 
+// Whether `sh` has splat `i`. A pass that reads the SH is dispatched once
+// with each part (`StageInputs::parts`), and has to leave the splats it needs
+// them of alone if they're in another one.
+fn in_part(i: u32) -> bool {
+    return i >= sh_part.x && i < sh_part.y;
+}
+
+// Half `h` of splat `i`'s SH; it must be `in_part`.
 fn sh_half(i: u32, h: u32) -> f32 {
-    let pair = unpack2x16float(sh[i * stage.splats.y + h / 2u]);
+    let pair = unpack2x16float(sh[(i - sh_part.x) * stage.splats.y + h / 2u]);
     return select(pair.x, pair.y, (h & 1u) == 1u);
 }
 

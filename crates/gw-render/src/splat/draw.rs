@@ -205,7 +205,7 @@ impl SplatRenderer {
         pipeline: &wgpu::RenderPipeline,
     ) {
         pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &splats.bind_group, &[]);
+        pass.set_bind_group(0, &splats.groups.splats, &[]);
         pass.set_bind_group(1, &self.no_occluder, &[]);
         pass.set_bind_group(2, &self.no_sun, &[]);
         pass.set_bind_group(3, &self.no_soft, &[]);
@@ -228,7 +228,7 @@ impl SplatRenderer {
             return;
         }
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &splats.draw_bind_group, &[]);
+        pass.set_bind_group(0, &splats.groups.draw, &[]);
         pass.set_bind_group(1, occluder.unwrap_or(&self.no_occluder), &[]);
         // A triangle per splat `prepare` listed as visible.
         pass.draw_indirect(&splats.draw_args, 0);
@@ -258,7 +258,7 @@ impl SplatRenderer {
             }
             let mut pass = target.marked_pass(encoder);
             pass.set_pipeline(&self.marked_pipeline);
-            pass.set_bind_group(0, &splats.draw_bind_group, &[]);
+            pass.set_bind_group(0, &splats.groups.draw, &[]);
             pass.set_bind_group(1, occluder.unwrap_or(&self.no_occluder), &[]);
             pass.draw_indirect(&splats.draw_args, draw_offset(part, Some(k)));
         }
@@ -319,7 +319,7 @@ impl SplatRenderer {
             return;
         }
         pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &splats.draw_bind_group, &[]);
+        pass.set_bind_group(0, &splats.groups.draw, &[]);
         pass.set_bind_group(1, &self.no_occluder, &[]);
         pass.draw_indirect(&splats.draw_args, 0);
     }

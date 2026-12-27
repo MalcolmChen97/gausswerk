@@ -54,7 +54,7 @@ struct Uniforms {
     //    sun's map); w: the sky direction's number (seeds its random choices).
     sky: vec4<f32>,
     // x: splat count; y: workgroups per row of a dispatch over them; z: where
-    // `projected_out`'s records start; w: workgroups in that dispatch.
+    // `projected_out`'s records start; w: workgroups of 256 splats they take.
     prepass: vec4<u32>,
     // The plane the main draw is split at (xyz normal, w offset; positive on
     // the camera's side), or zero: `cs_compact` sorts the splats on the
@@ -99,7 +99,9 @@ struct Relight {
 // them from the end). The sky occluder pass: the splats its maps see.
 @group(0) @binding(3) var<storage, read> order: array<u32>;
 // Per splat: RGB triples of f16 for each SH coefficient, packed two halves per
-// word. Coefficient 0 holds the base color 0.5 + C0 * dc.
+// word. Coefficient 0 holds the base color 0.5 + C0 * dc. Only the splats of
+// `sh_part`: the SH may take several buffers (`splat/sh_parts.rs`), and what
+// reads them runs once with each.
 @group(0) @binding(4) var<storage, read> sh: array<u32>;
 // Per-splat state: flags (gw_core::SplatState) in the low byte, layer index above.
 @group(0) @binding(5) var<storage, read> state: array<u32>;
@@ -143,6 +145,8 @@ const MAX_LAYERS: u32 = 256u;
 // `sort_len` again, for `vs_projected`: a vertex shader can't bind it
 // writable.
 @group(0) @binding(16) var<storage, read> listed_len: array<u32>;
+// The splats `sh` holds: x = the first, y = the first after them.
+@group(0) @binding(17) var<uniform> sh_part: vec4<u32>;
 
 const NOT_DRAWN: u32 = 0xffffffffu;
 // In `projected`'s depths: on the camera's side of `u.split`.
@@ -361,6 +365,11 @@ fn recolored_alpha(alpha: f32, w: f32) -> f32 {
     return mix(alpha, u.recolor_goal.x, w);
 }
 
+// Where splat `idx`'s coefficients start in `sh`, whose part it must be in.
+fn sh_base(idx: u32) -> u32 {
+    return (idx - sh_part.x) * u.flags.z;
+}
+
 fn sh_half(base: u32, h: u32) -> f32 {
     let pair = unpack2x16float(sh[base + h / 2u]);
     return select(pair.x, pair.y, (h & 1u) == 1u);
@@ -373,7 +382,7 @@ fn sh_coeff(base: u32, k: u32) -> vec3<f32> {
 // View-dependent color from spherical harmonics, as in the reference 3DGS code.
 // `dir` is the unit vector from the camera to the splat, in world space.
 fn eval_sh(idx: u32, dir: vec3<f32>) -> vec3<f32> {
-    let base = idx * u.flags.z;
+    let base = sh_base(idx);
     let degree = u.flags.y;
     var color = sh_coeff(base, 0u);
     if degree == 0u {
@@ -588,7 +597,7 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
     let recolor_w = recolor_weight(idx, flags);
     // The layer's color adjustment is linear, so it applies before recoloring
     // and clamping.
-    let base = layer.color * sh_coeff(idx * u.flags.z, 0u);
+    let base = layer.color * sh_coeff(sh_base(idx), 0u);
     var colors = Colors(base, layer.color * eval_sh(idx, dir) - base);
     colors = recolored(idx, colors, recolor_w, layer.color);
     var rgb = clamp(colors.base + colors.rest, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -759,8 +768,11 @@ fn cs_project(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) 
         atomicStore(&group_hi, 0u);
     }
     workgroupBarrier();
-    let i = group_index(wg) * 256u + lid;
-    if i < u.prepass.x {
+    // A dispatch is over the splats of `sh_part`, which starts at a multiple
+    // of 256. Its last row may go on past them, into the next part's.
+    let i = sh_part.x + group_index(wg) * 256u + lid;
+    let end = min(u.prepass.x, sh_part.y);
+    if i < end {
         let s = shade(i);
         if s.visible {
             let base = u.prepass.z + i * RECORD_WORDS;
@@ -786,8 +798,8 @@ fn cs_project(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) 
         }
     }
     workgroupBarrier();
-    if lid == 0u {
-        let g = group_index(wg);
+    if lid == 0u && i < end {
+        let g = i / 256u;
         group_counts[g] = atomicLoad(&group_count) | (atomicLoad(&group_front) << 16u);
         group_counts[u.prepass.w + g] = atomicLoad(&group_lo);
         group_counts[2u * u.prepass.w + g] = atomicLoad(&group_hi);
