@@ -16,7 +16,7 @@ plugin follow it.
 **The shell owns the visual language; plugins declare what they contribute.** A plugin says what
 kind of thing it adds and a few facts about it (its role, what it needs, its summary); the shell
 places it, draws its frame and keeps every plugin's contribution looking and behaving alike. A
-plugin draws only the inside: its settings, with egui and the kit's widgets.
+plugin draws only the inside: its settings, as the kit's forms.
 
 The audience is first-time and occasional users as much as experts: everything a user can do is
 in sight or one step away, and nothing is taken away to keep the interface simple.

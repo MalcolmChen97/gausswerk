@@ -3,13 +3,8 @@
 A modular toolbox for viewing, cleaning up and editing Gaussian splats, with ordinary
 meshes alongside them. Runs on Windows, macOS (Apple silicon) and Linux, and in the browser.
 
-<p align="center"><img src="docs/media/demo.webp" alt="Isolating a backpack from a splat scan in Gausswerk (4× speed)" width="784"></p>
-
-<p align="center"><i>The full minute, at normal speed with notes:</i></p>
-
-https://github.com/user-attachments/assets/22b3054f-073f-4627-bd2a-ebb9e67fbb37
-
-**[Download the latest release](https://github.com/Mistale/gausswerk/releases/latest)**
+**[Download the latest release](https://github.com/Mistale/gausswerk/releases/latest)** ·
+[Features](docs/features.md) · [Write a plugin](docs/plugins.md) · [Contribute](CONTRIBUTING.md)
 
 > Gausswerk is at 0.x and changing quickly. Files and projects from one release open in
 > the next, but the plugin API may change between minor releases (each change is listed in
@@ -34,6 +29,7 @@ flowchart LR
 - **[Convert](docs/features.md#create)** splats to a mesh, or a lit mesh to splats.
 - **[Render](docs/features.md#output)** images, and videos along a camera path.
 - **[Open and save](docs/features.md#file-formats)** PLY, SPZ, SOG, `.splat`, glTF and more.
+- **[Extend it](#extend-it)** with plugins, which Help → Plugins installs.
 
 Every edit can be undone. [docs/features.md](docs/features.md) has each tool and command.
 
@@ -46,8 +42,8 @@ Every edit can be undone. [docs/features.md](docs/features.md) has each tool and
 | Linux | `gausswerk-vX.Y.Z-linux-x64.tar.gz` |
 | Web, to host yourself | `gausswerk-vX.Y.Z-web.zip` |
 
-There's nothing to install: unpack the archive and run the app. The desktop packages also hold
-`gwcli`, the command line.
+There's nothing to install: unpack the archive and run the app. It needs a GPU with Vulkan,
+DirectX 12 or Metal. The desktop packages also hold `gwcli`, the command line.
 
 <details>
 <summary><b>macOS:</b> opening it the first time</summary>
@@ -75,6 +71,13 @@ one reload.
 
 </details>
 
+## First steps
+
+1. Drop a scan on the window, or choose Open a File….
+2. Look around: middle drag orbits (or Alt + left drag), the wheel zooms, and right drag flies,
+   with WASD to move.
+3. Press **Ctrl+K** to find any tool or command by name, or **F1** for every control.
+
 ## Command line
 
 ```sh
@@ -86,8 +89,9 @@ gwcli --help
 
 ## Building from source
 
-Built with Rust, [wgpu](https://wgpu.rs) and [egui](https://github.com/emilk/egui).
-The toolchain is pinned in `rust-toolchain.toml`.
+Built with Rust, [wgpu](https://wgpu.rs) and [egui](https://github.com/emilk/egui). With
+[rustup](https://rustup.rs) installed, `cargo` fetches the right toolchain by itself. Linux needs
+[a few system libraries](CONTRIBUTING.md#setting-up) first.
 
 ```sh
 cargo run                                   # the app
@@ -132,15 +136,14 @@ flowchart TD
 
 | You want to | Start from |
 |---|---|
-| Make a plugin others can install | `plugins/starter` (Rust), `plugins/wasm-go` (Go) or `plugins/wasm-js` (TypeScript), and [docs/plugins.md](docs/plugins.md) |
-| Add a feature to the app itself | `crates/gw-plugin-example`, and [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Make a plugin others can install | [plugins/starter](plugins/starter) (Rust), [plugins/wasm-go](plugins/wasm-go) (Go) or [plugins/wasm-js](plugins/wasm-js) (TypeScript), and [Sandboxed plugins](docs/plugins.md#sandboxed-plugins) in the plugin guide |
+| Add a feature to the app itself | [crates/gw-plugin-example](crates/gw-plugin-example), and [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Fix or improve something | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Report a bug, ask or suggest something | [Issues](https://github.com/Mistale/gausswerk/issues) |
 
 ## License
 
 Gausswerk is licensed under the [MIT License](LICENSE). Unless you state otherwise,
 any contribution you submit for inclusion is licensed under the same terms.
 
-Dependencies must stay MIT-compatible: `cargo deny check licenses` enforces the allowlist in
-[deny.toml](deny.toml). The dependencies' notices are shown in the app (Help → Licenses);
-`cargo xtask sync` remakes them when dependencies change.
+The licenses of the libraries it's built on are shown in the app, under Help → Licenses.

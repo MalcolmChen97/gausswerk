@@ -15,7 +15,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # Outside this repository:
-# gausswerk-plugin = { git = "https://github.com/Mistale/gausswerk" }
+# gausswerk-plugin = { git = "https://github.com/Mistale/gausswerk", tag = "vX.Y.Z" }
 gausswerk-plugin = { path = "../sdk" }
 
 [profile.release]

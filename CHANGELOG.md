@@ -35,7 +35,6 @@ only.
 - Preferences → Panel opacity: how much of the scene shows through the Floating theme's panels.
 - View → Walk Mode has right-drag walk on the ground rather than fly, as Tab does while
   right-dragging.
-
 - **Paint can pick colors with lighting**: with Pick colors with lighting under More options,
   Ctrl + click takes the color as it is on screen; without it, the surface's own.
 

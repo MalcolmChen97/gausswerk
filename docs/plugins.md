@@ -20,6 +20,14 @@ you, and it goes into the API for everyone.
 sandboxed](#compiled-in-or-sandboxed)); most of this guide is about compiled-in ones,
 whose ideas (tools, panels, edits, answers that come later) the two share.
 
+| To | Read |
+|---|---|
+| Choose a kind of plugin | [Compiled in or sandboxed](#compiled-in-or-sandboxed) |
+| Write a sandboxed one | [Sandboxed plugins](#sandboxed-plugins), with its [rights](#rights), [manifest](#manifest), [versions](#versions) and [other languages](#other-languages) |
+| Write a compiled-in one | [The shape of a plugin](#the-shape-of-a-plugin), [What you can register](#what-you-can-register), then [Editing the document](#editing-the-document) |
+| Work over millions of splats | [Running a rule on the GPU](#running-a-rule-on-the-gpu), [Jobs](#jobs) |
+| Test it | [Testing](#testing) |
+
 This guide gives the overview. Each trait method and request is described in its doc
 comment (`cargo doc -p gw-plugin-api --open`). Start from `crates/gw-plugin-example`, a
 small plugin with a tool, panels, a menu item and formats of each kind, plus GPU filters,
@@ -35,7 +43,7 @@ There are two kinds, and both can add tools, panels, menu items, formats, jobs a
 | Written in | Rust, Go, or another language with WebAssembly component tools | Rust |
 | Across releases | One build keeps working while the contract's minor version does | Built again for each release |
 | What it can touch | What the app lends it, and the user allows | All the app's process can |
-| UI | Widgets it lists and the app draws | egui |
+| UI | Widgets it lists and the app draws | The same widgets ([panels written as data](#panels-written-as-data)), and egui |
 | Speed | One thread, on data copied in; the GPU through the app's rules | Every core, on the document itself |
 
 - **Sandboxed** is the way to extend Gausswerk for others: nobody has to build or download
@@ -55,7 +63,7 @@ A compiled-in plugin is a crate:
 ```toml
 # crates/plugins/my-plugin/Cargo.toml
 [package]
-name = "gw-my-plugin"
+name = "gw-plugin-my-plugin"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -587,7 +595,8 @@ An edit made in answer to `Edited` should join the step it answers: ask for it w
 dropped if that was undone meanwhile, and isn't told as an event, so two plugins can't
 answer each other for good. Don't answer `Undone`, `Redone` and `Replaced` with edits: they'd
 lose what there is to redo.
- Dropping what you keep about a document once it's replaced is the usual use;
+
+Dropping what you keep about a document once it's replaced is the usual use of events;
 for a value worked out from the document, a kit `PerEdit` (below) is simpler.
 
 ### File formats
@@ -1101,8 +1110,7 @@ files, the network or the app's memory, and it only reads what the app lends it.
 call has a time limit and the plugin a memory limit; a plugin that runs over or crashes
 is switched off, and the app carries on. What it writes to stderr (`eprintln!`, a panic's
 message) goes to the app's log as warnings, a line each, tagged with its file name. The
-released builds, desktop and web, load them
-(feature `wasm-plugins`). On the web a call that runs over is stopped a second or
+default build has the sandbox (feature `wasm-plugins`), on the desktop and the web. On the web a call that runs over is stopped a second or
 so after its limit, and `?safe` in the address starts without plugins. How the host is built, and why,
 is in `gw-plugin-wasm`'s crate docs.
 
@@ -1484,7 +1492,7 @@ toggles, and `plugins/primitives` a command whose panel sets up a layer of splat
 rustup target add wasm32-wasip2
 cd plugins/wasm-example && cargo build --release --target wasm32-wasip2
 # then, from the repository root:
-GAUSSWERK_PLUGIN_DIR=plugins/wasm-example/target/wasm32-wasip2/release cargo run --features wasm-plugins
+GAUSSWERK_PLUGIN_DIR=plugins/wasm-example/target/wasm32-wasip2/release cargo run
 ```
 
 Without `GAUSSWERK_PLUGIN_DIR` the app looks in `plugins/` next to its executable (on
@@ -1657,7 +1665,7 @@ in another language, use your linker or `wasm-tools`, or append it after the bui
 - License: MIT. New dependencies must be permissive (`cargo deny check licenses`). Never
   copy code from the Inria 3DGS repositories or their forks (their license is
   non-commercial); code from permissive projects keeps its notice. After adding a
-  dependency, regenerate `THIRD_PARTY_LICENSES.txt` (see the README).
+  dependency, run `cargo xtask sync`, which remakes `THIRD_PARTY_LICENSES.txt`.
 - egui is 0.36, whose API differs from most examples online; see the notes in
   `AGENTS.md`.
 - The web build is part of the app: check it with `cargo xtask web

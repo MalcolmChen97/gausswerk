@@ -8,7 +8,7 @@
 //! run the app on it from the repository root:
 //!
 //! ```sh
-//! GAUSSWERK_PLUGIN_DIR=plugins/starter/target/wasm32-wasip2/release cargo run --features wasm-plugins
+//! GAUSSWERK_PLUGIN_DIR=plugins/starter/target/wasm32-wasip2/release cargo run
 //! ```
 //!
 //! `cargo test` (for the computer it runs on, not wasm32) runs the tests

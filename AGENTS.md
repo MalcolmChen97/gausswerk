@@ -203,7 +203,7 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 - CI (`.github/workflows/ci.yml`) runs fmt, `cargo deny`, clippy (`-D warnings`), Gausswerk's own lints, the docs'
   links, the web build and the tests on Linux, without a GPU: GPU tests skip there, so run them locally.
   `cargo xtask check` runs the same steps: a step added to one goes in the other.
-  The repo pays for its minutes, so the author pushes sparingly: don't push unless asked.
+  The author pushes: don't push unless asked.
 - End-to-end UI tests live in `gausswerk/src/app/tests/` (`egui_kittest`, real app + wgpu), a
   module per area; helpers more than one area uses are in `app/tests.rs`.
   Real-scene tests are `#[ignore]`d and driven by `GAUSSWERK_TEST_*` variables; see
