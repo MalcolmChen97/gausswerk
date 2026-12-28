@@ -98,7 +98,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   script instead.
 - Built-in plugins write their panels and options as data (`gw_plugin_kit::form`), not with egui,
   which is for the viewport (drawing over it, handles, keys). A widget they need and `form` lacks is
-  added to it; a file that has to draw its own controls is listed with why (`app/conventions/forms.rs`).
+  added to it. Clippy flags the rest (`crates/plugins/clippy.toml`, which `scripts/sync.sh` makes
+  from the root's): a file that has to draw its own controls says why in an
+  `#![expect(clippy::disallowed_methods, reason = "..")]`.
 - Keep `gw-plugin-api` small: it holds only what a plugin can't do without the app (traits,
   registry, contexts, requests). Code two plugins share, or a plugin and the app, goes into
   `gw-plugin-kit`, which builds on the API's public items alone (the same test checks its
@@ -169,7 +171,7 @@ cargo clippy --workspace          # clippy.toml forbids some calls, each with it
 cargo test --workspace            # plain `cargo test` leaves out gw-cli
 scripts/fmt.sh                    # cargo fmt, plus imports grouped and merged (a pinned nightly rustfmt)
 cargo deny check                  # dependency licenses, advisories, sources
-scripts/sync.sh                   # remakes the generated files: the contract's names, its copies and test guests while it's unreleased, built-in sandboxed plugins (the pre-commit hook does too), the built-in items' ids (adds new ones only), docs/features.md, license notices
+scripts/sync.sh                   # remakes the generated files: the contract's names, its copies and test guests while it's unreleased, built-in sandboxed plugins (the pre-commit hook does too), the built-in items' ids (adds new ones only), docs/features.md, the plugins' clippy.toml, license notices
 crates/gausswerk/web.sh serve --open   # web app (on the nightly scripts/nightly.sh pins; Git Bash)
 crates/gausswerk/web.sh serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
 crates/gausswerk/web.sh cargo clippy -p gausswerk   # cargo for the web

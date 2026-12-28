@@ -1,128 +1,97 @@
-//! The built-in plugins' panels and options are written as data
-//! (`gw_plugin_kit::form`), not drawn with egui.
+//! `crates/plugins/clippy.toml`, which has clippy keep the built-in plugins'
+//! panels and options written as data (`gw_plugin_kit::form`), not drawn with
+//! egui: made from the root's, egui's source and the kit's, so no list of
+//! widgets is kept by hand. A file that has to draw its controls says why in an
+//! `#![expect(clippy::disallowed_methods, reason = "..")]`.
 
-use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::process::Command;
 
-use super::sources::{code, code_under, names_under, root};
+use super::sources::{code, root};
+use crate::app::feature_list::keep;
 
-/// The files of the built-in plugins that draw their controls with egui, each
-/// with why a form can't.
-const DRAWN: &[(&str, &str)] = &[
-    (
-        "output/src/paths/timeline.rs",
-        "a timeline (keys dragged in time, zooming around the pointer) is no widget of a form's",
-    ),
-    (
-        "output/src/paths/bar.rs",
-        "the timeline is as wide as the controls on its line leave room for, which a form \
-         doesn't tell",
-    ),
-];
+const HEADER: &str = "\
+# Made by scripts/sync.sh (`app/conventions/forms.rs`): change the root's clippy.toml, whose
+# settings are below, as clippy reads the nearest file only. Added to them is all that draws
+# on a `Ui`, as the built-in plugins write their panels and options with gw_plugin_kit::form.
+# A file with controls a form can't express says why, at its top:
+# `#![expect(clippy::disallowed_methods, reason = \"..\")]`.
 
-/// What egui draws controls with. Its shapes, painter, colors and keys are for
-/// the viewport, which plugins draw on.
-const WIDGETS: &[&str] = &[
-    "Area",
-    "Button",
-    "CentralPanel",
-    "Checkbox",
-    "CollapsingHeader",
-    "ComboBox",
-    "DragValue",
-    "Frame",
-    "Grid",
-    "Hyperlink",
-    "Image",
-    "Label",
-    "Link",
-    "Panel",
-    "Popup",
-    "ProgressBar",
-    "RadioButton",
-    "RichText",
-    "ScrollArea",
-    "Separator",
-    "Slider",
-    "Spinner",
-    "TextEdit",
-    "Tooltip",
-    "Window",
-    "widgets",
-];
+";
 
 /// What a panel may ask of the `Ui` it hands to `form::show`: the frame's
 /// time and another frame.
-const ASKED: &[&str] = &["ctx", "input"];
+const ASKED: [&str; 2] = ["ctx", "input"];
 
-/// The functions of the kit's `widgets` that draw on a `Ui`.
-fn drawing_helpers() -> BTreeSet<String> {
-    let widgets = code(&root().join("crates/gw-plugin-kit/src/widgets.rs"));
-    let functions = widgets.split("\npub fn ").skip(1);
+/// The folder of egui's source, at the version the workspace is locked to.
+fn egui_source() -> std::path::PathBuf {
+    let output = Command::new(env!("CARGO"))
+        .args(["metadata", "--format-version", "1", "--locked"])
+        .current_dir(root())
+        .output()
+        .expect("cargo metadata runs");
+    let metadata: serde_json::Value =
+        serde_json::from_slice(&output.stdout).expect("cargo metadata's JSON");
+    let packages = metadata["packages"].as_array().expect("packages");
+    let egui = (packages.iter()).find(|package| package["name"] == "egui");
+    let manifest = egui.and_then(|package| package["manifest_path"].as_str());
+    let manifest = Path::new(manifest.expect("egui's manifest"));
+    manifest.parent().expect("its folder").join("src")
+}
+
+/// The public functions in `code` indented by `indent`: each one's name, and
+/// its signature.
+fn functions<'c>(code: &'c str, indent: &str) -> Vec<(&'c str, &'c str)> {
+    let start = format!("\n{indent}pub fn ");
+    let functions = code.split(start.as_str()).skip(1);
     functions
         .filter_map(|function| {
             let (signature, _) = function.split_once(" {\n")?;
-            let name = signature.split(['(', '<']).next()?;
-            signature.contains("Ui").then(|| name.to_owned())
+            Some((signature.split(['(', '<']).next()?, signature))
         })
         .collect()
 }
 
-/// The methods `code` calls on a `ui`, over line breaks too; not on what
-/// a `ui()` returns, the viewport's.
-fn called_on_ui(code: &str) -> BTreeSet<String> {
-    let ident = |c: char| c.is_alphanumeric() || c == '_';
-    code.match_indices("ui")
-        .filter(|&(at, _)| !code[..at].ends_with(|c| ident(c) || c == '.'))
-        .filter_map(|(at, ui)| code[at + ui.len()..].trim_start().strip_prefix('.'))
-        .map(|method| method.chars().take_while(|&c| ident(c)).collect())
-        .collect()
-}
-
-/// A panel written as data looks and behaves as the others do, and can be
-/// offered to sandboxed plugins, whose panels the same code draws. What a form
-/// has no widget for is a widget to add to it, or a file of [`DRAWN`].
+/// The built-in plugins may call nothing that draws on a `Ui`: egui's own
+/// methods, a widget's, and the kit's `widgets`. Containers (`ComboBox`,
+/// `ScrollArea`) needn't be listed, as nothing could be put in one.
 #[test]
-fn builtin_plugins_write_their_panels_as_forms() {
-    let helpers = drawing_helpers();
-    assert!(helpers.contains("add_unless"), "found only {helpers:?}");
-    let plugins = root().join("crates/plugins");
-    let mut found = Vec::new();
-    let mut drawn = BTreeSet::new();
-    for (file, code) in code_under(&plugins) {
-        let file = file.strip_prefix(&plugins).unwrap();
-        let file = file.to_string_lossy().replace('\\', "/");
-        let widgets = names_under(&code, "egui::")
-            .into_iter()
-            .filter(|name| WIDGETS.contains(&name.as_str()))
-            .map(|name| format!("egui::{name}"));
-        let helpers = names_under(&code, "widgets::")
-            .into_iter()
-            .filter(|name| helpers.contains(name))
-            .map(|name| format!("widgets::{name}"));
-        let calls = called_on_ui(&code)
-            .into_iter()
-            .filter(|name| !ASKED.contains(&name.as_str()))
-            .map(|name| format!("ui.{name}"));
-        let uses: Vec<String> = widgets.chain(helpers).chain(calls).collect();
-        if uses.is_empty() {
-            continue;
-        }
-        if DRAWN.iter().any(|(exception, _)| *exception == file) {
-            drawn.insert(file);
-        } else {
-            found.push(format!("{file}: {}", uses.join(", ")));
+fn plugins_clippy_toml_bans_drawing_controls() {
+    let ui = code(&egui_source().join("ui.rs"));
+    let widgets = code(&root().join("crates/gw-plugin-kit/src/widgets.rs"));
+    let methods: Vec<String> = functions(&ui, "    ")
+        .into_iter()
+        .filter(|(name, _)| !ASKED.contains(name))
+        .map(|(name, _)| format!("egui::Ui::{name}"))
+        .collect();
+    let helpers: Vec<String> = functions(&widgets, "")
+        .into_iter()
+        .filter(|(_, signature)| signature.contains("Ui"))
+        .map(|(name, _)| format!("gw_plugin_kit::widgets::{name}"))
+        .collect();
+    assert!(methods.len() > 100, "found only {methods:?}");
+    assert!(helpers.len() > 10, "found only {helpers:?}");
+
+    let shared = std::fs::read_to_string(root().join("clippy.toml")).unwrap();
+    let shared = shared.replace('\r', "");
+    let mut banned = String::new();
+    let widget = "egui::Widget::ui".to_owned();
+    for path in methods.into_iter().chain([widget]).chain(helpers) {
+        // One the root bans too has its reason there.
+        if !shared.contains(&format!("\"{path}\"")) {
+            let reason = "write panels and options with gw_plugin_kit::form";
+            writeln!(
+                banned,
+                "    {{ path = \"{path}\", reason = \"{reason}\" }},"
+            )
+            .unwrap();
         }
     }
-    assert!(
-        found.is_empty(),
-        "controls drawn with egui (write them with `gw_plugin_kit::form`, or list the file \
-         with why it can't):\n{}",
-        found.join("\n")
+    const LIST: &str = "\ndisallowed-methods = [\n";
+    let (before, after) = shared.split_once(LIST).expect("the root's list of methods");
+    keep(
+        "crates/plugins/clippy.toml",
+        &format!("{HEADER}{before}{LIST}{banned}{after}"),
     );
-    for (exception, _) in DRAWN {
-        assert!(
-            drawn.contains(*exception),
-            "{exception} draws nothing with egui: take it off the list"
-        );
-    }
 }

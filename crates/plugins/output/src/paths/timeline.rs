@@ -2,6 +2,11 @@
 //! is pressed or dragged, the keys below it dragged in time, and zooming
 //! around the pointer.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a timeline (keys dragged in time, zooming around the pointer) is no widget of a form's"
+)]
+
 use gw_plugin_api::egui::{self, CursorIcon, Pos2, Sense, Stroke, WidgetInfo, WidgetType};
 use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::gw_core::camera_path::{CameraPath, KeyMotion, PathKey};

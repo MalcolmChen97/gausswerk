@@ -239,7 +239,7 @@ or open Help → Controls for every shortcut.
 /// aside, and writes it if not. It fails then, so a stale file doesn't get past
 /// CI, but only once: running the tests again passes. `scripts/sync.sh` runs the
 /// tests here with `GW_SYNC=1`, which writes without failing.
-fn keep(file: &str, made: &str) {
+pub(super) fn keep(file: &str, made: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(file);

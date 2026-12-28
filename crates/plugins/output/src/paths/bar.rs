@@ -1,6 +1,11 @@
 //! The active path's object bar: the controls on either side of its
 //! timeline (`timeline.rs`), which gets the room they leave.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the timeline is as wide as the controls on its line leave room for, which a form doesn't tell"
+)]
+
 use gw_plugin_api::egui::{self, WidgetInfo, WidgetType};
 use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::gw_core::camera_path::{CameraPath, KeyMotion};
