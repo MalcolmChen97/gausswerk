@@ -197,7 +197,7 @@ fn a_size_shows_as_many_digits_as_it_needs() {
 /// What a setter can't take is turned away, and the plugin hears why.
 #[test]
 fn setters_say_what_they_cant_take() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let widgets = plugin.view("refused", &document()).unwrap();

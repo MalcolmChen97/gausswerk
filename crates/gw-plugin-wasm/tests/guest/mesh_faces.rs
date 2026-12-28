@@ -88,7 +88,7 @@ fn a_plugin_selects_faces_and_paints_the_selected_ones() {
 
 #[test]
 fn a_plugin_hides_and_splits_off_faces_and_hears_of_those_not_there() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();

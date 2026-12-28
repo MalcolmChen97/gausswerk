@@ -49,7 +49,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `gw-plugin-crop`), on `gw-plugin-api` and `gw-plugin-kit` only (plus gw-io or `ops/*` crates). |
 | `ops/*` | Headless algorithms that more than their plugin runs, a crate each on `gw-core` alone: `gw-op-meshing` (splats to mesh), `gw-op-decimate` (Decimate, Splats from Mesh), `gw-op-collision` (the app's walk mode). |
 | `gw-plugin-example` | A small plugin written only against `gw-plugin-api` and `gw-plugin-kit`, which the app runs with in `cargo run -p gausswerk --example with_plugin`. |
-| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (WIT; wasmtime on the desktop, wcmp on the web), feature `wasm-plugins`. Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/starter` (the least, to copy), `plugins/wasm-example` (on the SDK, everything), `plugins/wasm-minimal` (raw wit-bindgen) `plugins/wasm-go` (Go, componentize-go) and `plugins/wasm-js` (TypeScript, componentize-qjs; both tested from their builds in `tests/fixtures/`), all outside the workspace. Built-in sandboxed plugins (`plugins/measure`, feature `gw-plugin-measure`; `plugins/primitives`; `plugins/scene`; `plugins/view-menu`) are embedded from `crates/gausswerk/plugins/`, where `scripts/sync.sh` builds them (with the list of sources a test checks) when their Cargo.toml says `built-in = true`. |
+| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (WIT; wasmtime on the desktop, wcmp on the web), feature `wasm-plugins`. Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/starter` (the least, to copy), `plugins/wasm-example` (on the SDK, everything), `plugins/wasm-tests` (what only the host's tests need: crashes, refusals), `plugins/wasm-minimal` (raw wit-bindgen), `plugins/wasm-go` (Go, componentize-go) and `plugins/wasm-js` (TypeScript, componentize-qjs; both tested from their builds in `tests/fixtures/`), all outside the workspace. Built-in sandboxed plugins (`plugins/measure`, feature `gw-plugin-measure`; `plugins/primitives`; `plugins/scene`; `plugins/view-menu`) are embedded from `crates/gausswerk/plugins/`, where `scripts/sync.sh` builds them (with the list of sources a test checks) when their Cargo.toml says `built-in = true`. |
 | `gw-session` | The editing session: the open document, its undo history, whether it's saved, what happened to it, and the rules for what's selected and active and the context plugins get. **No window or GPU deps** (gw-core and the plugin API alone); the app holds one `Session` and draws around it, and plugins' tests run their code on one (`Session::run`). |
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell, a library whose `Gausswerk` builder runs it with more plugins (native and wasm entries in `lib.rs`), and its program (`main.rs`). |
@@ -132,8 +132,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   interface guests use: wasmtime matches them exactly; the header of the WIT file says
   what is additive), and bump its patch version (`package` line and `WIT_VERSION`) with
   the change: `tests/compat.rs` checks it against `wit-released/`; its
-  module doc has the steps at a release. Have `plugins/wasm-example` call what you add, with
-  a test of what the host makes of it: `tests/guest/contract.rs` fails for a function no
+  module doc has the steps at a release. Have `plugins/wasm-example` call what you add (or
+  `plugins/wasm-tests`, the tests' own plugin, for what no plugin author would want to see),
+  with a test of what the host makes of it: `tests/guest/contract.rs` fails for a function no
   tested plugin calls. The names the sets named by strings take
   (menus, roles, icons, keys, ...) are listed in `wit/names.txt`, which `scripts/sync.sh`
   makes from the host's tables (`src/names.rs`), and which only grows within the minor

@@ -84,10 +84,26 @@ fn a_splat_format_fetches_files_from_its_folder() {
     );
     let nowhere = error(false, "# include more.xyz\n");
     assert!(nowhere.contains("isn't in a folder"), "{nowhere}");
+}
 
-    // It's told the file's name, without its folder if it's in one.
-    for there in [true, false] {
-        assert_eq!(error(there, "misbehave:name"), "I'm \"points.xyz\"");
+/// A format is told its file's name, without its folder if it's in one.
+#[test]
+fn a_format_is_told_the_files_name() {
+    let Some(plugin) = load_tests(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("named-files");
+    std::fs::create_dir_all(&dir).unwrap();
+    let data = "misbehave:name";
+    for file in [
+        file_at(&dir.join("points.txt"), data),
+        SourceFile::from_bytes("points.txt", data.as_bytes().to_vec()),
+    ] {
+        let format = format_for(registry.formats(), &file).expect("found by its first bytes");
+        let said = format.read(&file, &|_| None).err();
+        assert_eq!(said.as_deref(), Some("I'm \"points.txt\""));
     }
 }
 
@@ -117,6 +133,7 @@ fn a_plugins_formats_say_which_files_are_theirs_by_content() {
     };
     let mut registry = Registry::default();
     registry.register(plugin);
+    registry.register(load_tests(limits()).unwrap());
     let formats = registry.file_formats();
     let reader = |name: &str, data: &[u8]| {
         let file = SourceFile::from_bytes(name, data.to_vec());
@@ -165,6 +182,7 @@ fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     };
     let mut registry = Registry::default();
     registry.register(plugin);
+    registry.register(load_tests(limits).unwrap());
     let formats = registry.formats().to_vec();
     let read = |name: &str, data: &[u8]| {
         let file = SourceFile::from_bytes(name, data.to_vec());
@@ -192,7 +210,7 @@ fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     }
 
     // Only that file's instance stopped: the plugin carries on.
-    let actions = run_in_app(&mut registry, "Select Faint Splats", &document());
+    let actions = run_in_app(&mut registry, "Select Splat 1", &document());
     assert!(actions.is_some_and(|a| a.iter().any(|a| matches!(a, ToolAction::Edit(_)))));
 }
 

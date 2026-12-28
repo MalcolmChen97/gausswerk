@@ -263,7 +263,7 @@ fn the_histogram_stays_greyed_out_while_its_count_is_out_of_date() {
 
 #[test]
 fn a_panel_is_asked_for_its_widgets_again_only_after_a_change() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut harness = harness(App::new(plugin, "Views"));
@@ -322,7 +322,7 @@ fn widgets_that_cant_be_drawn_are_turned_away() {
     assert!(check(&[slider(0.0, f64::NAN)]).is_err());
 
     // A plugin's: the panel says why instead.
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut harness = harness(App::new(plugin, "Unclosed Row"));
@@ -337,7 +337,7 @@ fn an_endless_view_switches_the_plugin_off() {
         time: Duration::from_secs(1),
         ..limits()
     };
-    let Some(plugin) = load(limits) else {
+    let Some(plugin) = load_tests(limits) else {
         return;
     };
     let mut harness = harness(App::new(plugin, "Slow View"));
@@ -348,7 +348,7 @@ fn an_endless_view_switches_the_plugin_off() {
     harness.get_by_label_contains("interrupt");
     let App { registry, doc, .. } = harness.state_mut();
     assert!(
-        run_in_app(registry, "Select Faint Splats", doc).is_none(),
+        run_in_app(registry, "Select Splat 1", doc).is_none(),
         "its menu items are greyed out too"
     );
 }
@@ -463,7 +463,7 @@ fn a_panels_settings_are_kept_between_sessions() {
 
 #[test]
 fn a_panels_view_and_events_go_by_its_id() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let doc = document();
@@ -504,7 +504,7 @@ fn textures<S>(harness: &Harness<'_, S>, panel: &str) -> Vec<egui::TextureId> {
 
 #[test]
 fn new_widgets_are_drawn_and_send_events() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut harness = harness(App::new(plugin, "New Widgets"));
@@ -560,7 +560,7 @@ fn new_widgets_are_drawn_and_send_events() {
 
 #[test]
 fn an_image_hears_the_pointer_and_fills_the_panel() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut harness = harness(App::new(plugin, "New Widgets"));
@@ -634,7 +634,7 @@ fn a_plot_hears_the_pointer_in_its_axes_values() {
 
 #[test]
 fn an_image_is_uploaded_again_only_when_it_changes() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut harness = harness(App::new(plugin, "New Widgets"));
@@ -743,14 +743,14 @@ fn bad_images_and_plots_are_turned_away_with_a_reason() {
     assert!(check(&[widget(WidgetKind::Progress(f32::NAN))]).is_err());
 
     // A plugin's: the panel says why instead.
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut bad_image = harness(App::new(plugin, "Bad Image"));
     bad_image.run();
     // Refused as it's made (`make-picture`).
     bad_image.get_by_label_contains("3 bytes for 4×4 pixels (64 expected)");
-    let mut bad_plot = harness(App::new(load(limits()).unwrap(), "Bad Plot"));
+    let mut bad_plot = harness(App::new(load_tests(limits()).unwrap(), "Bad Plot"));
     bad_plot.run();
     bad_plot.get_by_label("plot plot: a number that isn't one");
 }
@@ -1023,7 +1023,7 @@ fn a_sections_handle_is_dragged_and_the_plugin_hears_where_to() {
 
 #[test]
 fn an_event_has_the_keys_held_with_it() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut harness = harness(App::new(plugin, "New Widgets"));

@@ -619,7 +619,7 @@ fn a_tool_hears_the_keys_it_asks_for_and_no_others() {
 
 #[test]
 fn a_tool_takes_the_apps_keys_it_asks_for_and_edits_with_them() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -696,7 +696,7 @@ impl Tool for BoxSelect {
 
 #[test]
 fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -816,7 +816,7 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
 
 #[test]
 fn a_tools_hits_can_ask_for_gpu_work_done_after_their_edit() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -1494,7 +1494,7 @@ fn a_tool_deactivated_before_its_answer_comes_still_has_its_edits_made() {
 
 #[test]
 fn a_gizmo_cant_be_shown_again_or_hidden_while_its_dragged() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -1569,10 +1569,6 @@ fn a_tools_settings_are_kept_between_sessions() {
     first.run();
     let mut saved = first.state().registry.save_settings();
     assert_eq!(saved["tool/gausswerk.example/erase"], "1 20 1");
-    assert!(
-        !saved.contains_key("tool/gausswerk.example/marks"),
-        "too large to keep"
-    );
 
     // The next session: a new instance of the plugin, with the settings
     // (and a larger brush).
@@ -1602,32 +1598,43 @@ fn a_tools_settings_are_kept_between_sessions() {
     make(app.hits(&[8]).expect("an edit"), &mut app.doc);
     assert_eq!(app.doc.states()[8], SplatState::new(SplatState::HIDDEN));
 
-    // Settings it doesn't understand are left alone; ones it crashes on
-    // switch it off.
+    // Settings it doesn't understand are left alone.
     let mut registry = Registry::default();
     registry.register(load(limits()).unwrap());
     let garbled = [("tool/gausswerk.example/erase".to_owned(), "9 x".to_owned())].into();
     registry.load_settings(&garbled);
-    // Asked for, then read once answered (no frame hook runs here).
-    let brush = |registry: &mut Registry| -> Option<String> {
+    let brush = |registry: &mut Registry| {
         let tools = registry.tools_mut();
-        let brush = tools
-            .iter()
-            .find(|t| t.about().name == "Erase Brush")
-            .unwrap();
-        brush.save_settings();
-        send_calls(registry, &egui::Context::default(), None);
-        let tools = registry.tools_mut();
-        let brush = tools
-            .iter()
-            .find(|t| t.about().name == "Erase Brush")
-            .unwrap();
-        brush.save_settings()
+        let brush = tools.iter().find(|t| t.about().name == "Erase Brush");
+        brush.unwrap().save_settings()
     };
-    assert_eq!(brush(&mut registry).as_deref(), Some("1 20 0"));
-    let crashing = [("tool/gausswerk.example/marks".to_owned(), String::new())].into();
-    registry.load_settings(&crashing);
+    // Asked for, then read once answered (no frame hook runs here).
+    brush(&mut registry);
     send_calls(&mut registry, &egui::Context::default(), None);
+    assert_eq!(brush(&mut registry).as_deref(), Some("1 20 0"));
+}
+
+/// Settings too large to keep aren't, and ones a plugin crashes on switch it
+/// off.
+#[test]
+fn a_tools_bad_settings_arent_kept_or_switch_the_plugin_off() {
+    let Some(plugin) = load_tests(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Mark Test"));
+    harness.run();
+    let registry = &mut harness.state_mut().registry;
+    let saved = registry.save_settings();
+    assert!(
+        !saved.contains_key("tool/gausswerk.tests/marks"),
+        "too large to keep"
+    );
+
+    let crashing = [("tool/gausswerk.tests/marks".to_owned(), String::new())].into();
+    registry.load_settings(&crashing);
+    send_calls(registry, &egui::Context::default(), None);
     let tools = registry.tools_mut();
     let marks = tools
         .iter()
@@ -1635,5 +1642,5 @@ fn a_tools_settings_are_kept_between_sessions() {
         .unwrap();
     let hint = marks.instructions().unwrap_or_default();
     assert!(hint.starts_with("The plugin stopped"), "{hint}");
-    assert_eq!(brush(&mut registry), None);
+    assert!(run_in_app(registry, "Select Splat 1", &document()).is_none());
 }

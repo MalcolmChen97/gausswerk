@@ -4,10 +4,10 @@ use gw_plugin_api::AppEvent;
 
 use super::*;
 
-/// The example, with the menu item `label` run on `doc`.
-fn registry_after(label: &str, doc: &Document) -> Option<Registry> {
+/// `plugin`, with its menu item `label` run on `doc`.
+fn registry_after(plugin: Option<WasmPlugin>, label: &str, doc: &Document) -> Option<Registry> {
     let mut registry = Registry::default();
-    registry.register(load(limits())?);
+    registry.register(plugin?);
     run_in_app(&mut registry, label, doc).expect("it runs");
     Some(registry)
 }
@@ -48,7 +48,7 @@ fn said(actions: &[ToolAction]) -> Option<&str> {
 #[test]
 fn an_edit_answered_is_one_undo_step() {
     let mut doc = document();
-    let Some(mut registry) = registry_after("Keep Faint Splats Out", &doc) else {
+    let Some(mut registry) = registry_after(load(limits()), "Keep Faint Splats Out", &doc) else {
         return;
     };
     let mut history = History::default();
@@ -84,7 +84,7 @@ fn an_edit_answered_is_one_undo_step() {
 #[test]
 fn what_an_event_may_be_answered_with_goes_by_what_happened() {
     let doc = document();
-    let Some(mut registry) = registry_after("Answer Events", &doc) else {
+    let Some(mut registry) = registry_after(load_tests(limits()), "Answer Events", &doc) else {
         return;
     };
     const NO_EDITS: &str = "only `opened` and `edited` can be answered with edits";
@@ -167,7 +167,7 @@ fn said_failed(actions: &[ToolAction]) -> Option<&str> {
 /// With no scene open, a plugin hears what happens all the same.
 #[test]
 fn a_plugin_hears_of_a_scene_closed_with_none_open() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();

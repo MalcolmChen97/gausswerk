@@ -199,7 +199,7 @@ fn a_plugin_makes_a_layer_from_a_sample_of_the_selection() {
 
 #[test]
 fn edits_are_made_in_order_and_checked_first() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -225,7 +225,7 @@ fn edits_are_made_in_order_and_checked_first() {
 
 #[test]
 fn a_plugin_edits_layers_and_the_scene_with_undo() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -268,7 +268,7 @@ fn a_plugin_edits_layers_and_the_scene_with_undo() {
 /// it's set to, and what the app doesn't have leaves it as it was.
 #[test]
 fn a_plugin_adds_a_hidden_layer_with_a_crop() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -302,7 +302,7 @@ fn a_plugin_adds_a_hidden_layer_with_a_crop() {
 /// gone. Steps don't nest, and a closed one can't be cancelled.
 #[test]
 fn a_plugin_groups_edits_in_steps() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -368,7 +368,7 @@ fn a_plugin_sets_the_lighting_by_name() {
 /// makes one the active object; a setting the app hasn't fails.
 #[test]
 fn a_plugin_keeps_measurements_and_reads_settings() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -402,7 +402,7 @@ fn a_plugin_keeps_measurements_and_reads_settings() {
 
 #[test]
 fn a_plugin_merges_splats() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -420,7 +420,7 @@ fn a_plugin_merges_splats() {
 
 #[test]
 fn a_plugin_paints_bends_and_edits_sets_of_splats() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -488,7 +488,7 @@ fn softened(sh_rest: &Rows<f32>) -> Rows<f32> {
 
 #[test]
 fn a_plugin_reads_the_higher_sh_and_sets_them_back() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -511,6 +511,7 @@ fn a_job_reads_the_higher_sh_only_if_it_asks_for_them() {
     };
     let mut registry = Registry::default();
     registry.register(plugin);
+    registry.register(load_tests(limits()).unwrap());
     let mut doc = document_with_sh();
     let before = doc.splats().sh_rest.clone();
     let mut job = |label: &str, doc: &Document| {

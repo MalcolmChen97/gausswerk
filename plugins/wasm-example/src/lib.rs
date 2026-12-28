@@ -1,15 +1,15 @@
 //! A sandboxed Gausswerk plugin: a WebAssembly component built with the
 //! `gausswerk-plugin` crate (`plugins/sdk`), loaded at run time from the
 //! plugins folder. It can only read the document it's lent and ask the app
-//! for edits and what the app shows. Between them its modules call every function of
-//! the WIT file, each in a feature someone might want:
+//! for edits and what the app shows. Each module shows a part of the WIT file
+//! in a feature someone might want:
 //!
 //! | Module | What it adds | What it shows |
 //! |---|---|---|
 //! | `menu.rs` | Select Faint Splats, Select Brighter than Average, Select Brightest 10%, Color by Opacity, Show Splat Reach, Filter by Opacity… | menu items registered with kept handles (one greyed until it can run, one checked), one on the rail too, selections worked out in the plugin or by a GPU filter, a job whose result is GPU work, colors from a shader, the view's settings by name, a key, a submenu of the plugin's own (`add-submenu`), opening a panel (`show-panel`) |
 //! | `clipboard.rs` | Copy as Points, Paste Points | text put on the clipboard (`copy-text`), a menu item that answers the platform's paste (`set-clipboard`, `pasted`) |
 //! | `edits.rs` | Delete Faint Splats, Grey Out Selection, Add Axis Splats, Add Beads, Soften View-Dependent Color | `editing`: states, splat data, a new layer (`cloud-builder`), points of the selection (`sample-selection`), a job that reads the higher SH |
-//! | `scene.rs` | Hide Other Layers, Show Hidden Layers, Describe the Scene, Golden Hour, Scale to Meters | reading layers and states, plugin data kept in the scene, `app-control`, `events`, settings by name (`set-setting` and the SDK's `names`), measurements, edits as one undo step (`open-step`) |
+//! | `scene.rs` | Hide Other Layers, Show Hidden Layers, Describe the Scene, Golden Hour, Scale to Meters | reading layers and states, plugin data kept in the scene, `app-control`, settings by name (`set-setting` and the SDK's `names`), edits as one undo step (`open-step`) |
 //! | `opacity_filter.rs` | the Opacity Filter command | its main action and why it can't run, its button in the selection bar, widgets (a slider with steps, a plot, a picture made once per document), an overlay in the scene and on the screen, a GPU preview, settings kept between sessions |
 //! | `brightness.rs` | the Brightness panel | GPU work answered later: `ask-hits`, `ask-values`, `answered`; sliders that make a selection again as one undo step (`replace-step`), by a filter, previewed meanwhile (`replace-preview`), and by a mask; a preview opened in `answered` |
 //! | `range.rs` | the Select by Range panel | a range picked on a histogram (`ui.histogram`, `event.range`), one that goes round, a list with headings, a footer that stays in sight (`begin-footer`), a live command (`set-command` without an action) |
@@ -30,7 +30,6 @@
 //! | `seen_points.rs` | Add Points Seen from Here | views of the splats the app draws from the plugin's own camera, in depth and in color (`view-request`, `ask-views`), given to a job (`job.give-views`) |
 //! | `meshes.rs` | ASCII STL, mesh lists | mesh formats found by their first bytes, their axes, files fetched from the list's folder, materials and textures |
 //! | `tidy.rs` | Keep Faint Splats Out | an event answered (`events.on-event`): each edit followed by one of the plugin's, in the same undo step |
-//! | `misbehave.rs` | with the `misbehave` feature | what the host's tests need to see turned away |
 //!
 //! Build it with
 //! `cargo build --release --target wasm32-wasip2` (in this folder), and
@@ -62,7 +61,6 @@ mod looking;
 mod menu;
 mod mesh_layers;
 mod meshes;
-mod misbehave;
 mod notes;
 mod opacity_filter;
 mod point_files;
@@ -90,18 +88,6 @@ fn color(i: u32) -> vec4<f32> {
 }
 ";
 
-/// The panels the `misbehave` feature adds, for the host's tests.
-const MISBEHAVING: [&str; 8] = [
-    "widgets",
-    "bad-image",
-    "bad-plot",
-    "views",
-    "slow",
-    "unclosed",
-    "tint",
-    "refused",
-];
-
 struct Example;
 
 impl Plugin for Example {
@@ -128,9 +114,6 @@ impl Plugin for Example {
              Layers panel does.",
         )?;
         notes::register(app)?;
-        if cfg!(feature = "misbehave") {
-            misbehave::register(app)?;
-        }
         tools::register(app)?;
         points::register(app)?;
         meshes::register(app)
@@ -148,9 +131,6 @@ impl Plugin for Example {
             "range" => range::view(ui, doc),
             "layers" => layers::view(ui, doc),
             notes::ID => notes::view(ui, doc),
-            name if cfg!(feature = "misbehave") && MISBEHAVING.contains(&name) => {
-                misbehave::view(&panel, ui)
-            }
             _ => Err(format!("no panel {panel}")),
         }
     }
@@ -163,9 +143,6 @@ impl Plugin for Example {
             "range" => range::update(event, doc),
             "layers" => layers::update(event, doc),
             notes::ID => notes::update(event, doc),
-            "widgets" if cfg!(feature = "misbehave") => misbehave::update(event),
-            "tint" if cfg!(feature = "misbehave") => misbehave::update_tint(event),
-            "views" if cfg!(feature = "misbehave") => Ok(()),
             _ => Err(format!("no panel {panel}")),
         }
     }
@@ -332,13 +309,10 @@ impl Plugin for Example {
             "spread" => mesh_layers::spread(doc),
             "upward" => faces::select_upward(doc),
             "paint-faces" => faces::paint_selected(doc),
-            "face-edits" if cfg!(feature = "misbehave") => faces::face_edits(),
-            "describe" => scene::describe(doc),
             "brightest" => menu::select_brightest(doc, progress),
             "add-points" => point_files::add_job(progress),
             "save-points" => point_files::save_job(doc),
             "seen-points" => seen_points::run_job(&input, progress),
-            "endless" | "gpu" | "answer" if cfg!(feature = "misbehave") => misbehave::run_job(&job),
             _ => Err(format!("no job {job}")),
         }
     }
@@ -347,9 +321,7 @@ impl Plugin for Example {
         let happened = event.happened();
         opacity_filter::hear(&happened);
         menu::hear(&happened);
-        misbehave::hear(doc)?;
         tidy::hear(&happened, doc)?;
-        scene::hear(happened);
         Ok(())
     }
 
@@ -360,7 +332,6 @@ impl Plugin for Example {
             .or_else(|| color_tool::answered(id))
             .or_else(|| point_files::answered(id))
             .or_else(|| seen_points::answered(id))
-            .or_else(|| misbehave::answered(id))
             .unwrap_or_else(|| brightness::answered(id, doc))
     }
 }

@@ -201,9 +201,10 @@ fn views_cancelled_or_failed_are_heard() {
 /// runs one at a time, and fails one started meanwhile.
 #[test]
 fn views_wait_their_turn_and_are_read_only_as_they_were_drawn() {
-    let Some(mut app) = app() else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
+    let mut app = App::new(plugin, "Views");
     click(&mut app, "View Badly");
     assert!(view_jobs(&mut app).is_empty(), "after the job");
     assert!(take_job(&mut app.actions).is_some());

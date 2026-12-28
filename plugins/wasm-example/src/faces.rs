@@ -2,9 +2,7 @@
 //! Upward Faces) and the selected ones painted (Paint Selected Faces), each
 //! in a job, as a mesh can have millions.
 
-use gausswerk_plugin::editing::{
-    Paint, StateChange, change_face_states, paint_faces, split_off_faces,
-};
+use gausswerk_plugin::editing::{Paint, paint_faces};
 use gausswerk_plugin::glam::{Mat4, Vec3};
 use gausswerk_plugin::host::FaceState;
 use gausswerk_plugin::mesh_io::MeshScene;
@@ -123,33 +121,4 @@ pub(crate) fn paint_selected(doc: &Document) -> Result<(), String> {
     paint.set_strength(1.0)?;
     paint_faces(&faces, &paint, "Paint Selected Faces")?;
     app_control::status(&format!("{} faces painted", count(&faces)))
-}
-
-/// Hides the first face of layer 1 and splits off the others, then asks for
-/// faces that aren't there: the errors are the status.
-pub(crate) fn face_edits() -> Result<(), String> {
-    let face = |layer, node| {
-        // The first of them, and one past the last, which is left out.
-        vec![FaceBits {
-            layer,
-            node,
-            primitive: 0,
-            bits: vec![1 | 1 << 31],
-        }]
-    };
-    let first = FaceSet::Faces(face(1, 0));
-    change_face_states(&first, StateChange::Hide, "Hide Face")?;
-    split_off_faces(&FaceSet::Layer(1), "Split Off Faces")?;
-    let paint = Paint::new();
-    let errors = [
-        select_faces(
-            &FaceSet::Faces(face(1, 99)),
-            SelectionMode::Set,
-            "Select Faces",
-        ),
-        paint_faces(&face(0, 0), &paint, "Paint Faces"),
-        split_off_faces(&FaceSet::Layer(9), "Split Off Faces"),
-    ];
-    let said: Vec<String> = errors.into_iter().filter_map(Result::err).collect();
-    app_control::status(&said.join("; "))
 }

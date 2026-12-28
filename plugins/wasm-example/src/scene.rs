@@ -1,35 +1,24 @@
 //! The scene's layers. Describe the Scene says what the document says of
-//! its layers and its splats' states, read in chunks, in a passing message (a
-//! menu item, and the same in a job, which reads the copy of the document a
-//! job is lent). Hide Other Layers hides every layer but the active one and
-//! keeps which in the scene's plugin data, for Show Hidden Layers to show
-//! them again, with notices and a camera move. The events the plugin heard
-//! are kept for a test to read. Golden Hour sets the lighting by name, a
-//! setting at a time, as one undo step; Scale to Meters moves the scene and
-//! sets its units in one step (`open-step`).
+//! its layers and its splats' states, read in chunks, in a passing
+//! message. Hide Other Layers hides every layer but the active one and keeps
+//! which in the scene's plugin data, for Show Hidden Layers to show them
+//! again, with notices and a camera move. Golden Hour sets the lighting by
+//! name, a setting at a time, as one undo step; Scale to Meters moves the
+//! scene and sets its units in one step (`open-step`).
 
-use std::sync::Mutex;
-
-use gausswerk_plugin::app_control::{
-    move_camera, notify, notify_with_details, set_active_layer, set_active_object, set_tool,
-};
+use gausswerk_plugin::app_control::{move_camera, notify};
 use gausswerk_plugin::editing::{
-    add_measurement, change_measurement, commit_transform, make_measurement, move_scene, open_step,
-    remove_measurement, set_layer_visible, set_plugin_data, set_setting, set_units,
+    move_scene, open_step, set_layer_visible, set_plugin_data, set_setting, set_units,
 };
 use gausswerk_plugin::host::{SettingValue, SplatState};
-use gausswerk_plugin::names::{measurement, object, setting};
+use gausswerk_plugin::names::setting;
 use gausswerk_plugin::prelude::*;
-use gausswerk_plugin::types::ObjectRef;
 
 use crate::menu;
 
 /// Where Hide Other Layers keeps the layers it hid: their indices, by
 /// commas.
 const HIDDEN: &str = "hidden";
-
-/// The events heard, oldest first, as `Debug` prints what they say.
-static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// A low, warm sun that casts shadows: the settings with one label in a
 /// row are one undo step.
@@ -66,44 +55,6 @@ pub(crate) fn scale_to_meters(doc: &Document) -> Result<(), String> {
     set_units(Some(1.0), "Units")?;
     drop(step);
     Ok(())
-}
-
-/// For the host's tests: reads the exposure, the measurements and the
-/// active object, keeps a distance and a height, renames the first, makes
-/// it the active object and removes the second, and brightens by a stop.
-/// Then asks for a setting the app hasn't, which fails: its error is the
-/// status, with what was read.
-pub(crate) fn light_and_measure(doc: &Document) -> Result<(), String> {
-    let Some(SettingValue::Number(exposure)) = doc.setting(setting::LIGHTING_EXPOSURE) else {
-        return Err("no exposure".into());
-    };
-    let kept = doc.measurements().len() as u32;
-    let active = doc.active_object().kind;
-    let ends = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)];
-    let line = make_measurement("Line", measurement::DISTANCE, &ends)?;
-    add_measurement(&line, "Add Line")?;
-    let height = make_measurement("Height", measurement::DISTANCE, &ends)?;
-    let plane = [(0.0, 0.0, 0.0), (0.0, 2.0, 0.0), (1.0, 3.0, 0.0)];
-    height.set_points(measurement::FROM_PLANE, &plane)?;
-    height.set_visible(false);
-    add_measurement(&height, "Add Height")?;
-    line.set_name("Renamed");
-    change_measurement(kept, &line, "Rename Line")?;
-    let line = ObjectRef {
-        kind: object::MEASUREMENT.into(),
-        at: vec![kept],
-    };
-    set_active_object(&line)?;
-    remove_measurement(kept + 1, "Remove Height")?;
-    set_setting(
-        setting::LIGHTING_EXPOSURE,
-        &SettingValue::Number(exposure + 1.0),
-        "Brighter",
-    )?;
-    let failed = set_setting("lighting.fog", &SettingValue::Flag(true), "Fog").unwrap_err();
-    app_control::status(&format!(
-        "exposure {exposure}, {kept} kept, {active} active; {failed}"
-    ))
 }
 
 /// Hides each shown layer but the active one, and keeps which.
@@ -148,41 +99,6 @@ pub(crate) fn show_hidden(doc: &Document) -> Result<(), String> {
     notify(names::notice::DONE, "Showed the hidden layers")?;
     menu::can_show_hidden(false);
     Ok(())
-}
-
-/// Asks the app for one of each request: the first layer, Box Select, a
-/// camera move, a move of what's selected by (1, 0, 0) and a notice; and
-/// says why a camera move it doesn't know fails.
-pub(crate) fn ask_app() -> Result<(), String> {
-    set_active_layer(0)?;
-    set_tool(Some(names::tool::GAUSSWERK_SELECT_BOX_SELECT))?;
-    move_camera(names::camera_move::FRAME_SELECTION)?;
-    let mut delta = [0.0f32; 16];
-    for i in [0, 5, 10, 15] {
-        delta[i] = 1.0;
-    }
-    delta[12] = 1.0;
-    commit_transform(&delta, "Move Right")?;
-    notify_with_details(
-        names::notice::WARNING,
-        "Asked the app",
-        "It does what was asked once this call returns",
-    )?;
-    let spin = move_camera("spin").err().unwrap_or_default();
-    app_control::status(&spin)
-}
-
-/// Keeps what happened, the last 20 events.
-pub(crate) fn hear(happened: Happened) {
-    let mut heard = HEARD.lock().unwrap();
-    heard.push(format!("{happened:?}"));
-    let over = heard.len().saturating_sub(20);
-    heard.drain(..over);
-}
-
-/// The events heard, by "; ".
-pub(crate) fn heard() -> Result<(), String> {
-    app_control::status(&HEARD.lock().unwrap().join("; "))
 }
 
 /// The layers (each with its kind, splat count and whether it's shown),

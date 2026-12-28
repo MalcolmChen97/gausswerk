@@ -1182,8 +1182,8 @@ call returns, the selections and edits as undoable edits. `select` and `change-s
 `splat-set`: indices, a mask, every splat of the active layer, the selected or unselected
 ones, or a layer's.
 
-`plugins/wasm-example` shows every area, and calls every function of the WIT file (its
-`lib.rs` has a table of which module shows what):
+`plugins/wasm-example` shows every area of the WIT file (its `lib.rs` has a table of which
+module shows what):
 
 - **Menu items** (`menu.rs`): kept handles change an item later: Color by Opacity is a
   checked toggle, whose state the plugin holds; Grey Out Selection waits for a selection

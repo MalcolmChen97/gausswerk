@@ -45,7 +45,7 @@ fn a_plugin_adds_a_layer_of_meshes_where_the_camera_looks() {
 
 #[test]
 fn layers_of_meshes_that_cant_be_are_refused() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -111,6 +111,11 @@ fn nodes(doc: &Document) -> Vec<gw_plugin_api::gw_core::mesh::MeshNode> {
 /// has methods for can be changed.
 #[test]
 fn a_plugin_copies_and_changes_materials() {
+    let Some(plugin) = load_tests(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
     let mut used = TextureRef::new(Arc::new(Texture::new("wood", 1, 1, vec![9; 4])));
     used.sampler.wrap_u = Wrap::ClampToEdge;
     used.sampler.mip = Filter::Nearest;
@@ -134,9 +139,7 @@ fn a_plugin_copies_and_changes_materials() {
     };
     let named = Named::new("Add", edit, &doc);
     make(named, &mut doc);
-    let Some(actions) = run_looking("Copy Materials", &doc, &Looking::default()) else {
-        return;
-    };
+    let actions = run_in_app(&mut registry, "Copy Materials", &doc).expect("it runs");
     make(the_edit(actions), &mut doc);
     let scene = doc.layers()[2].mesh_scene().expect("meshes");
     let mesh = scene.nodes[0].mesh.as_ref().expect("a mesh");
@@ -206,6 +209,7 @@ fn a_job_reads_a_layers_meshes_only_if_it_asks_for_them() {
     };
     let mut registry = Registry::default();
     registry.register(plugin);
+    registry.register(load_tests(limits()).unwrap());
     let mut doc = with_parts();
     let before = nodes(&doc);
     let mut job = |label: &str, doc: &Document| {
@@ -233,7 +237,7 @@ fn a_job_reads_a_layers_meshes_only_if_it_asks_for_them() {
     history.undo(&mut doc);
     assert_eq!(nodes(&doc), before);
 
-    let without = run_job(job("Spread Without Meshes", &doc), None).err();
+    let without = run_job(job("Read Without Meshes", &doc), None).err();
     assert!(
         matches!(&without, Some(JobError::Failed(m)) if m.text.contains("no meshes to read")),
         "{without:?}"

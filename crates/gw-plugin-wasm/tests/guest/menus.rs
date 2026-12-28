@@ -4,7 +4,7 @@
 use super::*;
 
 #[test]
-fn the_plugins_menu_items_edit_through_undo_and_are_switched_off_when_it_crashes() {
+fn the_plugins_menu_items_edit_through_undo() {
     let Some(plugin) = load(limits()) else {
         return;
     };
@@ -27,11 +27,21 @@ fn the_plugins_menu_items_edit_through_undo_and_are_switched_off_when_it_crashes
     assert_eq!(doc.selected_count(), SPLATS / 3 - 1);
     history.undo(&mut doc);
     assert_eq!(doc.selected_count(), 0);
+}
 
+#[test]
+fn a_plugin_that_crashes_is_switched_off() {
+    let Some(plugin) = load_tests(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = document();
+    assert!(run_in_app(&mut registry, "Select Splat 1", &doc).is_some());
     let actions = run_in_app(&mut registry, "Panic", &doc).unwrap();
     assert!(matches!(&actions[..], [ToolAction::Say(s)] if s.contains("stopped")));
     assert!(
-        run_in_app(&mut registry, "Select Faint Splats", &doc).is_none(),
+        run_in_app(&mut registry, "Select Splat 1", &doc).is_none(),
         "greyed out"
     );
 }
@@ -107,7 +117,7 @@ fn the_ui_doesnt_wait_for_a_plugin_that_runs_long() {
         time: Duration::from_secs(3),
         ..limits()
     };
-    let Some(plugin) = load(limits) else {
+    let Some(plugin) = load_tests(limits) else {
         return;
     };
     let mut registry = Registry::default();
@@ -126,7 +136,7 @@ fn the_ui_doesnt_wait_for_a_plugin_that_runs_long() {
     // The frame is over, its call sent, and the plugin still runs it: the
     // next frame hears nothing. A call made meanwhile waits behind it.
     with_context(&doc, &mut actions, |mut ctx| {
-        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx);
+        menu_item(&mut registry, "Select Splat 1").run(&mut ctx);
         frame_hooks(&mut registry, &ui, &mut ctx);
     });
     assert!(actions.is_empty());
@@ -157,7 +167,7 @@ fn the_ui_doesnt_wait_for_a_plugin_that_runs_long() {
     );
     assert!(first.contains("interrupt"), "{first}");
     assert!(
-        second.starts_with("Select Faint Splats: the plugin stopped"),
+        second.starts_with("Select Splat 1: the plugin stopped"),
         "{second}"
     );
 }
@@ -256,6 +266,7 @@ fn a_view_only_item_runs_while_edits_wait() {
     };
     let mut registry = Registry::default();
     registry.register(plugin);
+    registry.register(load_tests(limits()).unwrap());
     let doc = document();
     let looking = Looking {
         busy: Busy {
@@ -298,7 +309,7 @@ fn a_view_only_item_runs_while_edits_wait() {
 
 #[test]
 fn a_menu_item_can_be_given_another_name() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();

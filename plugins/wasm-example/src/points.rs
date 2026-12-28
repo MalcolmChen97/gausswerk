@@ -37,12 +37,6 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     let xyz = app.add_format("xyz", "Point list (.xyz)", &["xyz".into()], true, true)?;
     // Text, with no first bytes of its own: `sniff` looks for a point.
     xyz.set_sniffed()?;
-    if cfg!(feature = "misbehave") {
-        let extensions = ["misbehave".into()];
-        let misbehaving = app.add_format("misbehave", "Misbehaving", &extensions, true, false)?;
-        misbehaving.set_magic(b"misbehave:")?;
-        misbehaving.set_sniffed()?;
-    }
     Ok(())
 }
 
@@ -55,10 +49,6 @@ pub(crate) fn sniff(format: &str, file: &Source) -> bool {
     };
     match format {
         "xyz" => starts_with_point(&head),
-        "misbehave" if cfg!(feature = "misbehave") => {
-            assert!(!head.ends_with(b"sniff"), "misbehaving");
-            true
-        }
         _ => false,
     }
 }
@@ -79,7 +69,6 @@ pub(crate) fn read(
 ) -> Result<(), String> {
     match format.as_str() {
         "xyz" => read_points(BufReader::new(Reader::new(file)), out, Some(files)),
-        "misbehave" if cfg!(feature = "misbehave") => misbehave(file, out),
         _ => Err(format!("no format {format}")),
     }
 }
@@ -215,31 +204,4 @@ fn write_points(cloud: &Cloud, out: &Output) -> Result<(), String> {
         out.write(text.as_bytes())?;
     }
     Ok(())
-}
-
-/// For the host's tests: a file that says how to misbehave.
-fn misbehave(file: &Source, out: &CloudBuilder) -> Result<(), String> {
-    match Reader::read_all(file)?.strip_prefix(b"misbehave:") {
-        Some(b"name") => Err(format!("I'm {:?}", file.name())),
-        Some(b"loop") => loop {
-            std::hint::black_box(());
-        },
-        // Two opacities, one position.
-        Some(b"lists") => out.add(&Splats {
-            positions: vec![0.0; 3],
-            opacities: vec![0.0; 2],
-            ..no_splats()
-        }),
-        // More and more, until the host says no.
-        Some(b"grow") => {
-            let mut splats = no_splats();
-            for _ in 0..CHUNK {
-                push(&mut splats, [0.0; 3], [0.0; 3]);
-            }
-            loop {
-                out.add(&splats)?;
-            }
-        }
-        _ => Err("misbehave: name, loop, lists or grow".into()),
-    }
 }

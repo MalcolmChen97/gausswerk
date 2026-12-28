@@ -1,0 +1,22 @@
+[package]
+name = "gw-wasm-tests"
+description = "The sandboxed plugin the host's tests run for what no plugin should do: never end, crash, ask for what's refused"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Not part of the app's workspace: it's built for another target
+# (wasm32-wasip2), and depends on nothing of the app but the plugin SDK.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+gausswerk-plugin = { path = "../sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

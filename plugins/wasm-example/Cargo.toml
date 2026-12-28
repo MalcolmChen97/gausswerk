@@ -13,12 +13,6 @@ license = "MIT"
 # A dynamic library is what becomes a `.wasm` component.
 crate-type = ["cdylib"]
 
-[features]
-# Menu items, panels, tools, formats and jobs only the host's tests use:
-# ones that loop forever, crash, grab too much memory or ask for what's
-# refused.
-misbehave = []
-
 [dependencies]
 gausswerk-plugin = { path = "../sdk" }
 

@@ -248,7 +248,7 @@ fn hand_back(output: &mut JobOutput, registry: &mut Registry, doc: &Document) ->
 
 #[test]
 fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -295,7 +295,7 @@ fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
 
     // Only the jobs' own instances stopped.
     let doc = document();
-    let actions = run_in_app(&mut registry, "Select Faint Splats", &doc).unwrap();
+    let actions = run_in_app(&mut registry, "Select Splat 1", &doc).unwrap();
     assert!(actions.iter().any(|a| matches!(a, ToolAction::Edit(_))));
 }
 
@@ -335,7 +335,7 @@ fn a_job_finds_the_brightest_tenth_and_leaves_the_comparison_to_the_gpu() {
 
 #[test]
 fn a_menu_items_gpu_work_is_asked_for_and_answered_through_the_frame_hook() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -378,7 +378,7 @@ fn a_menu_items_gpu_work_is_asked_for_and_answered_through_the_frame_hook() {
 
 #[test]
 fn jobs_and_edits_are_only_asked_for_from_menu_items_events_and_jobs() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let widgets = plugin.view("views", &document()).unwrap();

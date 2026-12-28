@@ -11,7 +11,7 @@ fn a_plugin_that_panics_or_grabs_too_much_memory_is_switched_off() {
         ..limits()
     };
     for item in ["panic", "hog"] {
-        let Some(plugin) = load(limits) else {
+        let Some(plugin) = load_tests(limits) else {
             return;
         };
         let err = plugin.run_menu_item(item, &document()).unwrap_err();

@@ -1,0 +1,13 @@
+{
+  "id": "gausswerk.tests",
+  "version": "0.1.0",
+  "name": "WebAssembly Tests",
+  "description": "For the tests of the app: does what the app has to stop, refuse or answer.",
+  "homepage": "https://github.com/Mistale/gausswerk",
+  "rights": {
+    "edit": "Its menu items and tool make edits, right and wrong.",
+    "jobs": "Its jobs never end, or end in GPU work.",
+    "files": "Its mesh files name files to read.",
+    "dialogs": "It asks for more dialogs than it can have."
+  }
+}

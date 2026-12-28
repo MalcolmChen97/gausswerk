@@ -203,7 +203,7 @@ fn the_resolver_keeps_to_the_files_folder() {
         host_memory: 1 << 20,
         ..limits()
     };
-    let Some(plugin) = load(limits) else {
+    let Some(plugin) = load_tests(limits) else {
         return;
     };
     let mut registry = Registry::default();
@@ -297,7 +297,7 @@ fn meshes_that_dont_add_up_are_turned_away_with_a_reason() {
         host_memory: 64 << 20,
         ..limits()
     };
-    let Some(plugin) = load(limits) else {
+    let Some(plugin) = load_tests(limits) else {
         return;
     };
     let mut registry = Registry::default();
@@ -320,6 +320,6 @@ fn meshes_that_dont_add_up_are_turned_away_with_a_reason() {
     assert!(grow.contains("64 MB"), "{grow}");
 
     // Only those files' instances stopped: the plugin carries on.
-    let actions = run_in_app(&mut registry, "Select Faint Splats", &document());
+    let actions = run_in_app(&mut registry, "Select Splat 1", &document());
     assert!(actions.is_some());
 }

@@ -174,9 +174,10 @@ fn a_job_saves_the_file_the_user_named() {
 
 #[test]
 fn a_dialog_is_asked_for_once_a_click_and_its_answer_used_once() {
-    let Some(mut app) = app() else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
+    let mut app = App::new(plugin, "Views");
     let said = |app: &mut App| {
         let said = std::mem::take(&mut app.actions).into_iter();
         let mut said = said.filter_map(|a| match a {

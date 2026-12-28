@@ -18,8 +18,8 @@ use gausswerk_plugin::job_control::{Progress, start_job};
 use gausswerk_plugin::prelude::*;
 
 use crate::{
-    BRIGHTER, BY_OPACITY, SH_C0, chunks, clipboard, edits, faces, looking, mesh_layers, misbehave,
-    point_files, scene, seen_points, tidy,
+    BRIGHTER, BY_OPACITY, SH_C0, chunks, clipboard, edits, looking, mesh_layers, point_files,
+    scene, seen_points, tidy,
 };
 
 /// Splats fainter than this are "faint".
@@ -36,9 +36,6 @@ static BY_OPACITY_ON: Mutex<bool> = Mutex::new(false);
 /// Show Hidden Layers' handle: greyed out until Hide Other Layers has
 /// hidden something (`can_show_hidden`).
 static SHOW_HIDDEN_ITEM: Mutex<Option<MenuItem>> = Mutex::new(None);
-
-/// The item that's given another name once it's run, for the host's tests.
-static RELABEL_ITEM: Mutex<Option<MenuItem>> = Mutex::new(None);
 
 /// Why Show Hidden Layers is greyed out.
 const NOTHING_HIDDEN: &str = "Hide other layers first.";
@@ -244,181 +241,11 @@ const ITEMS: [(&str, &str, &str, &str); 32] = [
     ),
 ];
 
-/// The menu items for the host's tests, with the `misbehave` feature.
-const MISBEHAVING: [(&str, &str, &str, &str); 30] = [
-    ("loop", "Loop Forever", "edit", "Never returns."),
-    ("panic", "Panic", "edit", "Crashes."),
-    ("hog", "Grab Memory", "edit", "Asks for 1.5 GB."),
-    ("endless", "Endless Job", "edit", "A job that never ends."),
-    (
-        "gpu",
-        "GPU Job",
-        names::menu::EDIT,
-        "A job that deletes splat 3, then colors by opacity and selects on the GPU.",
-    ),
-    (
-        "bad-edit",
-        "Bad Edit",
-        names::menu::EDIT,
-        "An edit that can't be made.",
-    ),
-    (
-        "delete-select",
-        "Delete and Select",
-        names::menu::EDIT,
-        "Deletes splats 3 and 4, then selects 3 to 5.",
-    ),
-    (
-        "layer-edits",
-        "Edit Layers",
-        names::menu::EDIT,
-        "Renames, moves, relights, copies and reduces layer 0, and doubles the scene.",
-    ),
-    (
-        "add-cropped",
-        "Add Cropped Layer",
-        names::menu::EDIT,
-        "Adds a hidden layer with a crop.",
-    ),
-    (
-        "relabel",
-        "Name Me",
-        names::menu::EDIT,
-        "Gets another name once it's run.",
-    ),
-    (
-        "step-edits",
-        "Edits in Steps",
-        names::menu::EDIT,
-        "Hides and locks a splat as one step, and deletes one in a step it cancels.",
-    ),
-    (
-        "light-measure",
-        "Light and Measure",
-        names::menu::EDIT,
-        "Keeps two measurements, changes and removes them, and brightens by a stop.",
-    ),
-    (
-        "copy-materials",
-        "Copy Materials",
-        names::menu::EDIT,
-        "Adds a triangle for each of the layer's materials, as it is and changed.",
-    ),
-    (
-        "bad-layers",
-        "Bad Layers",
-        names::menu::EDIT,
-        "Layers of meshes that can't be added.",
-    ),
-    (
-        "spread-without",
-        "Spread Without Meshes",
-        names::menu::EDIT,
-        "Spread Parts in a job that didn't ask for the meshes.",
-    ),
-    (
-        "face-edits",
-        "Face Edits",
-        names::menu::EDIT,
-        "Hides a face, splits the others off, and asks for faces that aren't there.",
-    ),
-    (
-        "paint-without",
-        "Paint Without Meshes",
-        names::menu::EDIT,
-        "Paints a face in a job that didn't ask for the meshes.",
-    ),
-    (
-        "merge-two",
-        "Merge Two",
-        names::menu::EDIT,
-        "Merges splats 1 and 2 into one.",
-    ),
-    (
-        "count-brighter",
-        "Count Brighter than Grey",
-        names::menu::EDIT,
-        "Counts the splats brighter than grey on the GPU, and says how many.",
-    ),
-    (
-        "answer-events",
-        "Answer Events",
-        names::menu::EDIT,
-        "Has every event answered with one of each thing, turned away or not.",
-    ),
-    (
-        "ask-badly",
-        "Ask Badly",
-        names::menu::EDIT,
-        "Asks for two file dialogs, and misuses the answer of the first.",
-    ),
-    (
-        "view-badly",
-        "View Badly",
-        names::menu::EDIT,
-        "Asks for views that can't be drawn, and misuses those that can.",
-    ),
-    (
-        "paint-bend",
-        "Paint and Bend",
-        names::menu::EDIT,
-        "Selects everything, paints splats 1 and 2, lifts the selection and locks splat 1.",
-    ),
-    (
-        "soften-here",
-        "Soften Here",
-        names::menu::EDIT,
-        "Soften View-Dependent Color, not in a job.",
-    ),
-    (
-        "ask-app",
-        "Ask the App",
-        names::menu::VIEW,
-        "Asks for a layer, a tool, a camera move, a transform and a notice.",
-    ),
-    (
-        "heard",
-        "Events Heard",
-        names::menu::VIEW,
-        "Says what the plugin heard happen.",
-    ),
-    (
-        "describe-job",
-        "Describe the Scene in a Job",
-        names::menu::VIEW,
-        "Describe the Scene, from a job's copy of the document.",
-    ),
-    (
-        "soften-without",
-        "Soften Without SH",
-        names::menu::EDIT,
-        "Soften View-Dependent Color in a job that didn't ask for the higher SH.",
-    ),
-    (
-        "view-only-edit",
-        "Edit in Passing",
-        names::menu::VIEW,
-        "Selects from an item that said it only changes the view.",
-    ),
-    (
-        "standard-view",
-        "Look Down",
-        names::menu::VIEW_STANDARD_VIEWS,
-        "A standard view of the plugin's own.",
-    ),
-];
-
-/// Adds every menu item, those for the host's tests with the `misbehave`
-/// feature, and keeps the handles of those it changes later.
+/// Adds every menu item, and keeps the handles of those it changes later.
 pub fn register(app: &Registrar) -> Result<(), String> {
-    let misbehaving: &[_] = if cfg!(feature = "misbehave") {
-        &MISBEHAVING
-    } else {
-        &[]
-    };
     // Before the items that go in it.
     app.add_submenu(BY_LOOK, "Select by Look", names::menu::EDIT)?;
-    for &(id, label, menu, description) in ITEMS.iter().chain(misbehaving) {
+    for &(id, label, menu, description) in &ITEMS {
         let item = app.add_menu_item(id, label, menu)?;
         item.set_description(description);
         match id {
@@ -434,11 +261,6 @@ pub fn register(app: &Registrar) -> Result<(), String> {
                 item.set_group("example")?;
             }
             "faint-out" => tidy::keep(item),
-            "view-only-edit" => item.set_view_only()?,
-            "relabel" => {
-                item.set_help("For the host's tests: run it to see its name change.")?;
-                *RELABEL_ITEM.lock().unwrap() = Some(item);
-            }
             "filter" => item.set_view_only()?,
             "copy-points" => {
                 item.set_needs_selection(Some("Select some splats first."));
@@ -514,8 +336,6 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "axes" => edits::add_axes(),
         "beads" => edits::add_beads(doc),
         "pyramid" => mesh_layers::add_pyramid(doc),
-        "bad-layers" if cfg!(feature = "misbehave") => mesh_layers::bad_layers(doc),
-        "copy-materials" if cfg!(feature = "misbehave") => mesh_layers::copy_materials(doc),
         "hide-small" => mesh_layers::hide_small(doc),
         "upward" => {
             start_job("Select Upward Faces", "upward", &[])?.set_meshes(true);
@@ -525,17 +345,8 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
             start_job("Paint Selected Faces", "paint-faces", &[])?.set_meshes(true);
             Ok(())
         }
-        "face-edits" if cfg!(feature = "misbehave") => faces::face_edits(),
-        "paint-without" if cfg!(feature = "misbehave") => {
-            start_job("Paint Without Meshes", "face-edits", &[])?;
-            Ok(())
-        }
         "spread" => {
             start_job("Spread Parts", "spread", &[])?.set_meshes(true);
-            Ok(())
-        }
-        "spread-without" if cfg!(feature = "misbehave") => {
-            start_job("Spread Parts", "spread", &[])?;
             Ok(())
         }
         "describe" => scene::describe(doc),
@@ -543,13 +354,6 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "meters" => scene::scale_to_meters(doc),
         "hide-others" => scene::hide_others(doc),
         "show-hidden" => scene::show_hidden(doc),
-        "ask-app" if cfg!(feature = "misbehave") => scene::ask_app(),
-        "heard" if cfg!(feature = "misbehave") => scene::heard(),
-        "standard-view" if cfg!(feature = "misbehave") => app_control::move_camera("top"),
-        "describe-job" if cfg!(feature = "misbehave") => {
-            start_job("Describe the Scene", "describe", &[])?;
-            Ok(())
-        }
         // A job, for large selections: it has to ask for the higher SH
         // to read them. What it can't do is said now, not when it ends.
         "soften" => {
@@ -563,29 +367,6 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
             job.set_sh_rest(true);
             Ok(())
         }
-        "soften-here" if cfg!(feature = "misbehave") => edits::soften(doc),
-        "soften-without" if cfg!(feature = "misbehave") => {
-            start_job("Soften View-Dependent Color", "soften", &[])?;
-            Ok(())
-        }
-        "bad-edit" if cfg!(feature = "misbehave") => edits::bad_edit(),
-        "delete-select" if cfg!(feature = "misbehave") => edits::delete_then_select(),
-        "layer-edits" if cfg!(feature = "misbehave") => edits::layer_edits(doc),
-        "merge-two" if cfg!(feature = "misbehave") => edits::merge_two(doc),
-        "light-measure" if cfg!(feature = "misbehave") => scene::light_and_measure(doc),
-        "add-cropped" if cfg!(feature = "misbehave") => edits::add_cropped(doc),
-        "relabel" if cfg!(feature = "misbehave") => {
-            if let Some(item) = &*RELABEL_ITEM.lock().unwrap() {
-                item.set_label("Named");
-            }
-            Ok(())
-        }
-        "step-edits" if cfg!(feature = "misbehave") => edits::step_edits(),
-        "count-brighter" if cfg!(feature = "misbehave") => misbehave::count_brighter(),
-        "answer-events" if cfg!(feature = "misbehave") => misbehave::answer_events(),
-        "ask-badly" if cfg!(feature = "misbehave") => misbehave::ask_badly(),
-        "view-badly" if cfg!(feature = "misbehave") => misbehave::view_badly(),
-        "paint-bend" if cfg!(feature = "misbehave") => edits::paint_and_bend(doc),
         "brighter" => select_brighter(doc),
         // A job, for large clouds, that ends in GPU work.
         "brightest" => {
@@ -598,21 +379,6 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "level-axes" => looking::level_axes(doc),
         "measure-camera" => looking::measure_from_camera(),
         "describe-view" => looking::describe(doc),
-        "view-only-edit" if cfg!(feature = "misbehave") => {
-            selecting::select(&SplatSet::All, SelectionMode::Set, "Select All")
-        }
-        "loop" if cfg!(feature = "misbehave") => loop {
-            std::hint::black_box(());
-        },
-        "panic" if cfg!(feature = "misbehave") => panic!("on purpose"),
-        "hog" if cfg!(feature = "misbehave") => {
-            let hog = vec![1u8; 3 << 29];
-            app_control::status(&format!("{}", hog.len()))
-        }
-        "endless" | "gpu" if cfg!(feature = "misbehave") => {
-            start_job(&id, &id, &[])?;
-            Ok(())
-        }
         _ => Err(format!("no menu item {id}")),
     }
 }
@@ -677,7 +443,7 @@ fn brightness(doc: &Document, start: u32, count: u32) -> Vec<f32> {
 }
 
 /// A selection, on the GPU, of the splats brighter than `threshold`.
-pub(crate) fn select_above(threshold: f32, label: &str) -> Result<(), String> {
+fn select_above(threshold: f32, label: &str) -> Result<(), String> {
     let shader = Shader::new(BRIGHTER);
     shader.set_params(&[(threshold, 0.0, 0.0, 0.0)])?;
     selecting::select_by_filter(&shader, SelectionMode::Set, label)

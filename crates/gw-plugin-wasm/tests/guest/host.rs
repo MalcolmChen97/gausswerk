@@ -31,6 +31,10 @@ fn layered_document() -> Document {
 const DESCRIBED: &str = "test (150000 splats), b (2 splats, hidden); active: b at \
     [1.0, 2.0, 3.0]; 1 hidden, 2 locked, 1 deleted; 2 units a meter, +Z up";
 
+/// What a job says of the copy of it that it reads.
+const COPIED: &str = "test shown, b hidden; b active at [1.0, 2.0, 3.0]; [150000, 2] splats; \
+    1 hidden, 2 locked, 1 deleted; Some(2.0) units a meter; (0.0, 0.0, 1.0) up";
+
 /// A plugin reads the layers, the active one, each splat's layer and
 /// state, the scale and the up axis: in a menu item, and in a job, from its
 /// copy.
@@ -51,13 +55,14 @@ fn a_plugin_reads_layers_states_and_the_scale() {
 
     let mut registry = Registry::default();
     registry.register(plugin);
+    registry.register(load_tests(limits()).unwrap());
     let mut actions =
         run_in_app(&mut registry, "Describe the Scene in a Job", &doc).expect("it runs");
     let job = take_job(&mut actions).expect("a job asked for");
     let Ok(output) = run_job(job, None) else {
         panic!("the job fails");
     };
-    assert_eq!(output.message, DESCRIBED);
+    assert_eq!(output.message, COPIED);
 }
 
 /// The notices among `actions`.
@@ -111,7 +116,7 @@ fn a_plugin_shows_and_hides_layers_and_keeps_data_in_the_scene() {
 /// move the app doesn't know fails, saying so.
 #[test]
 fn a_plugin_asks_the_app_for_a_layer_a_tool_the_camera_and_a_notice() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -149,7 +154,7 @@ fn a_plugin_asks_the_app_for_a_layer_a_tool_the_camera_and_a_notice() {
 /// later calls see what it heard.
 #[test]
 fn a_plugin_hears_what_happens() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut registry = Registry::default();
@@ -255,7 +260,7 @@ fn a_plugin_that_runs_too_long_is_stopped_and_switched_off() {
         time: Duration::from_millis(200),
         ..limits()
     };
-    let Some(plugin) = load(limits) else {
+    let Some(plugin) = load_tests(limits) else {
         return;
     };
     let doc = document();
@@ -265,6 +270,6 @@ fn a_plugin_that_runs_too_long_is_stopped_and_switched_off() {
     let why = plugin.broken().expect("switched off").to_owned();
     assert!(why.contains("interrupt"), "{why}");
     // Its other items don't run any more.
-    let again = plugin.run_menu_item("faint", &doc).unwrap_err();
+    let again = plugin.run_menu_item("select", &doc).unwrap_err();
     assert!(matches!(again, CallError::Trapped(ref w) if *w == why));
 }

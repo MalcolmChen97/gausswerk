@@ -131,10 +131,11 @@ fn a_tools_stroke_hits_faces_when_it_asks_for_them() {
 
 #[test]
 fn a_panels_tint_shows_while_its_open() {
-    let Some(plugin) = load(limits()) else {
+    let Some(plugin) = load_tests(limits()) else {
         return;
     };
     let mut app = App::new(plugin, "Tint Test");
+    app.registry.register(load(limits()).unwrap());
     app.doc = with_faces();
     let mut harness = harness(app);
     harness.run();

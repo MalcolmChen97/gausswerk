@@ -34,11 +34,11 @@ fn called(path: &Path) -> BTreeSet<String> {
 }
 
 /// Every function of the contract is called by a plugin the tests run: the
-/// example, or one built into the app. Once released a function can't be
+/// example, the tests' own, or one built into the app. Once released a function can't be
 /// changed, so none should be before a plugin has tried it.
 #[test]
 fn every_function_of_the_contract_is_called() {
-    let Some(example) = component() else {
+    let (Some(example), Some(tests)) = (component(), tests_component()) else {
         return;
     };
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -49,6 +49,7 @@ fn every_function_of_the_contract_is_called() {
     assert!(!offered.is_empty());
 
     let mut tried = called(example);
+    tried.append(&mut called(tests));
     for entry in std::fs::read_dir(dir.join("../gausswerk/plugins")).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|e| e == "wasm") {
@@ -58,7 +59,8 @@ fn every_function_of_the_contract_is_called() {
     let untried: Vec<_> = offered.difference(&tried).collect();
     assert!(
         untried.is_empty(),
-        "no plugin the tests run calls {untried:#?}: call them in plugins/wasm-example, with a \
-         test of what the host makes of it"
+        "no plugin the tests run calls {untried:#?}: call them in plugins/wasm-example, or \
+         in plugins/wasm-tests if no plugin author would want to see it, with a test of what the \
+         host makes of it"
     );
 }

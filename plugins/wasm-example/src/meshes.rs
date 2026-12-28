@@ -44,12 +44,6 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
         false,
     )?;
     list.set_magic(b"gwlist")?;
-    if cfg!(feature = "misbehave") {
-        let extensions = ["misbehave-mesh".into()];
-        let misbehaving =
-            app.add_mesh_format("misbehave", "Misbehaving mesh", &extensions, true, false)?;
-        misbehaving.set_magic(b"misbehave-mesh:")?;
-    }
     Ok(())
 }
 
@@ -86,7 +80,6 @@ pub(crate) fn read_mesh(
             read_stl(&data, out, mesh, None)
         }
         "gwlist" => read_list(&data, out, files),
-        "misbehave" if cfg!(feature = "misbehave") => misbehave(&data, out, files),
         _ => Err(format!("no mesh format {format}")),
     }
 }
@@ -478,108 +471,4 @@ fn read_ppm(name: &str, data: &[u8]) -> Result<Texture, String> {
         height,
         pixels,
     })
-}
-
-/// For the host's tests: a file that says how to misbehave.
-fn misbehave(data: &[u8], out: &MeshBuilder, files: &Resolver) -> Result<(), String> {
-    let text = std::str::from_utf8(data).map_err(|_| "not text".to_string())?;
-    let text = text.strip_prefix("misbehave-mesh:").unwrap_or(text);
-    let (how, arg) = text.split_once(' ').unwrap_or((text, ""));
-    // A primitive with a triangle's worth of vertices, for the cases that
-    // add to one.
-    let triangle = || -> Result<(u32, u32), String> {
-        let mesh = out.add_mesh("bad")?;
-        let primitive = out.add_primitive(mesh, None)?;
-        let positions = vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-        out.add_vertices(
-            mesh,
-            primitive,
-            &Vertices {
-                positions,
-                ..no_vertices()
-            },
-        )?;
-        Ok((mesh, primitive))
-    };
-    match how {
-        // What the resolver says about `arg`.
-        "resolve" => Err(match files.resolve(arg) {
-            Ok(bytes) => format!("read {} bytes", bytes.len()),
-            Err(e) => e,
-        }),
-        // The same file again and again, until it's refused.
-        "many" => {
-            let mut n = 0;
-            loop {
-                if let Err(e) = files.resolve(arg) {
-                    return Err(format!("after {n}: {e}"));
-                }
-                n += 1;
-            }
-        }
-        // A triangle naming a fourth vertex.
-        "indices" => {
-            let (mesh, primitive) = triangle()?;
-            out.add_triangles(mesh, primitive, &[0, 1, 3])
-        }
-        // Two normals for one position.
-        "lists" => {
-            let (mesh, primitive) = triangle()?;
-            out.add_vertices(
-                mesh,
-                primitive,
-                &Vertices {
-                    positions: vec![0.0; 3],
-                    normals: vec![0.0; 6],
-                    ..no_vertices()
-                },
-            )
-        }
-        "nan" => {
-            let (mesh, primitive) = triangle()?;
-            out.add_vertices(
-                mesh,
-                primitive,
-                &Vertices {
-                    positions: vec![0.0, f32::NAN, 0.0],
-                    ..no_vertices()
-                },
-            )
-        }
-        // 3 bytes for 4 pixels.
-        "texture" => out
-            .add_texture(&Texture {
-                name: "bad".into(),
-                width: 2,
-                height: 2,
-                pixels: vec![0; 3],
-            })
-            .map(drop),
-        "node" => out
-            .add_node(&Node {
-                name: "orphan".into(),
-                parent: Some(5),
-                transform: vec![0.0; 16],
-                mesh: None,
-            })
-            .map(drop),
-        // More and more, until the host says no.
-        "grow" => {
-            let (mesh, primitive) = triangle()?;
-            let positions = vec![0.0; 3 << 16];
-            loop {
-                out.add_vertices(
-                    mesh,
-                    primitive,
-                    &Vertices {
-                        positions: positions.clone(),
-                        ..no_vertices()
-                    },
-                )?;
-            }
-        }
-        _ => {
-            Err("misbehave-mesh: resolve, many, indices, lists, nan, texture, node or grow".into())
-        }
-    }
 }

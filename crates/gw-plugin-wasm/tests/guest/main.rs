@@ -1,5 +1,7 @@
-//! Runs the example component (`plugins/wasm-example`, built here with its
-//! `misbehave` items and panels) in the host. Skipped when the
+//! Runs two components in the host, built here: the example
+//! (`plugins/wasm-example`), for what plugins do, and the tests' own
+//! (`plugins/wasm-tests`), for what the host stops, refuses or answers that no
+//! example would show. Skipped when the
 //! `wasm32-wasip2` target isn't installed (`rustup target add
 //! wasm32-wasip2`). Panels are drawn with egui_kittest, without a GPU.
 
@@ -68,34 +70,41 @@ const SPLATS: usize = 150_000;
 /// target.
 fn component() -> Option<&'static Path> {
     static BUILT: OnceLock<Option<PathBuf>> = OnceLock::new();
-    BUILT
-        .get_or_init(|| {
-            let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
-            let sysroot = Command::new(rustc)
-                .args(["--print", "sysroot"])
-                .output()
-                .ok()?;
-            let sysroot = String::from_utf8(sysroot.stdout).ok()?;
-            let target = Path::new(sysroot.trim()).join("lib/rustlib/wasm32-wasip2");
-            if !target.exists() {
-                eprintln!("skipped: the wasm32-wasip2 target isn't installed");
-                return None;
-            }
-            let manifest =
-                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/wasm-example/Cargo.toml");
-            let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wasm-example");
-            let status = Command::new(env!("CARGO"))
-                .args(["build", "--release", "--target", "wasm32-wasip2"])
-                .args(["--features", "misbehave", "--manifest-path"])
-                .arg(&manifest)
-                .arg("--target-dir")
-                .arg(&target_dir)
-                .status()
-                .expect("cargo runs");
-            assert!(status.success(), "the example component builds");
-            Some(target_dir.join("wasm32-wasip2/release/gw_wasm_example.wasm"))
-        })
-        .as_deref()
+    BUILT.get_or_init(|| built("wasm-example")).as_deref()
+}
+
+/// The tests' own component, as [`component`].
+fn tests_component() -> Option<&'static Path> {
+    static BUILT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    BUILT.get_or_init(|| built("wasm-tests")).as_deref()
+}
+
+/// Builds the plugin in `plugins/<name>`: its component.
+fn built(name: &str) -> Option<PathBuf> {
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+    let sysroot = Command::new(rustc)
+        .args(["--print", "sysroot"])
+        .output()
+        .ok()?;
+    let sysroot = String::from_utf8(sysroot.stdout).ok()?;
+    let target = Path::new(sysroot.trim()).join("lib/rustlib/wasm32-wasip2");
+    if !target.exists() {
+        eprintln!("skipped: the wasm32-wasip2 target isn't installed");
+        return None;
+    }
+    let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "--release", "--target", "wasm32-wasip2"])
+        .arg("--manifest-path")
+        .arg(plugins.join(name).join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&target_dir)
+        .status()
+        .expect("cargo runs");
+    assert!(status.success(), "{name} builds");
+    let file = format!("gw_{}.wasm", name.replace('-', "_"));
+    Some(target_dir.join("wasm32-wasip2/release").join(file))
 }
 
 /// The file at `path`, written to hold `text`.
@@ -115,9 +124,19 @@ fn limits() -> Limits {
     }
 }
 
+/// The example, started.
 fn load(limits: Limits) -> Option<WasmPlugin> {
+    start(component()?, limits)
+}
+
+/// The tests' own plugin, started.
+fn load_tests(limits: Limits) -> Option<WasmPlugin> {
+    start(tests_component()?, limits)
+}
+
+fn start(component: &Path, limits: Limits) -> Option<WasmPlugin> {
     let host = PluginHost::new(limits).expect("the host starts");
-    Some(host.load(component()?).expect("the component loads"))
+    Some(host.load(component).expect("the component loads"))
 }
 
 /// Every third splat faint, the first of them hidden.

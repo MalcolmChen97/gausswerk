@@ -29,8 +29,7 @@ use crate::gausswerk::plugin::editing::{
     StateChange, add_measurement, change_face_states, change_states, make_measurement,
 };
 use crate::gausswerk::plugin::tool_control::{
-    GizmoDrag, GizmoTransform, ScreenShape, StrokeHits, SurfaceFit, SurfacePick, hide_gizmo,
-    pick_surface, redraw, show_gizmo, stroke,
+    GizmoDrag, ScreenShape, StrokeHits, SurfaceFit, SurfacePick, pick_surface, redraw, stroke,
 };
 use crate::{box_select, color_tool, crop_box, face_tool, faces, floor, thousands};
 
@@ -135,7 +134,6 @@ static TAPE_TOOL: Mutex<Option<Tool>> = Mutex::new(None);
 const HOVER: u32 = 0;
 const CLICK: u32 = 1;
 
-/// Adds the tools, and the Mark Test with the `misbehave` feature.
 pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     let erase = app.add_tool("erase", "Erase Brush")?;
     // On the rail with cleaning up, though it paints.
@@ -182,9 +180,6 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     floor::register(app)?;
     face_tool::register(app)?;
     color_tool::register(app)?;
-    if cfg!(feature = "misbehave") {
-        register_mark_test(app)?;
-    }
     Ok(())
 }
 
@@ -198,7 +193,6 @@ pub(crate) fn input(tool: String, input: &InputEvent, doc: &Document) -> Result<
         floor::ID => floor::input(input),
         face_tool::ID => face_tool::input(input),
         color_tool::ID => color_tool::input(input),
-        "marks" => mark_test(input),
         _ => Err(format!("no tool {tool}")),
     }
 }
@@ -206,13 +200,6 @@ pub(crate) fn input(tool: String, input: &InputEvent, doc: &Document) -> Result<
 pub(crate) fn hits(tool: String, hits: &StrokeHits, _doc: &Document) -> Result<(), String> {
     let faces = hits.faces();
     let hits = gausswerk_plugin::read_stroke_hits(hits);
-    if tool == "marks" && cfg!(feature = "misbehave") {
-        // Not in `hits`: there's no pointer to pick under.
-        let refused = pick_surface((0.0, 0.0), 0).err().unwrap_or_default();
-        app_control::clear_splat_colors()?;
-        crate::menu::select_above(0.5, "Select Brighter than Grey")?;
-        return app_control::status(&format!("{} hits ({refused})", hits.len()));
-    }
     if tool != "erase" || (hits.is_empty() && faces.is_empty()) {
         return Ok(());
     }
@@ -346,16 +333,11 @@ pub(crate) fn save_tool_settings(tool: String) -> Option<String> {
             let brush = BRUSH.lock().unwrap();
             Some(format!("1 {} {}", brush.size, brush.hide as u8))
         }
-        // For the host's tests: more than it keeps.
-        "marks" if cfg!(feature = "misbehave") => Some("x".repeat(65 << 10)),
         _ => None,
     }
 }
 
 pub(crate) fn load_tool_settings(tool: String, saved: String) {
-    if tool == "marks" && cfg!(feature = "misbehave") {
-        panic!("settings that crash the plugin");
-    }
     let numbers: Vec<f64> = saved
         .split_whitespace()
         .map_while(|n| n.parse().ok())
@@ -412,7 +394,6 @@ pub(crate) fn gizmo_moved(tool: String, drag: &GizmoDrag, doc: &Document) -> Res
     match tool.as_str() {
         box_select::ID => box_select::gizmo_moved(drag),
         crop_box::ID => crop_box::gizmo_moved(drag, doc),
-        "marks" => mark_test_gizmo(drag.done()),
         _ => Err(format!("no gizmo for {tool}")),
     }
 }
@@ -459,7 +440,6 @@ pub(crate) fn marks(tool: String, camera: &Camera, painter: &Painter) -> Result<
             floor::marks(painter);
             Ok(())
         }
-        "marks" => mark_test_marks(painter),
         _ => Ok(()),
     }
 }
@@ -725,184 +705,4 @@ fn length(points: &[Point]) -> f32 {
 pub(crate) fn distance(a: Point, b: Point) -> f32 {
     let d = (a.0 - b.0, a.1 - b.1, a.2 - b.2);
     (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).sqrt()
-}
-
-// The Mark Test, for the host's tests (the `misbehave` feature).
-
-/// What the Mark Test's last pointer event left for `marks` to draw.
-static MARK_TEST: Mutex<Option<MarkTest>> = Mutex::new(None);
-
-#[derive(Clone, Copy)]
-enum MarkTest {
-    /// After a press: a mark of each kind.
-    Every(Pixel),
-    /// After a drag: a mark that isn't a number, which the app turns away.
-    NotANumber,
-}
-
-/// The Mark Test's gizmo: at the origin, unturned, unscaled.
-const UNMOVED: GizmoTransform = GizmoTransform {
-    translation: (0.0, 0.0, 0.0),
-    rotation: (1.0, 0.0, 0.0, 0.0),
-    scale: (1.0, 1.0, 1.0),
-};
-
-/// Adds the Mark Test with a shortcut the app has (Box Select's), which it
-/// goes without, asking on the way for keys and a shared option a tool can't
-/// have, which fail, as the log says: a plugin that `?`s them isn't loaded.
-fn register_mark_test(app: &Registrar) -> Result<(), String> {
-    let test = app.add_tool("marks", "Mark Test")?;
-    test.set_shortcut("q")?;
-    let mut refused = Vec::new();
-    for key in ["delete", "h", "escape", "d", "f5"] {
-        refused.push(test.add_key(key, "").err().unwrap_or_default());
-    }
-    // A name the app doesn't have leaves those shown as they were.
-    test.set_shared_options(&[names::shared_option::SOFT_SELECTION.into()])?;
-    let sideways = test.set_shared_options(&["sideways".into()]);
-    refused.push(sideways.err().unwrap_or_default());
-    log(&format!("Mark Test: {}", refused.join("; ")));
-    Ok(())
-}
-
-/// For the host's tests: a press asks for a mark of each kind and shows a
-/// gizmo at the origin, asking for handles it can't have too; a drag
-/// deletes splat 1 and asks for a mark that isn't a number; a release
-/// fails, so its edit isn't made. A hover asks for previews and gizmos
-/// that can't be shown. Delete deletes splat 2;
-/// each key says whether it went down or up.
-fn mark_test(input: &InputEvent) -> Result<(), String> {
-    let kind = input.kind();
-    if let (InputKind::KeyDown | InputKind::KeyUp, Some(key)) = (kind, input.key()) {
-        if key == "delete" && kind == InputKind::KeyDown {
-            change_states(&SplatSet::Indices(vec![2]), StateChange::Delete, "Delete")?;
-        }
-        let way = if kind == InputKind::KeyDown {
-            "down"
-        } else {
-            "up"
-        };
-        let again = if input.repeat() { " again" } else { "" };
-        return app_control::status(&format!("{key} {way}{again}{}", held(input)));
-    }
-    let mut refused = Vec::new();
-    match kind {
-        InputKind::Press => {
-            // Handles it can't have are refused, and leave those it has.
-            let gizmo = show_gizmo(UNMOVED)?;
-            gizmo.set_handles(&["translate".to_string()])?;
-            refused.push(gizmo.set_handles(&[]).err().unwrap_or_default());
-            let spin = gizmo.set_handles(&["spin".to_string()]);
-            refused.push(spin.err().unwrap_or_default());
-            let sideways = gizmo.set_orientation("sideways");
-            refused.push(sideways.err().unwrap_or_default());
-            *MARK_TEST.lock().unwrap() =
-                Some(MarkTest::Every(input.position().unwrap_or_default()));
-        }
-        InputKind::Drag => {
-            change_states(&SplatSet::Indices(vec![1]), StateChange::Delete, "Delete")?;
-            *MARK_TEST.lock().unwrap() = Some(MarkTest::NotANumber);
-        }
-        InputKind::Release => {
-            *MARK_TEST.lock().unwrap() = None;
-            change_states(&SplatSet::Indices(vec![3]), StateChange::Delete, "Delete")?;
-            return Err("released".into());
-        }
-        InputKind::Hover => {
-            // Refused, and the call carries on: a box behind another, a
-            // preview outside a stroke's first step, and one that isn't a
-            // number.
-            let corners = ((0.0, 0.0), (1.0, 1.0));
-            let rect = stroke(&ScreenShape::Rect(corners), SelectionMode::Set)?;
-            refused.push(rect.set_behind(1).err().unwrap_or_default());
-            let step = stroke(&ScreenShape::Click((0.0, 0.0)), SelectionMode::Set)?;
-            refused.push(step.preview().err().unwrap_or_default());
-            step.begin();
-            step.for_tool();
-            let preview = step.preview()?;
-            refused.push(preview.set_strength(f32::NAN).err().unwrap_or_default());
-            preview.set_color(Some((0.0, 0.0, 1.0)))?;
-            preview.set_mode(names::paint_mode::TINT)?;
-            preview.set_strength(0.5)?;
-            preview.set_flatten(0.25)?;
-            preview.set_opacity(Some(0.75))?;
-            preview.set_only_selected(true);
-            // So are gizmos that can't be shown, each with its reason.
-            let bad = [
-                GizmoTransform {
-                    translation: (f32::NAN, 0.0, 0.0),
-                    ..UNMOVED
-                },
-                GizmoTransform {
-                    rotation: (0.0, 0.0, 0.0, 0.0),
-                    ..UNMOVED
-                },
-                GizmoTransform {
-                    scale: (1.0, 0.0, 1.0),
-                    ..UNMOVED
-                },
-            ];
-            for transform in bad {
-                refused.push(show_gizmo(transform).err().unwrap_or_default());
-            }
-        }
-        _ => {}
-    }
-    redraw()?;
-    app_control::status(&format!(
-        "{}{}; {}",
-        input.kind_name(),
-        held(input),
-        refused.join("; ")
-    ))
-}
-
-/// The keys held for `input` besides Shift, or nothing for none.
-fn held(input: &InputEvent) -> String {
-    let keys = [
-        ("alt", input.alt()),
-        ("ctrl", input.ctrl()),
-        ("command", input.command()),
-    ];
-    let held: Vec<&str> = (keys.iter().filter(|(_, on)| *on))
-        .map(|(key, _)| *key)
-        .collect();
-    match &held[..] {
-        [] => String::new(),
-        held => format!(" with {}", held.join(" ")),
-    }
-}
-
-/// The Mark Test's marks, as its last pointer event left them.
-fn mark_test_marks(painter: &Painter) -> Result<(), String> {
-    match *MARK_TEST.lock().unwrap() {
-        Some(MarkTest::Every(at)) => {
-            let path = painter.path(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)], true);
-            path.set_color(YELLOW);
-            path.set_fill(YELLOW)?;
-            circle(painter, at, 5.0)?;
-            painter.text((20.0, 20.0), "text").set_color(YELLOW);
-            scene_line(painter, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 2.0, YELLOW)?;
-            painter.scene_marker((0.0, 1.0, 0.0), 4.0).set_color(YELLOW);
-        }
-        Some(MarkTest::NotANumber) => {
-            painter.circle((f32::NAN, 0.0), 5.0);
-        }
-        None => painter.keep(),
-    }
-    Ok(())
-}
-
-/// For the host's tests: the Mark Test's gizmo can't be shown again or
-/// hidden while it's dragged, which it says; once let go it hides it.
-fn mark_test_gizmo(done: bool) -> Result<(), String> {
-    let status = if done {
-        hide_gizmo()?;
-        "let go".to_owned()
-    } else {
-        let shown = show_gizmo(UNMOVED).err().unwrap_or_default();
-        let hidden = hide_gizmo().err().unwrap_or_default();
-        format!("dragged; {shown}; {hidden}")
-    };
-    app_control::status(&status)
 }
