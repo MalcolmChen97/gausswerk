@@ -73,8 +73,15 @@ if [ "$(uname -s)" != Linux ]; then
   step "The app's Linux build" \
     cargo check -p gausswerk --target x86_64-unknown-linux-gnu --no-default-features
 fi
-# Links in doc comments to items that were renamed or moved.
-step "Docs' links" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins
+# Links in doc comments to items that were renamed or moved. Into an empty folder: each crate,
+# one after the other, rewrites the search index they share, which keeps what earlier runs left
+# in it, so in a folder that's kept a crate takes longer with every run.
+docs() {
+  rm -rf "${CARGO_TARGET_DIR:-target}/doc"
+  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items \
+    --features gausswerk/wasm-plugins
+}
+step "Docs' links" docs
 step "Generated files are current" scripts/sync.sh --check
 if command -v cargo-deny >/dev/null; then
   step "Dependency licenses, bans and sources" cargo deny check licenses bans sources
