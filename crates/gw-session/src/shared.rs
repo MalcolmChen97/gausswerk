@@ -5,12 +5,32 @@ use glam::Mat4;
 use gw_core::attributes::Histograms;
 use gw_core::faces::FaceCounts;
 use gw_core::sh_bands::ShUsage;
-use gw_core::{Document, ShaderColors, StateCounts};
+use gw_core::{DepthLimit, Document, ShaderColors, StateCounts};
 use gw_plugin_api::egui::Color32;
 use gw_plugin_api::{
     ActiveObject, Busy, CameraFocus, EditorContext, LightingSettings, SelectionSettings,
-    ToolAction, TransformSettings, TransformTarget, ViewSettings,
+    SharedOptions, ToolAction, TransformSettings, TransformTarget, ViewSettings,
 };
+
+/// The depth limit of the kind of tools that isn't active: those that select
+/// and those that change what they touch keep one each. Selecting starts
+/// through the whole depth, for a box around an object to take all of it.
+/// Changing starts at the surface: what a brush reaches behind it is out of
+/// sight, and so is the harm.
+struct OtherDepth {
+    limit: DepthLimit,
+    /// It's the selecting tools' limit.
+    selects: bool,
+}
+
+impl Default for OtherDepth {
+    fn default() -> Self {
+        Self {
+            limit: DepthLimit::SURFACE,
+            selects: false,
+        }
+    }
+}
 
 /// The settings and figures lent to plugins each frame, kept together so that
 /// [`crate::Session::context`] can lend them all in one call. The session
@@ -19,6 +39,7 @@ use gw_plugin_api::{
 #[derive(Default)]
 pub struct Shared {
     pub selection_settings: SelectionSettings,
+    other_depth: OtherDepth,
     pub transform_settings: TransformSettings,
     /// The active tool takes soft selection
     /// ([`gw_plugin_api::SharedOptions::soft_selection`]).
@@ -53,6 +74,17 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Puts the depth limit of the kind of tool with `options` in the
+    /// selection settings, as a tool is picked. One that doesn't show the
+    /// limit leaves it.
+    pub fn use_depth_of(&mut self, options: SharedOptions) {
+        let other = &mut self.other_depth;
+        if options.depth_limit && options.selection_mode == other.selects {
+            std::mem::swap(&mut self.selection_settings.depth, &mut other.limit);
+            other.selects = !other.selects;
+        }
+    }
+
     /// The context tools, panels and menu items get, on `document`. What
     /// they ask for goes into `actions`.
     pub(crate) fn context<'a>(

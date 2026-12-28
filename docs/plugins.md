@@ -278,7 +278,8 @@ panel's does: the tool stays active while it's `Working`, and once it `Failed` i
 shows why.
 `crates/plugins/align`, `crates/plugins/level` and `crates/plugins/lattice` are such tools.
 Its `ToolAbout`'s `shared_options` picks which of the options all tools share apply to it
-(`SharedOptions::SELECTION`, `::TRANSFORM`), and `shows_selection` can turn off the
+(`SharedOptions::SELECTION`, `::TRANSFORM`; a tool with the depth limit but no selection mode,
+as a brush that changes what it touches, starts at the surface seen), and `shows_selection` can turn off the
 selection's highlight while it's active, for a tool that shows colors (Paint).
 `deactivate` is called when another tool is chosen: drop any half-finished interaction
 there.

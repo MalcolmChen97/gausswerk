@@ -11,7 +11,8 @@ pub struct SelectionSettings {
     /// Select every splat whose visible footprint the shape touches, rather than
     /// only splats whose center is inside it.
     pub whole_gaussian: bool,
-    /// How deep the selection reaches.
+    /// How deep the active tool's strokes reach
+    /// ([`crate::SharedOptions::depth_limit`]).
     pub depth: DepthLimit,
 }
 

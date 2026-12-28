@@ -667,7 +667,10 @@ interface registry {
         //                    default), or those whose center they hold
         //   depth-limit      how deep strokes reach, those for the tool too:
         //                    through everything (the default), the surface
-        //                    seen (see `stroke-step.on-surface`) or a range
+        //                    seen (see `stroke-step.on-surface`) or a range.
+        //                    Tools shown without `selection-mode` share a
+        //                    choice of their own, at first the surface: they
+        //                    change what they touch
         //   orientation      Global (the default) or Local: the axes the
         //                    tool's gizmo follows, in place of
         //                    `gizmo.set-orientation`. `transform-target.axes`
@@ -2320,7 +2323,8 @@ interface app-control {
     //   selection-mode   choice: set, add, subtract, intersect
     //   whole-gaussian   flag: strokes find every splat they touch, not only
     //                    those whose center they hold
-    //   depth-limit      choice: off, surface, range. How far behind the
+    //   depth-limit      choice: off, surface, range, for the kind of tool
+    //                    picked last (`tool.set-shared-options`). How far behind the
     //                    surface and which range is the user's to say; one
     //                    just picked starts as in the options bar
     //   orientation      choice: global, local; see `transform-target.axes`

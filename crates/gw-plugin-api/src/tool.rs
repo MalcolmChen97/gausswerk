@@ -304,7 +304,9 @@ pub struct SharedOptions {
     /// "Whole Gaussian": select every splat a shape touches, not only those
     /// whose center is inside ([`crate::SelectionSettings::whole_gaussian`]).
     pub whole_gaussian: bool,
-    /// The selection depth limit ([`crate::SelectionSettings::depth`]).
+    /// The depth limit ([`crate::SelectionSettings::depth`]). Tools that show
+    /// the selection mode too share one, off at first; the others, which
+    /// change what they touch, share another, at the surface at first.
     pub depth_limit: bool,
     /// Global / Local orientation ([`crate::TransformSettings::orientation`]).
     pub orientation: bool,

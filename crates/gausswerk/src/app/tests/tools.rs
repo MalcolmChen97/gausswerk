@@ -810,6 +810,57 @@ fn paint_stamp_says_when_its_source_leaves_the_view() {
     settle(&mut harness);
 }
 
+/// Paint starts at the surface seen, and keeps a depth limit apart from the
+/// selection tools', which start through the whole depth.
+#[test]
+fn paint_stays_on_the_surface_unless_told_otherwise() {
+    let mut harness = or_skip!(harness_with(two_grids()));
+    let depth = |h: &Harness<'_, GausswerkApp>| h.state().session.shared.selection_settings.depth;
+    // The depths of the splats a stroke across the grids paints.
+    let stroke = |harness: &mut Harness<'_, GausswerkApp>| {
+        let before = doc(harness).splats().sh_dc.clone();
+        let a = screen_pos(harness, glam::Vec3::new(-0.5, 0.1, 0.0));
+        let b = screen_pos(harness, glam::Vec3::new(0.5, 0.1, 0.0));
+        drag(harness, a, b);
+        settle(harness);
+        let splats = doc(harness).splats();
+        let mut painted: Vec<f32> = (0..before.len())
+            .filter(|&i| splats.sh_dc[i] != before[i])
+            .map(|i| splats.positions[i][2])
+            .collect();
+        painted.sort_by(f32::total_cmp);
+        painted.dedup();
+        painted
+    };
+    rail_pick(&mut harness, "Brush Select (Q)");
+    harness.step();
+    assert_eq!(depth(&harness), DepthLimit::Off);
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    assert_eq!(depth(&harness), DepthLimit::SURFACE);
+    // The camera looks at the grids from +Z or -Z: the front one is nearer.
+    let eye_z = harness.state().camera.view_matrix().inverse().w_axis.z;
+    let front = if eye_z > 0.0 { 0.0 } else { -0.3 };
+    assert_eq!(stroke(&mut harness), [front]);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+
+    scroll_into_view(&mut harness, |h| h.get_by_label("Off"));
+    harness.get_by_label("Off").click();
+    harness.step();
+    assert_eq!(stroke(&mut harness), [-0.3, 0.0]);
+
+    // Each kind of tool finds its own again.
+    rail_pick(&mut harness, "Brush Select (Q)");
+    harness.step();
+    harness.state_mut().session.shared.selection_settings.depth = DepthLimit::SURFACE;
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    assert_eq!(depth(&harness), DepthLimit::Off);
+    rail_pick(&mut harness, "Brush Select (Q)");
+    harness.step();
+    assert_eq!(depth(&harness), DepthLimit::SURFACE);
+}
+
 /// Blend looks at the surface, as Stamp does: with the depth limit off, the
 /// grid behind the one in front keeps its colors.
 #[test]
@@ -824,10 +875,7 @@ fn paint_blend_leaves_what_is_behind_the_surface_alone() {
     harness.step();
     harness.get_by_label("Blend").click();
     harness.step();
-    assert!(matches!(
-        harness.state().session.shared.selection_settings.depth,
-        DepthLimit::Off
-    ));
+    harness.state_mut().session.shared.selection_settings.depth = DepthLimit::Off;
     let before = doc(&harness).splats().sh_dc.clone();
     let a = screen_pos(&harness, glam::Vec3::new(-0.5, 0.1, 0.0));
     let b = screen_pos(&harness, glam::Vec3::new(0.5, 0.1, 0.0));

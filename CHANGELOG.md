@@ -41,6 +41,9 @@ only.
 
 ### Changed
 
+- **Paint stays on the surface**: its Depth starts at Surface, so a stroke on a wall leaves what's
+  behind it alone, and is its own, apart from the selection tools', which start at Off. Off paints
+  through, for foliage or a selected object.
 - **Paint picks up any color you see**: Ctrl + click takes the average color under the brush from
   splats and meshes in every layer, textures and locked splats included, where it saw the active layer's alone.
   It says so when there's nothing there.

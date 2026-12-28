@@ -638,12 +638,12 @@ fn depth_options(ui: &mut egui::Ui, depth: &mut DepthLimit, options: [DepthLimit
     for option in options {
         let current = depth.label() == option.label();
         let hover = match option {
-            DepthLimit::Off => "Select through the whole depth.",
+            DepthLimit::Off => "Reach through the whole depth, to what's hidden behind too.",
             DepthLimit::Surface { .. } => {
-                "Only select what's on or in front of the surface you see, not what's \
+                "Only reach what's on or in front of the surface you see, not what's \
                  behind it. The brush becomes a ball rolling over the surface."
             }
-            DepthLimit::Range { .. } => "Only select splats within a distance range.",
+            DepthLimit::Range { .. } => "Only reach splats within a distance range.",
         };
         if ui
             .selectable_label(current, option.label())

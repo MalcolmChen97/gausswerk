@@ -43,7 +43,9 @@ impl GausswerkApp {
         });
         if let Some(i) = tool {
             let tool = &self.registry.tools_mut()[i];
-            if let Some(key) = tool.about().shortcut {
+            let about = tool.about();
+            self.session.shared.use_depth_of(about.shared_options);
+            if let Some(key) = about.shortcut {
                 self.tool.last_on_key.insert(key, i);
             }
         }
