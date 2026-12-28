@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 
+use gw_plugin_api::names::shortcut_named;
 use gw_plugin_api::{
     AppliesTo, PanelKind, Role, Section, SectionGroup, SharedOptions, SourceFile, egui,
 };
@@ -22,10 +23,16 @@ use crate::engine::{self, HostResult, Resource, format_err};
 use crate::host::State;
 use crate::manifest::check_item_id;
 
+mod command;
 mod formats;
 mod keywords;
 mod menu;
 
+#[cfg(test)]
+pub(crate) use self::command::NEEDS;
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports them with `pub use`")]
+pub use self::command::{CommandHandle, LentValues, ParamHandle};
+pub(crate) use self::command::{CommandSpec, LentParams, Place};
 use self::formats::format_spec;
 pub(crate) use self::keywords::Keywords;
 use self::menu::menu_at;
@@ -138,12 +145,22 @@ impl FormatSpec {
 /// What a plugin registered.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Registered {
+    pub commands: Vec<CommandSpec>,
     pub menu_items: Vec<MenuItemSpec>,
     pub submenus: Vec<SubmenuSpec>,
     pub panels: Vec<PanelSpec>,
     pub tools: Vec<ToolSpec>,
     pub formats: Vec<FormatSpec>,
     pub mesh_formats: Vec<FormatSpec>,
+}
+
+impl Registered {
+    /// Whether one of the menu items or commands has `keys`.
+    fn has_shortcut(&self, keys: &egui::KeyboardShortcut) -> bool {
+        let named = |k: &String| shortcut_named(k).is_ok_and(|k| k == *keys);
+        self.menu_items.iter().any(|m| m.shortcuts.contains(keys))
+            || self.commands.iter().any(|c| c.shortcuts.iter().any(named))
+    }
 }
 
 /// A change made through a kept handle after `register`: to menu item or
@@ -195,6 +212,8 @@ impl Looks {
 pub(crate) struct Registering {
     /// `register` is running.
     open: bool,
+    /// The plugin exports `commands`, so one it adds can be run.
+    pub(crate) runs_commands: bool,
     registered: Registered,
     /// The menu items' and tools' looks as the plugin's calls left them.
     menu_looks: Vec<MenuLook>,
@@ -230,7 +249,9 @@ impl Registering {
         let menu_items = registered.menu_items.iter_mut().map(|m| &mut m.keywords);
         let panels = registered.panels.iter_mut().map(|p| &mut p.keywords);
         let tools = registered.tools.iter_mut().map(|t| &mut t.keywords);
+        let commands = registered.commands.iter_mut().map(|c| &mut c.keywords);
         menu_items
+            .chain(commands)
             .chain(panels)
             .chain(tools)
             .for_each(Keywords::keep);
@@ -477,6 +498,9 @@ impl HostRegistrar for State {
         if let Err(why) = check_item_id(&id) {
             return Ok(Err(why));
         }
+        if let Err(why) = self.registry.check_not_a_command(&id) {
+            return Ok(Err(why));
+        }
         let registered = &mut self.registry.registered;
         let items = &mut registered.menu_items;
         if items.iter().any(|m| m.id == id) {
@@ -509,6 +533,9 @@ impl HostRegistrar for State {
     ) -> HostResult<Resource<PanelHandle>> {
         self.registry.check_open()?;
         if let Err(why) = check_item_id(&id) {
+            return Ok(Err(why));
+        }
+        if let Err(why) = self.registry.check_not_a_command(&id) {
             return Ok(Err(why));
         }
         let panels = &mut self.registry.registered.panels;
@@ -609,6 +636,17 @@ impl HostRegistrar for State {
         )
     }
 
+    fn add_command(
+        &mut self,
+        _: Resource<Registrar>,
+        id: String,
+        name: String,
+    ) -> HostResult<Resource<CommandHandle>> {
+        self.registry.check_open()?;
+        let added = self.registry.add_command(id, name);
+        Ok(added.map(Resource::new_own))
+    }
+
     fn drop(&mut self, _: Resource<Registrar>) -> engine::Result<()> {
         Ok(())
     }
@@ -651,7 +689,7 @@ impl HostPanel for State {
             Ok(spec) => spec.id.clone(),
             Err(why) => return Ok(Err(why)),
         };
-        // `commands` tells a panel from a tool by its id alone.
+        // `actions` tells a panel from a tool by its id alone.
         let mut tools = self.registry.registered.tools.iter();
         if tools.any(|t| t.id == id && t.look.command) {
             return Ok(Err(two_commands(&id)));

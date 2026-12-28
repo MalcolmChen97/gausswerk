@@ -126,7 +126,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   needing a build of their own: keep the contract as broad as the native API, and a gap
   between the two one to close or to give the sandbox as the reason for
   (`gw-plugin-wasm`, contract in its `wit/gausswerk.wit`;
-  menu items, panels, splat and mesh formats, jobs, splat edits and tools; on the web, kept in
+  menu items, panels, commands, splat and mesh formats, jobs, splat edits and tools; on the web, kept in
   the browser's storage, with calls run on workers of the plugin's own that share the app's
   memory, one for menus, panels and tools and one for formats and jobs).
   Keep the WIT file additive within its minor version (never change a type or exported

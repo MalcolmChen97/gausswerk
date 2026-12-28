@@ -12,7 +12,7 @@
 # change here bumps the contract's patch version as one to the WIT file
 # does. The host's tests (src/names.rs) check both.
 
-[menu] A menu or submenu a menu item goes in: `registrar.add-menu-item`.
+[menu] A menu or submenu a menu item goes in: `registrar.add-menu-item`, and, of the menus alone, `command.set-menu`.
 file
 edit
 view
@@ -33,7 +33,7 @@ measurement
 view
 path
 
-[role] The group a tool, command or menu item is in on its rail: `tool.set-role`, `panel.set-command`, `menu-item.set-role`.
+[role] The group a tool, command or menu item is in on its rail: `tool.set-role`, `panel.set-command`, `menu-item.set-role`, `command.set-role`.
 select
 transform
 clean-up
@@ -43,7 +43,7 @@ create
 output
 more
 
-[key] A key a tool hears, or a shortcut's: `tool.add-key`, `input-event.key`, `menu-item.add-shortcut`.
+[key] A key a tool hears, or a shortcut's: `tool.add-key`, `input-event.key`, `menu-item.add-shortcut`, `command.add-shortcut`.
 enter
 backspace
 delete
@@ -101,7 +101,7 @@ z
 / slash
 ; semicolon
 
-[modifier] A key held with a shortcut's, before it with a `+` after: `menu-item.add-shortcut`.
+[modifier] A key held with a shortcut's, before it with a `+` after: `menu-item.add-shortcut`, `command.add-shortcut`.
 ctrl
 shift
 alt
@@ -116,6 +116,14 @@ undo
 redo
 cancel
 apply
+
+[need] What has to be there for a command to run: `command.add-need`.
+selected-splats
+selected-faces
+selection
+splats
+splat-layer
+mesh-layer
 
 [shared-option] An option tools share: `tool.set-shared-options`.
 selection-mode

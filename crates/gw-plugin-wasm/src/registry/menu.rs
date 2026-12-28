@@ -12,7 +12,7 @@ use crate::manifest::check_item_id;
 use crate::settings::view;
 
 /// The longest name of a group or a submenu, in characters.
-const MAX_GROUP: usize = 100;
+pub(super) const MAX_GROUP: usize = 100;
 
 /// A menu item the plugin added.
 #[derive(Clone, Debug)]
@@ -255,8 +255,7 @@ impl HostMenuItem for State {
             Ok(shortcut) => shortcut,
             Err(why) => return Ok(Err(why)),
         };
-        let mut items = self.registry.registered.menu_items.iter();
-        if items.any(|m| m.shortcuts.contains(&shortcut)) {
+        if self.registry.registered.has_shortcut(&shortcut) {
             return Ok(Err(format!("one of the plugin's menu items has {keys:?}")));
         }
         let spec = self.registry.menu_spec(&item)?;

@@ -41,6 +41,7 @@ use gw_plugin_wasm::{
 
 mod cache;
 mod clipboard;
+mod commands;
 mod contract;
 mod dialogs;
 mod edits;

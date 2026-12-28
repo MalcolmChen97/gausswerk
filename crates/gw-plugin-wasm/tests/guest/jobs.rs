@@ -394,10 +394,10 @@ fn jobs_and_edits_are_only_asked_for_from_menu_items_events_and_jobs() {
              `input`, `picked`, `gizmo-moved`, `command`, `set-option` or `deactivate`",
             "edits can only be made during `run-menu-item`, `update`, a command's `run-action`, `on-event`, `answered`, a tool's \
              `input`, `picked`, `gizmo-moved`, `command`, `set-option` or `deactivate`, \
-             `hits` and `run-job`",
+             `hits`, `run-job` and `commands.run`",
             "no answer to request 12345 in this call",
             "results can only be handed back during `run-job`",
-            "a job's warning can only be given during `run-job`",
+            "a warning can only be given during `run-job` or `commands.run`",
         ]
     );
 }

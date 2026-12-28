@@ -1,9 +1,8 @@
-//! On wcmp a plugin's formats' and jobs' calls are values ([`Call`]), run on
+//! On wcmp the calls of a plugin's formats, jobs and commands are values ([`Call`]), run on
 //! its side instance ([`Call::run`]): on the web on the plugin's worker for
 //! them (`lane.rs`), which they're sent to, and which hands back what they
 //! came to ([`Return`]); natively, for the tests, in place (`side.rs`).
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,18 +11,15 @@ use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
 use gw_plugin_api::{SourceFile, SplatFile};
 
+use crate::Limits;
 use crate::bindings::exports::gausswerk::plugin::formats;
-use crate::edit::Labeled;
 use crate::engine::{HostResult, Store};
-use crate::files::Given;
 use crate::format::Kind;
 use crate::host::State;
-use crate::job::Reads;
-use crate::seen::Seen;
+use crate::job::{Asked, Task};
 use crate::side::Side;
-use crate::{Action, Limits};
 
-/// A call to a plugin's formats or jobs, with what it reads.
+/// A call to a plugin's formats, jobs or commands, with what it reads.
 pub(crate) enum Call {
     /// Asks whether `file` is in `format`.
     Sniff {
@@ -50,22 +46,11 @@ pub(crate) enum Call {
         format: String,
         scene: MeshScene,
     },
-    /// Runs job `job` on `doc`.
-    Job {
-        job: String,
-        input: Vec<u8>,
-        /// What the app says about the scene.
-        seen: Box<Seen>,
-        /// What the user picked for it.
-        given: BTreeMap<String, Given>,
-        doc: JobDoc,
+    /// Does a job's or command's task on `doc`.
+    Task {
+        task: Box<Task>,
+        doc: Snapshot,
     },
-}
-
-/// The document a job reads.
-pub(crate) struct JobDoc {
-    pub reads: Reads,
-    pub doc: Snapshot,
 }
 
 /// What a [`Call`] came to.
@@ -77,15 +62,15 @@ pub(crate) enum Return {
     Bytes(Vec<u8>),
     /// The scene read, and [`MeshFile::left_out`].
     Mesh(MeshScene, Vec<String>),
-    /// A job's actions and edits, and the result it handed back.
-    Job(Vec<Action>, Vec<Labeled>, Vec<u8>),
+    /// What a task asked for.
+    Asked(Asked),
 }
 
 impl Call {
     /// How long it may run.
     pub(crate) fn limit(&self, limits: &Limits) -> Option<Duration> {
         match self {
-            Self::Job { .. } => None,
+            Self::Task { .. } => None,
             Self::Sniff { .. } => Some(limits.time),
             _ => Some(limits.file_time),
         }
@@ -125,14 +110,9 @@ impl Call {
                 crate::mesh::write_mesh_with(guest, store, format, scene, room)
             })?
             .map(Return::Bytes),
-            Self::Job {
-                job,
-                input,
-                seen,
-                given,
-                doc,
-            } => crate::job::run_on(side, job, input, **seen, given, doc, progress)?
-                .map(|(actions, edits, result)| Return::Job(actions, edits, result)),
+            Self::Task { task, doc } => {
+                crate::job::run_on(side, task, doc, progress)?.map(Return::Asked)
+            }
         })
     }
 }
@@ -186,9 +166,9 @@ impl Return {
         }
     }
 
-    pub(crate) fn into_job(self) -> Result<crate::job::Asked, String> {
+    pub(crate) fn into_asked(self) -> Result<Asked, String> {
         match self {
-            Self::Job(actions, edits, result) => Ok((actions, edits, result)),
+            Self::Asked(asked) => Ok(asked),
             _ => Err(unexpected()),
         }
     }

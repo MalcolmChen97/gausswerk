@@ -1108,7 +1108,8 @@ is in `gw-plugin-wasm`'s crate docs.
 
 The contract is `crates/gw-plugin-wasm/wit/gausswerk.wit`, whose comments describe every
 function and its limits. A plugin exports the interfaces it uses (`about`, the only one
-required, `menus`, `panels`, `sections`, `actions`, `tools`, `formats`, `jobs`, `events`, `answering`) and imports
+required, `menus`, `panels`, `sections`, `actions`, `commands`, `tools`, `formats`, `jobs`, `events`,
+`answering`) and imports
 what the app provides (`host`, `registry`, `selecting`, `editing`, `app-control`,
 `job-control`, `tool-control`, `requests`, `widgets`, `viewport`). The plugin tells the app
 things by calling it, on handles the app lends or returns, never by returning records: so
@@ -1253,7 +1254,19 @@ module shows what):
   whether or not the panel that asked is still shown, or the tool still active.
   `ask-color` gets the color seen in a circle of the viewport, of any layer, read with
   `requests.color`: Read Color, in `color_tool.rs`, copies the one clicked.
-- **Commands** (Opacity Filter): a panel made a command (`panel.set-command`, with its role
+- **Commands** (Scatter Splats and Thin Out, in `commands.rs`): `registrar.add-command` adds what
+  [`Command`](#commands) is natively, something done to the scene with parameters. The
+  `command` it returns takes its place (`set-role` on the commands rail, or `set-menu`), and a
+  parameter of each kind but lists (`add-switch`, `add-number`, `add-count`, `add-choice`,
+  `add-color`, `add-point`), whose `param` has the hint, unit and when it has an effect. The app draws the
+  panel, keeps and checks the values, and recipes run it by `<plugin id>/<command id>`; `gwcli`
+  doesn't load sandboxed plugins. The `commands` export's `run` (in the SDK,
+  `Plugin::run_command`) does it as a job, in a fresh instance, reading the parameters from
+  the `command-values` it's lent. It works on the document alone: the GPU, panels and the
+  camera aren't there for it. What it needs to run (`add-need`: a selection, a layer of splats) the app
+  checks without asking the plugin; what only the plugin can tell, `run` fails for,
+  saying why. Prefer this to a panel made a command where the parameters say it all.
+- **Panels made commands** (Opacity Filter): a panel made a command (`panel.set-command`, with its role
   on the commands rail) opens over the viewport, as the built-in ones do, and the
   `actions` export says its main action: `action` sets the button's label on the
   `command-action` it's lent, with a tooltip, why it can't run now and what running it
@@ -1591,11 +1604,11 @@ calls:
 |---|---|
 | any of `host`, `selecting`, `tool-control`, `app-control` and `requests` (but the file dialogs, below) | Read the open scene, select splats, color them in the view, show notices, pick tools, panels, the active layer and camera views, and put text on the clipboard (every plugin has this one) |
 | any of `editing` | Change the scene: select, delete, hide, lock, move, paint, bend or recolor splats, add, change and remove layers, and keep data in it |
-| `job-control`'s `start-job` (and the `job` it returns) | Run work in the background, without a time limit, on a copy of the splats |
+| `job-control`'s `start-job` (and the `job` it returns), `registry`'s `add-command` | Run work in the background, without a time limit, on a copy of the splats |
 | `files`' `resolve` | Read the files next to a file opened with its formats |
 | `requests`' `ask-files`, `ask-folder` and `ask-save` | Ask for files and folders to read, and where to save files: only what the user picks |
 | `splat-io`'s and `mesh-io`'s | Nothing more: a format only gets the file the user opens or saves with it |
-| `registry`'s, `widgets`', `viewport`'s, `views`' and `types`' | Nothing more: what it adds to the app, draws in its own panels and marks, and shaders and cameras that are only used through the functions above |
+| the rest of `registry`'s, `widgets`', `viewport`'s, `views`' and `types`' | Nothing more: what it adds to the app, draws in its own panels and marks, and shaders and cameras that are only used through the functions above |
 | WASI's (from Rust's std or another language's runtime) | Nothing: the host grants none of it but stderr, the time and random numbers, and a filesystem with no folders |
 
 `wasm-tools component wit plugin.wasm` shows what a component imports. What the user

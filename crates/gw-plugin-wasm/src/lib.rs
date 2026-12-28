@@ -90,6 +90,7 @@ mod call;
 mod calls;
 mod cause;
 mod cloud_builder;
+mod command;
 mod edit;
 mod engine;
 mod files;
@@ -141,6 +142,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter};
+use gw_plugin_api::names::shortcut_named;
 use gw_plugin_api::{BarButton, EditorContext, MenuAbout, MenuItem, Plugin, Registry, egui};
 
 use self::answer::WasmFrameHook;
@@ -197,6 +199,9 @@ mod bindings {
             "gausswerk:plugin/registry.panel": crate::registry::PanelHandle,
             "gausswerk:plugin/registry.tool": crate::registry::ToolHandle,
             "gausswerk:plugin/registry.format": crate::registry::FormatHandle,
+            "gausswerk:plugin/registry.command": crate::registry::CommandHandle,
+            "gausswerk:plugin/registry.param": crate::registry::ParamHandle,
+            "gausswerk:plugin/registry.command-values": crate::registry::LentValues,
             "gausswerk:plugin/widgets.ui": crate::widget::LentUi,
             "gausswerk:plugin/widgets.widget": crate::widget::WidgetHandle,
             "gausswerk:plugin/widgets.picture": crate::widget::Picture,
@@ -458,6 +463,21 @@ impl WasmPlugin {
         Ok(Ran::from(wait::<answer::Reply>(pending)?))
     }
 
+    /// `title`, with the plugin's name after it if a panel has it already
+    /// (the app's or another plugin's): lists show a panel's title alone.
+    fn free_title(&self, registry: &mut Registry, title: &str) -> String {
+        let mut free = title.to_owned();
+        let mut n = 1;
+        while (registry.panels_mut().iter()).any(|p| p.about().name == free) {
+            free = match n {
+                1 => format!("{title} ({})", self.name()),
+                n => format!("{title} ({} {n})", self.name()),
+            };
+            n += 1;
+        }
+        free
+    }
+
     /// Why it was switched off, if it was.
     pub fn broken(&self) -> Option<&str> {
         self.instance.broken()
@@ -495,26 +515,27 @@ impl Plugin for WasmPlugin {
             });
         }
         for info in &registered.panels {
-            // Lists show a panel's title alone, so one already taken (by the
-            // app or another plugin) gets the plugin's name.
-            let taken = |registry: &mut Registry, title: &str| {
-                registry
-                    .panels_mut()
-                    .iter()
-                    .any(|p| p.about().name == title)
-            };
-            let mut title = info.title.clone();
-            let mut n = 1;
-            while taken(registry, &title) {
-                title = match n {
-                    1 => format!("{} ({})", info.title, self.name()),
-                    n => format!("{} ({} {n})", info.title, self.name()),
-                };
-                n += 1;
-            }
+            let title = self.free_title(registry, &info.title);
             let instance = Rc::clone(&self.instance);
             let panel = panel::WasmPanel::new(info, title, instance);
             registry.register_panel(panel);
+        }
+        for command in &registered.commands {
+            let mut spec = command.clone();
+            spec.shortcuts.retain(|name| {
+                let free = shortcut_named(name).is_ok_and(|keys| !taken(registry, keys));
+                if !free {
+                    let (plugin, command) = (self.name(), &command.name);
+                    log::warn!("{plugin}: a shortcut of {command} is taken ({name})");
+                }
+                free
+            });
+            // The app shows it as a panel.
+            if matches!(spec.place, registry::Place::Rail(_)) {
+                spec.name = self.free_title(registry, &spec.name);
+            }
+            let template = Arc::clone(&self.instance.template);
+            registry.register_command(command::WasmCommand::new(spec, template));
         }
         // Before any of them is registered, as they may share a letter.
         let alone = |key| egui::KeyboardShortcut::new(egui::Modifiers::NONE, key);

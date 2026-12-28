@@ -29,7 +29,7 @@ pub enum Right {
     /// it (undoable): `editing`.
     Edit,
     /// Run work in the background with no time limit: `job-control`'s
-    /// `start-job`.
+    /// `start-job`, and a command's run (`registry`'s `add-command`).
     Jobs,
     /// Read the files next to a file it opens: `files`' `resolve`.
     Files,
@@ -106,7 +106,10 @@ impl Right {
                 | "given-target"
                 | "given-views",
             ) => None,
-            ("job-control", _) => Some(Right::Jobs),
+            ("job-control", _) | ("registry", "[method]registrar.add-command") => {
+                // A command's run is a job.
+                Some(Right::Jobs)
+            }
             ("files", "[method]resolver.resolve") => Some(Right::Files),
             // What the user picked, or a file to save where they said: only
             // the dialogs give the plugin either.
@@ -230,6 +233,9 @@ mod tests {
         assert_eq!(rights(editing, &["add-layer"]), with(Right::Edit));
         let jobs = "gausswerk:plugin/job-control@0.3.0";
         assert_eq!(rights(jobs, &["start-job"]), with(Right::Jobs));
+        let registry = "gausswerk:plugin/registry@0.3.0";
+        let command = ["[method]registrar.add-command"];
+        assert_eq!(rights(registry, &command), with(Right::Jobs));
         let files = "gausswerk:plugin/files@0.3.0";
         assert_eq!(
             rights(files, &["[method]resolver.resolve"]),

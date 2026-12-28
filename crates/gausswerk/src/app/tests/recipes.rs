@@ -28,7 +28,7 @@ fn block() -> SplatCloud {
 }
 
 /// Opens `text` as Run Recipe does, once its file is read.
-fn start(harness: &mut Harness<'_, GausswerkApp>, text: &str) {
+pub(super) fn start(harness: &mut Harness<'_, GausswerkApp>, text: &str) {
     harness.state_mut().apply_loaded(Loaded {
         name: "recipe.json".into(),
         path: None,
@@ -38,7 +38,7 @@ fn start(harness: &mut Harness<'_, GausswerkApp>, text: &str) {
 }
 
 /// Steps until the recipe has ended.
-fn finish_recipe(harness: &mut Harness<'_, GausswerkApp>) {
+pub(super) fn finish_recipe(harness: &mut Harness<'_, GausswerkApp>) {
     while harness.state().recipe.is_some() {
         finish_job(harness);
     }

@@ -6,6 +6,7 @@
 //! | Module | What it's for |
 //! |---|---|
 //! | `menu.rs` | the menu items, and the ones that never end, crash or take too much memory |
+//! | `commands.rs` | commands declared wrong, and runs that ask for what they can't have or crash |
 //! | `edits.rs` | edits and layers that are made, joined in steps or turned away |
 //! | `meshes.rs` | layers of meshes: materials changed, faces and layers that can't be |
 //! | `scene.rs` | the document as a job reads it, measurements, requests of the app, the events heard |
@@ -21,6 +22,7 @@ use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::splat_io::{CloudBuilder, Source};
 use gausswerk_plugin::tool_control::{GizmoDrag, StrokeHits};
 
+mod commands;
 mod edits;
 mod formats;
 mod mark_test;
@@ -50,6 +52,7 @@ impl Plugin for Tests {
     fn register(app: &Registrar) -> Result<(), String> {
         menu::register(app)?;
         panels::register(app)?;
+        commands::register(app)?;
         mark_test::register(app)?;
         formats::register(app)
     }
@@ -133,6 +136,15 @@ impl Plugin for Tests {
             "soften" => edits::soften(doc),
             _ => requests::run_job(&job),
         }
+    }
+
+    fn run_command(
+        command: String,
+        values: &CommandValues,
+        doc: &Document,
+        _progress: &Progress,
+    ) -> Result<(), String> {
+        commands::run(&command, values, doc)
     }
 
     fn on_event(event: &AppEvent, doc: Option<&Document>) -> Result<(), String> {

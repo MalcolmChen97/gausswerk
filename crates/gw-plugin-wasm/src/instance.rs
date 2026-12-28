@@ -20,11 +20,11 @@ use wasmtime::component::InstancePre;
 use crate::answer::{Answer, Asking, Caller, Pending, Reply};
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::formats;
-#[cfg(not(wcmp))]
-use crate::bindings::exports::gausswerk::plugin::jobs;
 use crate::bindings::exports::gausswerk::plugin::{
     actions, answering, events, menus, panels, sections, tools,
 };
+#[cfg(not(wcmp))]
+use crate::bindings::exports::gausswerk::plugin::{commands, jobs};
 use crate::calls::Calls;
 use crate::cause::Cause;
 #[cfg(not(wcmp))]
@@ -64,6 +64,8 @@ pub(crate) struct Template {
     pub(crate) formats: Option<formats::GuestIndices>,
     #[cfg(not(wcmp))]
     pub(crate) jobs: Option<jobs::GuestIndices>,
+    #[cfg(not(wcmp))]
+    pub(crate) commands: Option<commands::GuestIndices>,
     /// Whether it exports `jobs`, so it may ask for one.
     #[cfg(wcmp)]
     pub(crate) jobs: bool,

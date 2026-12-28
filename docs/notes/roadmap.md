@@ -99,8 +99,10 @@ Docs: `docs/plugins.md`.
   deformation, but only as fine as its grid, and one more binding in those passes).
 - Panels written as data (the kit's `form`): leaving out a tree's rows that are out of view, if a big
   mesh's nodes make the Layers panel slow.
-- Commands (`Command`) from sandboxed plugins, which the contract can't add, and tools' strokes
-  as commands.
+- Tools' strokes as commands, which recipes could run.
+- Sandboxed plugins' commands (`registrar.add-command`) say what they need (`add-need`), but not
+  what they'd make with the values shown (`Check::outcome`): the app asks at once, and a plugin
+  answers a frame later.
 - Compute passes of a plugin's own (its buffers and dispatch size), for what per-splat
   snippets can't do (neighbour searches, iterative solvers, image processing), once a
   feature needs one: buffers the app allocates within the device's limits, WGSL against
@@ -233,7 +235,8 @@ the blending of the fragments in front, at low ones taking in the triangles.
 
 - Cleanup steps: apply a project's crops, delete by attribute rules (opacity, scale, …),
   crop by box/sphere.
-- Sandboxed plugins' formats and commands.
+- Sandboxed plugins' formats and commands: a host without egui, and how the user says which
+  plugins may run.
 - Recording a recipe from the app's history.
 - Mesh inputs and mesh outputs (glTF/PLY) for projects with mesh layers.
 

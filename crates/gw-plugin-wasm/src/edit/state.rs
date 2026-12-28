@@ -223,6 +223,9 @@ pub(crate) struct EditState {
     /// One that may only change how the scene is shown is running, and why
     /// it can't edit.
     shows_only: Option<&'static str>,
+    /// The call is a command's run, which may have no app to do anything but
+    /// edits: its GPU work fails.
+    pub(crate) document_only: bool,
     /// What the call edits joins the last undo step.
     joins: bool,
     pub(super) edits: Vec<Labeled>,
@@ -250,6 +253,7 @@ impl EditState {
         Self {
             open: false,
             shows_only: None,
+            document_only: false,
             joins: false,
             edits: Vec::new(),
             actions: Vec::new(),
@@ -316,6 +320,9 @@ impl EditState {
     pub(crate) fn push_action(&mut self, action: Action, bytes: usize) -> Result<(), String> {
         if !(self.shows_only.is_some() && action.only_shows()) {
             self.check_open()?;
+        }
+        if self.document_only && !matches!(action, Action::Status(_) | Action::Warn(_)) {
+            return Err("a command's run can't use the GPU or change what's shown".into());
         }
         self.hold(bytes)?;
         self.actions.push(action);
@@ -416,7 +423,7 @@ impl EditState {
             crate::asking_calls!(),
             ", ",
             crate::tool_calls!(),
-            ", `hits` and `run-job`"
+            ", `hits`, `run-job` and `commands.run`"
         )
         .into())
     }
@@ -674,7 +681,7 @@ impl HostStep for State {
 }
 
 /// Calls `f` (one of [`crate::asking_calls`] or [`crate::tool_calls`], a
-/// tool's `hits` or `run-job`) with edits allowed.
+/// tool's `hits`, `run-job` or `commands.run`) with edits allowed.
 /// They're kept in the store for [`take`], unless the call fails. What had
 /// the call made may keep it from editing ([`crate::cause`]).
 pub(crate) fn allowing<R>(

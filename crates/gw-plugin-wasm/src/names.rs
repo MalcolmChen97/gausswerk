@@ -171,7 +171,9 @@ fn key_names() -> Vec<(String, Option<String>)> {
     reason = "a table, an entry of a few lines per set"
 )]
 fn made_sets() -> Vec<Set> {
-    use crate::registry::{APPLIES_TO, CLIPBOARD, Command, SHARED_OPTIONS, roles, section_groups};
+    use crate::registry::{
+        APPLIES_TO, CLIPBOARD, Command, NEEDS, SHARED_OPTIONS, roles, section_groups,
+    };
     let plain = |names: Vec<String>| names.into_iter().map(|name| (name, None)).collect();
     let settings = |block, function| {
         let listed = crate::settings::listed((block, function)).into_iter();
@@ -186,7 +188,7 @@ fn made_sets() -> Vec<Set> {
     vec![
         (
             "menu",
-            "A menu or submenu a menu item goes in: `registrar.add-menu-item`.",
+            "A menu or submenu a menu item goes in: `registrar.add-menu-item`, and, of the menus alone, `command.set-menu`.",
             plain(menu_names()),
         ),
         (
@@ -201,17 +203,17 @@ fn made_sets() -> Vec<Set> {
         ),
         (
             "role",
-            "The group a tool, command or menu item is in on its rail: `tool.set-role`, `panel.set-command`, `menu-item.set-role`.",
+            "The group a tool, command or menu item is in on its rail: `tool.set-role`, `panel.set-command`, `menu-item.set-role`, `command.set-role`.",
             plain(names_of(&roles())),
         ),
         (
             "key",
-            "A key a tool hears, or a shortcut's: `tool.add-key`, `input-event.key`, `menu-item.add-shortcut`.",
+            "A key a tool hears, or a shortcut's: `tool.add-key`, `input-event.key`, `menu-item.add-shortcut`, `command.add-shortcut`.",
             key_names(),
         ),
         (
             "modifier",
-            "A key held with a shortcut's, before it with a `+` after: `menu-item.add-shortcut`.",
+            "A key held with a shortcut's, before it with a `+` after: `menu-item.add-shortcut`, `command.add-shortcut`.",
             plain(names_of(&gw_plugin_api::names::MODIFIERS)),
         ),
         (
@@ -223,6 +225,11 @@ fn made_sets() -> Vec<Set> {
             "command",
             "A command a tool takes in place of the app: `tool.set-takes`, `tools.command`.",
             plain(strs(&Command::ALL.map(Command::name))),
+        ),
+        (
+            "need",
+            "What has to be there for a command to run: `command.add-need`.",
+            plain(names_of(&NEEDS)),
         ),
         (
             "shared-option",

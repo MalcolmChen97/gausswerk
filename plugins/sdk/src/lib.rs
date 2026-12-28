@@ -31,8 +31,8 @@
 //! The manifest ([`manifest!`]) says who the plugin is: the app doesn't load
 //! one without it.
 //!
-//! [`Plugin::register`] adds the plugin's menu items, panels, tools and
-//! formats, once, when it loads. Each `add_` returns a handle: dropped, the
+//! [`Plugin::register`] adds the plugin's menu items, panels, commands, tools
+//! and formats, once, when it loads. Each `add_` returns a handle: dropped, the
 //! item stays as registered; kept (in a static), it changes the item in the
 //! plugin's later calls (`set_enabled`, `set_checked`, a tool's
 //! `set_takes`). Every other method has a default that does nothing, so a
@@ -109,7 +109,9 @@ pub use gw_maths::glam;
 /// and the helpers.
 pub mod prelude {
     pub use crate::host::{AppEvent, Document, Layer, LayerKind, log};
-    pub use crate::registry::{Format, MenuItem, Panel, Registrar, Tool};
+    pub use crate::registry::{
+        Command, CommandValues, Format, MenuItem, Panel, Param, Registrar, Tool,
+    };
     pub use crate::types::{Pixel, Point, Rgb, Rgba, SelectionMode, Shader, SplatSet};
     pub use crate::viewport::{Camera, HandleDrag, InputEvent, InputKind, Mark, Painter};
     pub use crate::widgets::{
@@ -127,7 +129,7 @@ use files::{PickedFiles, Resolver};
 use host::{AppEvent, Document};
 use job_control::Progress;
 use mesh_io::{MeshBuilder, MeshScene};
-use registry::Registrar;
+use registry::{CommandValues, Registrar};
 use splat_io::{Cloud, CloudBuilder, Output, Source};
 use tool_control::{GizmoDrag, StrokeHits, SurfacePick};
 use types::{Pixel, Point};
@@ -143,8 +145,8 @@ use widgets::{CommandAction, Event, SectionRow, Ui};
 ///
 /// Make it the component's exports with [`export!`].
 pub trait Plugin {
-    /// Adds the plugin's menu items, panels, tools and formats, once, when
-    /// it loads. An error refuses the plugin, with the error as the reason.
+    /// Adds the plugin's menu items, panels, commands, tools and formats,
+    /// once, when it loads. An error refuses the plugin, with the error as the reason.
     fn register(app: &Registrar) -> Result<(), String> {
         let _ = app;
         Ok(())
@@ -383,6 +385,21 @@ pub trait Plugin {
     ) -> Result<(), String> {
         let _ = (input, doc, progress);
         Err(format!("no job {job}"))
+    }
+
+    // `commands`. Called in a fresh instance on a worker thread.
+
+    /// Runs command `command` (`Registrar::add_command`) with `values`, for
+    /// the app or a recipe: its edits are one undo step. An error says why it
+    /// couldn't.
+    fn run_command(
+        command: String,
+        values: &CommandValues,
+        doc: &Document,
+        progress: &Progress,
+    ) -> Result<(), String> {
+        let _ = (values, doc, progress);
+        Err(format!("no command {command}"))
     }
 
     // `events`.
@@ -830,6 +847,17 @@ macro_rules! export {
                     progress: &job_control::Progress,
                 ) -> Result<(), String> {
                     <P as Plugin>::run_job(job, input, doc, progress)
+                }
+            }
+
+            impl e::commands::Guest for Exports {
+                fn run(
+                    command: String,
+                    values: &registry::CommandValues,
+                    doc: &Document,
+                    progress: &job_control::Progress,
+                ) -> Result<(), String> {
+                    <P as Plugin>::run_command(command, values, doc, progress)
                 }
             }
 

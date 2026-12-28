@@ -377,6 +377,24 @@ fn a_plugin_of_an_earlier_session_opens_no_page_at_start_up() {
     assert!(!app.column_shown());
 }
 
+/// A sandboxed plugin under another id, as the app registers no two with the
+/// same one.
+struct Copy(gw_plugin_wasm::WasmPlugin);
+
+impl gw_plugin_api::Plugin for Copy {
+    fn id(&self) -> &str {
+        "gausswerk.example-copy"
+    }
+
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+
+    fn register(&self, registry: &mut gw_plugin_api::Registry) {
+        self.0.register(registry);
+    }
+}
+
 /// A sandboxed plugin removed, or no longer allowed, in the Plugins window
 /// is taken out of the app at once: the tools after it in the registry
 /// keep working at their new places, and its own tool, active, gives way
@@ -404,7 +422,9 @@ fn a_plugin_removed_or_no_longer_allowed_is_taken_out_at_once() {
     );
     app.decide_plugin(Decision::Allow(0));
     // Another copy registered after it, natively, whose tool is active.
-    register_wasm_example(app, component);
+    let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
+    let copy = host.load(component).expect("it loads");
+    app.registry.register(Copy(copy));
     let name = "WebAssembly Example";
     let copies = |app: &GausswerkApp| app.registry.plugins().filter(|p| p.name == name).count();
     assert_eq!(copies(app), 2);
@@ -503,14 +523,11 @@ fn a_plugin_reloaded_takes_the_running_ones_place_at_once() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// The example sandboxed plugin, registered in the app, with the loader
-/// told about its formats (the app does that once at start-up, after
-/// loading plugins).
-fn register_wasm_example(app: &mut GausswerkApp, component: &std::path::Path) {
+/// The example sandboxed plugin, registered in the app as one installed while
+/// it runs.
+pub(super) fn register_wasm_example(app: &mut GausswerkApp, component: &std::path::Path) {
     let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
-    app.registry
-        .register(host.load(component).expect("it loads"));
-    app.loader = crate::loader::Loader::new(app.registry.file_formats().clone());
+    app.register_late(host.load(component).expect("it loads"));
 }
 
 /// The example's Layers panel makes a crop volume the active object, with its

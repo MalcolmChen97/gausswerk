@@ -48,6 +48,8 @@ use gw_plugin_api::{PluginKey, Registry};
 use gw_plugin_wasm::{Manifest, PluginHost, Prepared, Right, WasmPlugin, why};
 
 #[cfg(not(target_arch = "wasm32"))]
+use super::plugin_commands::Shown;
+#[cfg(not(target_arch = "wasm32"))]
 use super::plugins::BuiltIn;
 use super::plugins::{Approval, Approvals};
 
@@ -366,7 +368,7 @@ impl SandboxedPlugins {
             };
             match prepared.start() {
                 Ok(started) => {
-                    registry.register(started);
+                    registry.register(Shown(started));
                 }
                 Err(e) => built_in_failed(built_in.file, "start", &why(&e)),
             }
@@ -379,7 +381,7 @@ impl SandboxedPlugins {
             .collect();
         for (i, prepared) in plugins.add_found(found, approvals) {
             if let Ok(started) = plugins.start(i, prepared) {
-                let key = registry.register(started.plugin);
+                let key = registry.register(Shown(started.plugin));
                 plugins.registered(i, key);
             }
         }

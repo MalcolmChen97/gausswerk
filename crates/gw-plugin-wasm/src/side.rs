@@ -1,4 +1,4 @@
-//! On wcmp a plugin's file formats and jobs run in a second instance of it,
+//! On wcmp a plugin's file formats, jobs and commands run in a second instance of it,
 //! its side instance, so that a trap, or a format's call over its time
 //! limit, ends only that: the plugin's menus, panels and tools carry on.
 //! Instantiating waits for the browser, so it's made ahead of the call.
@@ -10,7 +10,7 @@
 
 use std::rc::Rc;
 
-use crate::bindings::exports::gausswerk::plugin::{formats, jobs};
+use crate::bindings::exports::gausswerk::plugin::{commands, formats, jobs};
 use crate::engine::{self, Linker, Store};
 use crate::host::State;
 
@@ -34,6 +34,7 @@ pub(crate) struct Side {
     pub store: Store<State>,
     pub formats: Option<formats::Guest>,
     pub jobs: Option<jobs::Guest>,
+    pub commands: Option<commands::Guest>,
 }
 
 impl Side {
@@ -45,6 +46,7 @@ impl Side {
         Ok(Self {
             formats: formats::Guest::new(&instance).ok(),
             jobs: jobs::Guest::new(&instance).ok(),
+            commands: commands::Guest::new(&instance).ok(),
             store,
         })
     }

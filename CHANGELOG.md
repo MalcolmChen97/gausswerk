@@ -224,6 +224,10 @@ What's new:
   selection bar, histograms with a range, lists and trees with menus and dragging, X, Y and Z on a
   line, icons, footers, and images and plots that hear the pointer. A drag keeps up with the pointer
   however slow the plugin.
+- **Commands with parameters** (`registrar.add-command`, run by the `commands` export): the app draws
+  their panel or menu item, checks and keeps their values, and recipes run them by id, as it
+  does with the built-in ones. `gwcli` doesn't load sandboxed plugins. What says the main action of a
+  panel or tool made a command is the `actions` export.
 - **Tools too**: gizmos that snap, strokes that stop at the surface or take what's behind, handles
   in the scene and labels that follow it, the shared options they show, their own undo, Escape and
   Apply, a pen's pressure, and work that ends in one action, as a command.

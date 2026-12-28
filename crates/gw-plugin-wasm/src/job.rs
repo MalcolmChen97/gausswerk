@@ -3,23 +3,28 @@
 //! once that call returns, the host takes a snapshot of the document (which
 //! copies nothing) and hands the app a job that runs `run-job` on it on a
 //! worker thread, in a fresh instance of the plugin started from its
-//! [`Template`] (on the web, in its side instance, `side.rs`).
+//! [`Template`] (on the web, in its side instance, `side.rs`). A command's
+//! run (`command.rs`) is one too, but for what asks for it: the app.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc};
 
 use gw_plugin_api::gw_core::Snapshot;
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::{EditorContext, JobError, JobHandle, JobOutput, Message, PickedFiles};
+use gw_plugin_api::{
+    ActiveObject, EditorContext, JobError, JobHandle, JobOutput, Message, PickedFiles,
+};
 #[cfg(not(wcmp))]
 use wasmtime::UpdateDeadline;
 
 use crate::app_control::{MAX_DETAILS, MAX_NOTICE};
+use crate::bindings::exports::gausswerk::plugin::{commands, jobs};
 use crate::bindings::gausswerk::plugin::job_control::{Host, HostJob, HostProgress};
 use crate::edit::{self, Labeled};
 use crate::engine::{HostResult, Resource, Store, format_err};
 use crate::files::{Given, Saving};
 use crate::host::State;
+use crate::registry::LentParams;
 use crate::seen::Seen;
 use crate::views::DrawnViews;
 use crate::{Action, Template, engine, host};
@@ -73,28 +78,57 @@ impl AfterJobs {
 /// A job a plugin asked for.
 pub(crate) struct JobRequest {
     pub name: String,
-    job: String,
-    input: Vec<u8>,
-    reads: Reads,
     /// The id the plugin was given for its end (`ask-job-ended`), if it
     /// asked to hear it.
     pub ended: Option<u64>,
+    task: Task,
+}
+
+/// What an instance does on a document away from the UI, and what it's lent.
+pub(crate) struct Task {
+    work: Work,
+    reads: Reads,
     /// What it's given of what the user picked and of views, by the plugin's
     /// names.
     given: BTreeMap<String, Given>,
-    /// What the app said about the scene in the call that asked for it.
+    /// What the app says about the scene: for a job, what it said in the call
+    /// that asked for it.
     seen: Seen,
+}
+
+/// The call that does a [`Task`].
+enum Work {
+    /// `jobs.run-job`.
+    Job { job: String, input: Vec<u8> },
+    /// `commands.run`.
+    Command { command: String, values: LentParams },
+}
+
+impl Task {
+    /// Runs command `command` with `values`, on what `active` is.
+    pub(crate) fn command(command: String, values: LentParams, active: ActiveObject) -> Self {
+        Self {
+            work: Work::Command { command, values },
+            reads: Reads::ALL,
+            given: BTreeMap::new(),
+            seen: Seen {
+                active,
+                ..Seen::default()
+            },
+        }
+    }
 }
 
 impl JobRequest {
     /// Keeps `given` for the job as `name`.
     fn give(&mut self, name: String, given: Given) -> Result<(), String> {
-        if self.given.contains_key(&name) {
+        let kept = &mut self.task.given;
+        if kept.contains_key(&name) {
             Err(format!("the job was given something as {name:?} already"))
-        } else if self.given.len() >= MAX_GIVEN {
+        } else if kept.len() >= MAX_GIVEN {
             Err(format!("a job is given at most {MAX_GIVEN} things"))
         } else {
-            self.given.insert(name, given);
+            kept.insert(name, given);
             Ok(())
         }
     }
@@ -111,6 +145,13 @@ pub(crate) struct Reads {
     pub sh_rest: bool,
     /// The layers' meshes.
     pub meshes: bool,
+}
+
+impl Reads {
+    const ALL: Self = Self {
+        sh_rest: true,
+        meshes: true,
+    };
 }
 
 /// What a job asked for: its actions and edits, and the result it handed
@@ -131,8 +172,10 @@ pub(crate) struct JobState {
     reads: Option<Reads>,
     /// A job's store: the result it handed back (`hand-back`).
     handed: Vec<u8>,
-    /// A job's store: what it was given ([`JobRequest::given`]).
+    /// A job's store: what it was given ([`Task::given`]).
     given: BTreeMap<String, Given>,
+    /// The running command's values, in the store of its run.
+    pub(crate) values: Option<LentParams>,
 }
 
 impl JobState {
@@ -145,6 +188,7 @@ impl JobState {
             reads: None,
             handed: Vec::new(),
             given: BTreeMap::new(),
+            values: None,
         }
     }
 
@@ -160,10 +204,7 @@ impl JobState {
     /// job that didn't ask for it. (The contract gives such a job a document
     /// without it; its snapshot has it, so it's hidden.)
     pub(crate) fn reads(&self) -> Reads {
-        self.reads.unwrap_or(Reads {
-            sh_rest: true,
-            meshes: true,
-        })
+        self.reads.unwrap_or(Reads::ALL)
     }
 }
 
@@ -190,12 +231,13 @@ impl Host for State {
         } else {
             state.request = Some(JobRequest {
                 name,
-                job,
-                input,
-                reads: Reads::default(),
                 ended: None,
-                given: BTreeMap::new(),
-                seen: self.seen,
+                task: Task {
+                    work: Work::Job { job, input },
+                    reads: Reads::default(),
+                    given: BTreeMap::new(),
+                    seen: self.seen,
+                },
             });
             Ok(Resource::new_own(0))
         })
@@ -203,7 +245,7 @@ impl Host for State {
 
     fn hand_back(&mut self, result: Vec<u8>) -> HostResult {
         let state = &mut self.job;
-        Ok(if state.progress.is_none() {
+        Ok(if state.progress.is_none() || state.values.is_some() {
             Err("results can only be handed back during `run-job`".into())
         } else {
             state.handed = result;
@@ -214,7 +256,7 @@ impl Host for State {
     fn warn(&mut self, message: String, details: Option<String>) -> HostResult {
         let longer = |text: &str, max| text.chars().count() > max;
         Ok(if self.job.progress.is_none() {
-            Err("a job's warning can only be given during `run-job`".into())
+            Err("a warning can only be given during `run-job` or `commands.run`".into())
         } else if longer(&message, MAX_NOTICE) {
             Err(format!("a warning over {MAX_NOTICE} characters"))
         } else if details.as_deref().is_some_and(|d| longer(d, MAX_DETAILS)) {
@@ -277,12 +319,12 @@ impl State {
 
 impl HostJob for State {
     fn set_sh_rest(&mut self, _: Resource<AskedJob>, on: bool) -> engine::Result<()> {
-        self.asked_job()?.reads.sh_rest = on;
+        self.asked_job()?.task.reads.sh_rest = on;
         Ok(())
     }
 
     fn set_meshes(&mut self, _: Resource<AskedJob>, on: bool) -> engine::Result<()> {
-        self.asked_job()?.reads.meshes = on;
+        self.asked_job()?.task.reads.meshes = on;
         Ok(())
     }
 
@@ -375,33 +417,63 @@ pub(crate) fn allowing<R>(
     result
 }
 
-/// Runs job `job` with `input` on a side instance (`side.rs`), with `doc` lent to it: what it asked for, its actions and
-/// edits.
+/// Readies `store` for a call that does `task`, whose progress goes to
+/// `progress`.
+fn lend(store: &mut Store<State>, task: &Task, progress: Option<Progress>) {
+    let state = store.data_mut();
+    state.job.progress = progress;
+    state.job.reads = Some(task.reads);
+    state.job.given.clone_from(&task.given);
+    state.seen = task.seen;
+    if let Work::Command { values, .. } = &task.work {
+        state.job.values = Some(values.clone());
+        state.edit.document_only = true;
+    }
+}
+
+/// Does `work` with an instance's `jobs` or `commands` exports, in its
+/// `store` ([`lend`]) and with `doc` lent to it: what it asked for.
+fn do_work(
+    store: &mut Store<State>,
+    (jobs, commands): (Option<&jobs::Guest>, Option<&commands::Guest>),
+    work: &Work,
+    doc: &Snapshot,
+) -> HostResult<Asked> {
+    let (lent, progress) = (Resource::new_borrow(0), Resource::new_borrow(0));
+    let done = host::DOCUMENT.set(doc, || {
+        edit::allowing(store, |store| match work {
+            Work::Job { job, input } => match jobs {
+                Some(guest) => engine::now(guest.call_run_job(store, job, input, lent, progress)),
+                None => Ok(Err("the plugin has no jobs".into())),
+            },
+            Work::Command { command, .. } => match commands {
+                Some(guest) => {
+                    let values = Resource::new_borrow(0);
+                    engine::now(guest.call_run(store, command, values, lent, progress))
+                }
+                None => Ok(Err("the plugin has no commands".into())),
+            },
+        })
+    })?;
+    Ok(done.map(|()| (edit::take_actions(store), edit::take(store), handed(store))))
+}
+
+/// Does `task` on a side instance (`side.rs`), with `doc` lent to it.
 #[cfg(wcmp)]
 pub(crate) fn run_on(
     side: &mut crate::side::Side,
-    job: &str,
-    input: &[u8],
-    seen: Seen,
-    given: &BTreeMap<String, Given>,
-    doc: &crate::call::JobDoc,
+    task: &Task,
+    doc: &Snapshot,
     progress: Option<Progress>,
 ) -> HostResult<Asked> {
-    let crate::side::Side { store, jobs, .. } = side;
-    let Some(guest) = jobs else {
-        return Ok(Err("the plugin has no jobs".into()));
-    };
-    store.data_mut().job.progress = progress;
-    store.data_mut().job.reads = Some(doc.reads);
-    store.data_mut().job.given = given.clone();
-    store.data_mut().seen = seen;
-    let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
-    let ran = host::DOCUMENT.set(&doc.doc, || {
-        edit::allowing(store, |store| {
-            engine::now(guest.call_run_job(store, job, input, doc_handle, progress_handle))
-        })
-    })?;
-    Ok(ran.map(|()| (edit::take_actions(store), edit::take(store), handed(store))))
+    let crate::side::Side {
+        store,
+        jobs,
+        commands,
+        ..
+    } = side;
+    lend(store, task, progress);
+    do_work(store, (jobs.as_ref(), commands.as_ref()), &task.work, doc)
 }
 
 /// The result a job handed back, taken.
@@ -435,64 +507,73 @@ pub(crate) fn start(
 }
 
 impl Template {
-    /// Runs a job on the plugin's worker for them (`lane.rs`), or natively
+    /// Runs the job `request` asks for on `doc`, on this thread.
+    fn run_job(
+        &self,
+        request: JobRequest,
+        doc: Snapshot,
+        progress: &Progress,
+        after: mpsc::Sender<Ended>,
+    ) -> Result<JobOutput, JobError> {
+        let JobRequest { name, ended, task } = request;
+        let asked = self.run_task(task, doc, progress)?;
+        let (output, gpu, result) = output(&name, asked);
+        if gpu.is_empty() && ended.is_none() {
+            return Ok(output);
+        }
+        let ended = Ended {
+            ended,
+            gpu,
+            // Without its end asked for, nothing reads it.
+            result: if ended.is_some() { result } else { Vec::new() },
+        };
+        // Dropped if the plugin has gone meanwhile.
+        Ok(output.hand_back(move || drop(after.send(ended))))
+    }
+
+    /// Runs the command named `name` that `task` is on `doc`, on this
+    /// thread. It has no GPU work for the plugin's frame hook: asking for
+    /// some fails (`EditState::document_only`).
+    pub(crate) fn run_command(
+        &self,
+        name: &str,
+        task: Task,
+        doc: Snapshot,
+        progress: &Progress,
+    ) -> Result<JobOutput, JobError> {
+        let asked = self.run_task(task, doc, progress)?;
+        Ok(output(name, asked).0)
+    }
+
+    /// Does `task` on the plugin's worker for jobs (`lane.rs`), or natively
     /// in its side instance (`side.rs`), with `doc` lent to it. No time
     /// limit, as on wasmtime; one cancelled on a worker is given up.
     #[cfg(wcmp)]
-    fn run_job(
-        &self,
-        request: JobRequest,
-        doc: Snapshot,
-        progress: &Progress,
-        after: mpsc::Sender<Ended>,
-    ) -> Result<JobOutput, JobError> {
-        let JobRequest {
-            name,
-            job,
-            input,
-            reads,
-            ended,
-            given,
-            seen,
-        } = request;
-        let call = crate::call::Call::Job {
-            job,
-            input,
-            seen: Box::new(seen),
-            given,
-            doc: crate::call::JobDoc {
-                reads,
-                // A snapshot of the snapshot, which copies nothing.
-                doc: doc.clone(),
-            },
+    fn run_task(&self, task: Task, doc: Snapshot, progress: &Progress) -> Result<Asked, JobError> {
+        let call = crate::call::Call::Task {
+            task: Box::new(task),
+            doc,
         };
         let asked = self
             .call(call, Some(progress))
-            .and_then(crate::call::Return::into_job);
+            .and_then(crate::call::Return::into_asked);
         match asked {
             _ if progress.is_cancelled() => Err(JobError::Cancelled),
-            Err(why) => Err(why.into()),
-            Ok(asked) => Ok(output(&name, asked, ended, after)),
+            asked => Ok(asked?),
         }
     }
 
-    /// Runs a job in a fresh instance, on this thread, with `doc` lent to
+    /// Does `task` in a fresh instance, on this thread, with `doc` lent to
     /// it.
     #[cfg(not(wcmp))]
-    fn run_job(
-        &self,
-        request: JobRequest,
-        doc: Snapshot,
-        progress: &Progress,
-        after: mpsc::Sender<Ended>,
-    ) -> Result<JobOutput, JobError> {
-        let indices = self.jobs.as_ref().ok_or("the plugin has no jobs")?;
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "on wcmp they're sent to another thread"
+    )]
+    fn run_task(&self, task: Task, doc: Snapshot, progress: &Progress) -> Result<Asked, JobError> {
         let run = || -> HostResult<Asked> {
             let mut store = self.store();
-            store.data_mut().job.progress = Some(progress.clone());
-            store.data_mut().job.reads = Some(request.reads);
-            store.data_mut().job.given = request.given.clone();
-            store.data_mut().seen = request.seen;
+            lend(&mut store, &task, Some(progress.clone()));
             // No time limit: instead the clock's every tick checks whether
             // the job was cancelled, and stops it if so. (The callback runs
             // when the deadline, one tick ahead, is reached, and moves it on
@@ -506,26 +587,16 @@ impl Template {
             });
             store.set_epoch_deadline(1);
             let instance = self.pre.instantiate(&mut store)?;
-            let guest = indices.load(&mut store, &instance)?;
-            let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
-            let actions = host::DOCUMENT.set(&doc, || {
-                edit::allowing(&mut store, |store| {
-                    guest.call_run_job(
-                        store,
-                        &request.job,
-                        &request.input,
-                        doc_handle,
-                        progress_handle,
-                    )
-                })
-            })?;
-            Ok(actions.map(|()| {
-                (
-                    edit::take_actions(&mut store),
-                    edit::take(&mut store),
-                    handed(&mut store),
-                )
-            }))
+            let jobs = match &self.jobs {
+                Some(indices) => Some(indices.load(&mut store, &instance)?),
+                None => None,
+            };
+            let commands = match &self.commands {
+                Some(indices) => Some(indices.load(&mut store, &instance)?),
+                None => None,
+            };
+            let guests = (jobs.as_ref(), commands.as_ref());
+            do_work(&mut store, guests, &task.work, &doc)
         };
         match run() {
             _ if progress.is_cancelled() => Err(JobError::Cancelled),
@@ -534,24 +605,16 @@ impl Template {
                 log::error!("{}: {why}", self.name);
                 Err(Message::new("The plugin stopped.").with_details(why).into())
             }
-            Ok(Err(message)) => Err(message.into()),
-            Ok(Ok(asked)) => Ok(output(&request.name, asked, request.ended, after)),
+            Ok(asked) => Ok(asked?),
         }
     }
 }
 
-/// What a finished job comes to: its edits and selections as one undoable
-/// edit, then its GPU work in the order asked and its result, handed back
-/// to `after` once the edit is made, and its last status and
-/// warning as the messages.
-/// `ended`: the id of its end, if the plugin asked to hear it, without
-/// which the result is dropped.
-fn output(
-    name: &str,
-    (actions, edits, result): Asked,
-    ended: Option<u64>,
-    after: mpsc::Sender<Ended>,
-) -> JobOutput {
+/// What a finished job or command named `name` comes to: its edits and
+/// selections as one undoable edit, with its last status and warning as the
+/// messages; and apart, its GPU work in the order asked, to do once the edit
+/// is made, and its result.
+fn output(name: &str, (actions, edits, result): Asked) -> (JobOutput, Vec<Action>, Vec<u8>) {
     let outcome = edit::outcome(name, actions, edits);
     let output = JobOutput {
         joins: outcome.edit.as_ref().is_some_and(|e| e.joins),
@@ -562,14 +625,5 @@ fn output(
         warning: outcome.warning,
         ..Default::default()
     };
-    if outcome.gpu.is_empty() && ended.is_none() {
-        return output;
-    }
-    let ended = Ended {
-        ended,
-        gpu: outcome.gpu,
-        result: if ended.is_some() { result } else { Vec::new() },
-    };
-    // Dropped if the plugin has gone meanwhile.
-    output.hand_back(move || drop(after.send(ended)))
+    (output, outcome.gpu, result)
 }

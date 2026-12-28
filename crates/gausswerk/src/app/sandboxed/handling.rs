@@ -9,6 +9,7 @@ use gw_plugin_api::{Plugin as _, PluginKey};
 use gw_plugin_wasm::WasmPlugin;
 
 use super::super::column::Page;
+use super::super::plugin_commands::Shown;
 use super::super::toasts::Notice;
 use super::super::{GausswerkApp, panel_infos};
 #[cfg(not(target_arch = "wasm32"))]
@@ -170,7 +171,7 @@ impl GausswerkApp {
     /// the loader's formats), and its settings from an earlier session are
     /// handed back. None of its panels opens: that's the user's to ask for.
     pub(in crate::app) fn register_late(&mut self, plugin: WasmPlugin) -> PluginKey {
-        let key = self.registry.register(plugin);
+        let key = self.registry.register(Shown(plugin));
         self.registry
             .load_last_plugin_settings(&self.plugins.settings);
         self.loader

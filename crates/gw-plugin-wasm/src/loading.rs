@@ -21,7 +21,7 @@ use crate::bindings::exports::gausswerk::plugin::formats;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
 use crate::bindings::exports::gausswerk::plugin::{
-    about, actions, answering, events, menus, panels, sections, tools,
+    about, actions, answering, commands, events, menus, panels, sections, tools,
 };
 use crate::calls::Calls;
 #[cfg(target_arch = "wasm32")]
@@ -307,6 +307,7 @@ impl PluginHost {
                 id: manifest.id.clone(),
                 formats: formats::GuestIndices::new(&pre).ok(),
                 jobs: jobs::GuestIndices::new(&pre).ok(),
+                commands: commands::GuestIndices::new(&pre).ok(),
                 pre,
                 limits: self.limits,
             }
@@ -339,9 +340,10 @@ impl PluginHost {
                 #[cfg(target_arch = "wasm32")]
                 bytes: Arc::new(self.limited(bytes)?),
                 #[cfg(target_arch = "wasm32")]
-                formats: exports
-                    .iter()
-                    .any(|name| name.starts_with("gausswerk:plugin/formats@")),
+                works: exports.iter().any(|name| {
+                    name.starts_with("gausswerk:plugin/formats@")
+                        || name.starts_with("gausswerk:plugin/commands@")
+                }),
             },
             path: path.to_owned(),
             cached,
@@ -410,8 +412,9 @@ pub(crate) struct Linked {
 pub(crate) struct Linked {
     /// The component, its memories limited.
     bytes: Arc<Vec<u8>>,
-    /// Whether it exports `formats`.
-    formats: bool,
+    /// Whether it exports `formats` or `commands`, which run on its worker
+    /// for them, as jobs do.
+    works: bool,
 }
 
 impl Prepared {
@@ -487,8 +490,12 @@ impl Prepared {
             .linker
             .instantiate(&mut store, &linked.component)
             .await?;
-        // Its formats and jobs get an instance of their own (`side.rs`).
-        if self.template.jobs || formats::Guest::new(&instance).is_ok() {
+        // Its formats, jobs and commands get an instance of their own
+        // (`side.rs`).
+        if self.template.jobs
+            || formats::Guest::new(&instance).is_ok()
+            || commands::Guest::new(&instance).is_ok()
+        {
             let template = &self.template;
             let (name, id) = (template.name.clone(), template.id.clone());
             let (limits, jobs) = (template.limits, template.jobs);
@@ -504,7 +511,7 @@ impl Prepared {
     }
 
     /// Starts the plugin on a worker of its own (`calls/worker.rs`), and
-    /// waits for what it adds. Its formats and jobs get another
+    /// waits for what it adds. Its formats, jobs and commands get another
     /// (`lane.rs`).
     #[cfg(target_arch = "wasm32")]
     pub async fn start_async(mut self) -> crate::engine::Result<WasmPlugin> {
@@ -516,7 +523,7 @@ impl Prepared {
             jobs: self.template.jobs,
         };
         let (calls, began) = Calls::start(seed.clone()).await?;
-        if self.template.jobs || self.linked.formats {
+        if self.template.jobs || self.linked.works {
             self.template.lane = Some(crate::lane::Lane::new(seed));
         }
         Ok(self.assembled(calls, began))
@@ -654,6 +661,7 @@ pub(crate) fn begin(
     let takes_answers = answering.is_some();
     store.data_mut().requests.answering = takes_answers;
     deadline(&mut store, ticks(limits.time));
+    store.data_mut().registry.runs_commands = export!(commands).is_some();
     // What it adds, through the registrar lent to `register`.
     store.data_mut().registry.begin();
     let registering =

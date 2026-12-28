@@ -17,7 +17,7 @@
 // through undo.
 //
 // Exports come in one interface per area (`about`, `menus`, `panels`,
-// `sections`, `actions`, `tools`, `formats`, `jobs`, `events`, `answering`). Only `about` is
+// `sections`, `actions`, `commands`, `tools`, `formats`, `jobs`, `events`, `answering`). Only `about` is
 // required: the host looks for each of the others on its own, and a plugin
 // without one has none of what it adds. What a plugin adds (menu items,
 // panels, tools, formats) it registers in `about.register`.
@@ -444,6 +444,8 @@ interface host {
 // tool's or panel's settings by it: keep each the same in every version,
 // whatever the item's name becomes.
 interface registry {
+    use types.{point, rgb};
+
     resource registrar {
         // A menu item, named `label`, in `menu`: "file", "edit" or "view", or
         // a submenu in one, as a path: the app's, by its name in lower case
@@ -480,6 +482,124 @@ interface registry {
         // layers as"); `id` is passed back to `formats.read-mesh` and
         // `write-mesh`.
         add-mesh-format: func(id: string, name: string, extensions: list<string>, reads: bool, writes: bool) -> result<format, string>;
+        // A command named `name`: something done to the scene with parameters,
+        // which the app draws a panel of and recipes (File -> Run Recipe) run
+        // by the plugin's id and this one ("author.plugin/thin-out"), so
+        // keep `id` in every version. It's passed back to `commands.run`.
+        // For settings the app's panel can't show (a list, a plot), or a
+        // result previewed or worked out on the GPU, make a panel a command
+        // instead (`panel.set-command`). Fails for an id another of the
+        // plugin's commands, panels or menu items has, and in a plugin that
+        // doesn't export `commands`.
+        add-command: func(id: string, name: string) -> result<command, string>;
+    }
+
+    // A command, set up during `about.register`: every function fails after
+    // it. It has a button on the commands rail, among the last role's, that
+    // opens its parameters over the viewport, until `set-role` or `set-menu`
+    // says otherwise.
+    resource command {
+        // What it does, in a sentence with its full stop: its tooltip.
+        set-description: func(description: string) -> result<_, string>;
+        // How it does it, and on what, in full sentences: the tooltip of the
+        // button that runs it. Until set, the description stands in.
+        set-details: func(details: string) -> result<_, string>;
+        // As `menu-item.set-help`.
+        set-help: func(help: string) -> result<_, string>;
+        // As `menu-item.set-keywords`.
+        set-keywords: func(keywords: list<string>) -> result<_, string>;
+        // Its icon, as `tool.set-icon`.
+        set-icon: func(icon: string) -> result<_, string>;
+        // Its place among its role's commands or in its menu, lower first.
+        set-order: func(order: s32) -> result<_, string>;
+        // Its button on the commands rail is in role `role`'s group (see
+        // `tool.set-role`). Fails for a role the app doesn't have.
+        set-role: func(role: string) -> result<_, string>;
+        // It's an item of `menu` ("file", "edit" or "view") rather than on the
+        // rail, in `group` there (see `menu-item.set-group`), and runs with
+        // its parameters' defaults; recipes can give it others. Fails for a
+        // menu the app doesn't have, and a group over 100 characters.
+        set-menu: func(menu: string, group: string) -> result<_, string>;
+        // Keys that run it, for one in a menu: as `menu-item.add-shortcut`.
+        // Fails for one that isn't (call `set-menu` first).
+        add-shortcut: func(keys: string) -> result<_, string>;
+        // Has a button in the selection bar too, as
+        // `menu-item.set-selection-bar`.
+        set-selection-bar: func(label: string, order: s32) -> result<_, string>;
+        // What has to be there for it to run, which the app checks itself: the
+        // command is greyed out without it, saying what's missing, and
+        // a recipe leaves it out. One of:
+        //
+        //   selected-splats    splats are selected
+        //   selected-faces     faces of meshes are selected
+        //   selection          either
+        //   splats             splats are selected, or the active layer is one of splats
+        //   splat-layer        the active layer is one of splats
+        //   mesh-layer         the active layer is one of meshes
+        //
+        // Each call adds one. What only the plugin can tell, `commands.run`
+        // fails for, saying why. Fails for another name.
+        add-need: func(need: string) -> result<_, string>;
+
+        // Its parameters, listed in the order added. `id` (lowercase letters,
+        // digits and `_`) is what recipes and `command-values` name it by, so
+        // keep it in every version; `label` is shown before it, and
+        // `default` is its value until the user or a recipe gives one. Each
+        // fails for an id another of the command's parameters has, and a
+        // default it doesn't take.
+
+        // On or off.
+        add-switch: func(id: string, label: string, default: bool) -> result<param, string>;
+        // A number from `min` to `max`, a slider.
+        add-number: func(id: string, label: string, default: f64, min: f64, max: f64) -> result<param, string>;
+        // A whole number from `min` to `max`: a slider, or over a range too wide
+        // to aim in, a field.
+        add-count: func(id: string, label: string, default: u64, min: u64, max: u64) -> result<param, string>;
+        // One of `options`, each an id (as a parameter's) and the name shown;
+        // `default` is an id.
+        add-choice: func(id: string, label: string, options: list<tuple<string, string>>, default: string) -> result<param, string>;
+        // A color, sRGB-encoded.
+        add-color: func(id: string, label: string, default: rgb) -> result<param, string>;
+        // A point in the scene, or a vector.
+        add-point: func(id: string, label: string, default: point) -> result<param, string>;
+    }
+
+    // A command's parameter, set up during `about.register`: every function
+    // fails after it.
+    resource param {
+        // Its tooltip: what it does, in sentences with their full stops.
+        set-hint: func(hint: string) -> result<_, string>;
+        // A choice's tooltips, an option each in order. Fails for another
+        // kind, and another number of them.
+        set-option-hints: func(hints: list<string>) -> result<_, string>;
+        // Shown after a number or count, with the space before it if it has
+        // one (" m", "%"). Fails for another kind.
+        set-unit: func(unit: string) -> result<_, string>;
+        // A number's or count's slider moves by factors rather than by steps,
+        // for a range over several orders of magnitude. Fails for another
+        // kind, and a range that doesn't start above 0.
+        set-logarithmic: func() -> result<_, string>;
+        // Under Advanced, folded away at first.
+        set-advanced: func() -> result<_, string>;
+        // It has an effect only while the switch `on` is on, or, with
+        // `choice`, while the choice `on` has that one: it's hidden otherwise,
+        // and a recipe that gives it is wrong. Fails if none of the parameters
+        // added before it is such a one.
+        set-when: func(on: string, choice: option<string>) -> result<_, string>;
+    }
+
+    // The values a command runs with, lent to `commands.run`: one for every
+    // parameter, within what it takes, whether or not it has an effect
+    // (`param.set-when`). The functions fail for an id that isn't a parameter
+    // of their kind.
+    resource command-values {
+        switch: func(id: string) -> result<bool, string>;
+        number: func(id: string) -> result<f64, string>;
+        count: func(id: string) -> result<u64, string>;
+        // The id of the option chosen.
+        choice: func(id: string) -> result<string, string>;
+        color: func(id: string) -> result<rgb, string>;
+        point: func(id: string) -> result<point, string>;
     }
 
     resource menu-item {
@@ -1761,7 +1881,7 @@ interface job-control {
     use files.{picked-files, save-target};
     use views.{drawn-views};
 
-    // How far a job has got, lent to `run-job`.
+    // How far a job has got, lent to `run-job` and `commands.run`.
     resource progress {
         // The fraction done, 0 to 1, shown with the job.
         report: func(fraction: f32);
@@ -1811,7 +1931,7 @@ interface job-control {
     // outside a job.
     hand-back: func(bytes: list<u8>) -> result<_, string>;
 
-    // During `run-job`: what the job leaves out or doesn't do as asked,
+    // During `run-job` or `commands.run`: what it leaves out or doesn't do as asked,
     // though it goes on (values that didn't read, say). Shown once it ends,
     // beside its message, in a notice that stays until closed, with
     // `details` (which ones, why) under a button on it. A later call
@@ -1852,7 +1972,7 @@ interface jobs {
 // Edits to the document, asked for during the calls that may edit:
 // `menus.run-menu-item`, `panels.update`, `sections.reset`,
 // `sections.handle-moved`, `actions.run-action`, `events.on-event` (which
-// says after what), `answering.answered`, `jobs.run-job`, and a tool's `input`, `picked`, `gizmo-moved`, `hits`,
+// says after what), `answering.answered`, `jobs.run-job`, `commands.run`, and a tool's `input`, `picked`, `gizmo-moved`, `hits`,
 // `command`, `deactivate` and `set-option`.
 //
 // Each edit is one undoable step named `label`, made once the call returns,
@@ -2831,6 +2951,29 @@ interface actions {
     run-action: func(command: string, doc: borrow<document>) -> result<_, string>;
 }
 
+// The commands a plugin added with `registrar.add-command`.
+interface commands {
+    use host.{document};
+    use registry.{command-values};
+    use job-control.{progress};
+
+    // Does command `command` to the scene with `values`, as a job
+    // (`jobs.run-job`): on a worker thread, in a fresh instance of the plugin
+    // that sees nothing kept from other calls, without a time limit, and
+    // stopped where it is if the user cancels it. Its edits and selections
+    // become one undoable edit named after it, and its last
+    // `app-control.status` is the message shown. `doc` has all there is to
+    // read, the higher SH coefficients and layers' meshes included.
+    //
+    // It works on what's selected or on the active layer
+    // (`document.active-object`: a layer, or the scene), and on nothing else the user sees or does, as
+    // a recipe may run it with no one there: there's no camera, transform
+    // target or view to read, and what the GPU does (`select-by-filter`,
+    // `show-splat-colors`) fails. An error says why it couldn't, as a job's
+    // does, and stops a recipe there.
+    run: func(command: string, values: borrow<command-values>, doc: borrow<document>, progress: borrow<progress>) -> result<_, string>;
+}
+
 // What happened in the app, told to the plugin whether or not its panels
 // are shown or its tools active: for dropping what it keeps about a
 // document once another is opened, say, or for answering each edit with one
@@ -2892,6 +3035,7 @@ world full-plugin {
     export panels;
     export sections;
     export actions;
+    export commands;
     export tools;
     export formats;
     export jobs;

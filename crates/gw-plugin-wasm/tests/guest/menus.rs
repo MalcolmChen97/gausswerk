@@ -1,6 +1,8 @@
 //! Menu items: their edits through undo and the frame hook, and a UI that
 //! doesn't wait for a plugin that runs long.
 
+use gw_plugin_api::{MenuAbout, MenuItem};
+
 use super::*;
 
 #[test]
@@ -321,6 +323,20 @@ fn a_menu_item_can_be_given_another_name() {
     assert_eq!(menu_item(&mut registry, "Named").about().help, help);
 }
 
+/// A menu item of another plugin's, with its name and keys.
+struct Keyed(&'static str, egui::KeyboardShortcut);
+
+impl MenuItem for Keyed {
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            shortcut: Some(self.1),
+            ..MenuAbout::new("keyed", self.0, Menu::Edit)
+        }
+    }
+
+    fn run(&mut self, _ctx: &mut EditorContext<'_>) {}
+}
+
 #[test]
 fn a_menu_item_has_its_keys_group_and_selection_bar_button() {
     use egui::{Key, KeyboardShortcut, Modifiers};
@@ -343,16 +359,16 @@ fn a_menu_item_has_its_keys_group_and_selection_bar_button() {
         (icons::DROP_HALF, "Grey Out", 1000)
     );
 
-    // Loaded after an item with those keys, it goes without.
+    // Loaded after items with those keys, it goes without, as a command does.
     let mut registry = Registry::default();
-    for _ in 0..2 {
-        registry.register(load(limits()).unwrap());
-    }
-    let keys: Vec<_> = (registry.menu_items_mut().iter())
-        .filter(|m| m.about().name == "Show Splat Reach")
-        .map(|m| m.about().shortcut.is_some())
-        .collect();
-    assert_eq!(keys, [true, false]);
+    registry.register_menu_item(Keyed("Other O", keys));
+    let keys = KeyboardShortcut::new(Modifiers::SHIFT, Key::T);
+    registry.register_menu_item(Keyed("Other T", keys));
+    registry.register(load(limits()).unwrap());
+    let about = menu_item(&mut registry, "Show Splat Reach").about();
+    assert_eq!(about.shortcut, None);
+    let thin_out = registry.commands().get("gausswerk.example/thin-out");
+    assert_eq!(thin_out.unwrap().about().shortcuts, [""; 0]);
 }
 
 #[test]
