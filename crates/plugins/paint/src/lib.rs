@@ -294,10 +294,10 @@ impl PaintTool {
 }
 
 impl PaintTool {
-    fn options(&mut self, form: &mut Form) {
-        form.checkbox("Color", &mut self.paint.recolor)
-            .hint("Change the splats' color.");
-        let recolor = self.paint.recolor;
+    /// The options, those of the brush alone after the ones they all have, which
+    /// so stay in their place when another brush is picked. `selected`: whether
+    /// anything is.
+    fn options(&mut self, form: &mut Form, selected: bool) {
         let mode = self.paint.mode;
         let mut brush = (self.effect, mode);
         let brushes = [
@@ -326,60 +326,54 @@ impl PaintTool {
                  elsewhere.",
             ),
         ];
-        form.choice("", &mut brush, brushes)
-            .side_by_side()
-            .enabled(recolor);
+        form.choice("", &mut brush, brushes).side_by_side();
         (self.effect, self.paint.mode) = brush;
-        let effect = self.effect;
-        let paints = effect == Effect::Paint;
-
-        let mut color = self.paint.color.to_array();
-        let no_color = match effect {
-            _ if !recolor => Some("Turn on Color first."),
-            Effect::Paint => None,
-            Effect::Blend => Some("Blend takes the colors around each splat."),
-            Effect::Stamp => Some("Stamp copies the colors at its source."),
-        };
-        let picked = form
-            .color("", &mut color)
-            .hint("Ctrl + click in the view picks up the color there.")
-            .unless(no_color);
-        if picked.changed() {
-            self.paint.color = color.into();
-        }
-        let not_stamp =
-            (effect != Effect::Stamp).then_some("Stamp's: where its strokes copy from.");
-        form.checkbox("Aligned", &mut self.aligned)
-            .hint(
-                "Every stroke copies from as far away as the first one from the source did. \
-                 Off: each stroke starts copying at the source.",
-            )
-            .unless(not_stamp.or((!recolor).then_some("Turn on Color first.")));
         form.separator();
         form.number_within("Strength", &mut self.paint.strength, 0.0..=1.0);
         form.number_within("Radius", &mut self.radius, 2.0..=300.0)
             .hint("In screen points. [ and ] change it.");
         form.number_within("Hardness", &mut self.hardness, 0.0..=1.0)
             .hint("How much of the brush paints at full strength before fading out.");
-        form.separator();
-        let why_not = if !paints {
-            let name = effect.label();
-            Some(format!(
-                "{name} works with the brush: drag over the splats."
-            ))
-        } else if self.paint.strength <= 0.0 {
-            Some("Raise the strength first.".into())
-        } else if !self.paint.is_active() {
-            Some("Turn on Color, or Change opacity (more options), first.".into())
-        } else {
-            None
-        };
+        match self.effect {
+            Effect::Paint => {
+                form.separator();
+                self.paint_options(form, selected);
+            }
+            Effect::Blend => {}
+            Effect::Stamp => {
+                form.separator();
+                form.checkbox("Aligned", &mut self.aligned).hint(
+                    "Every stroke copies from as far away as the first one from the source did. \
+                     Off: each stroke starts copying at the source.",
+                );
+            }
+        }
+        form.more_options(|form| self.further_options(form));
+    }
+
+    /// What Paint and Tint have.
+    fn paint_options(&mut self, form: &mut Form, selected: bool) {
+        let mut color = self.paint.color.to_array();
+        // Greyed out rather than gone: it says that the brush leaves the color, and
+        // the popup that's set in stays where it is.
+        let keeps_color =
+            (!self.paint.recolor).then_some("Turn on Change color (more options) first.");
+        let picked = form
+            .color("", &mut color)
+            .hint("Ctrl + click in the view picks up the color there.")
+            .unless(keeps_color);
+        if picked.changed() {
+            self.paint.color = color.into();
+        }
+        if !selected {
+            return;
+        }
+        let no_strength = (self.paint.strength <= 0.0).then_some("Raise the strength first.");
         let selection = form
             .button("Paint Selection")
             .hint("Paint every selected splat and mesh face at the set strength.")
-            .unless(why_not);
+            .unless(no_strength);
         self.paint_selection |= selection.clicked();
-        form.more_options(|form| self.further_options(form));
     }
 
     fn further_options(&mut self, form: &mut Form) {
@@ -398,11 +392,29 @@ impl PaintTool {
             (!self.paint.set_opacity || !paints).then_some("Turn on Change opacity first.");
         form.slider("Target opacity", &mut self.paint.opacity, 0.0..=1.0)
             .unless(keeps_opacity);
+        // A brush that changes neither would do nothing, and not say so.
+        self.paint.recolor |= !self.paint.set_opacity;
+        let needs_color = if !paints {
+            Some(format!("{} always changes color.", effect.label()))
+        } else if !self.paint.set_opacity {
+            Some("Turn on Change opacity first, to paint that alone.".into())
+        } else {
+            None
+        };
+        // Greyed out, it shows what these brushes do, not what's kept for Paint.
+        let mut recolor = self.paint.recolor || !paints;
+        let color = form
+            .checkbox("Change color", &mut recolor)
+            .hint("Off: paint opacity alone, as with an eraser.")
+            .unless(needs_color);
+        if color.changed() {
+            self.paint.recolor = recolor;
+        }
         form.separator();
         let keeps_flat = match effect {
             Effect::Blend => Some("Blend blends the view-dependent color too."),
             Effect::Stamp => Some("Stamp copies the view-dependent color too."),
-            Effect::Paint => (!self.paint.recolor).then_some("Turn on Color first."),
+            Effect::Paint => (!self.paint.recolor).then_some("Turn on Change color first."),
         };
         let mut flatten = self.paint.flatten > 0.0;
         form.checkbox("Remove view-dependent color", &mut flatten)
@@ -461,8 +473,9 @@ impl Tool for PaintTool {
         vec![ToolKey::new(egui::Key::OpenBracket, "radius").or(egui::Key::CloseBracket)]
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
-        form::show(ui, |form| self.options(form));
+    fn options_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+        let selected = ctx.target().is_selection();
+        form::show(ui, |form| self.options(form, selected));
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
@@ -742,6 +755,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_saved_brush_that_changes_nothing_changes_color() {
+        let mut saved = PaintTool::default();
+        saved.paint.recolor = false;
+        let mut tool = PaintTool::default();
+        tool.load_settings(&saved.save_settings().unwrap());
+        assert!(tool.paint.recolor);
+        saved.paint.set_opacity = true;
+        tool.load_settings(&saved.save_settings().unwrap());
+        assert!(!tool.paint.recolor, "opacity alone is kept");
+    }
+
+    #[test]
     fn settings_survive_a_save_and_bad_values_are_clamped() {
         let mut tool = PaintTool {
             radius: 60.0,
@@ -870,7 +895,7 @@ mod tests {
         let mut tool = PaintTool::default();
         tool.paint.color = picked;
         let mut output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
-            form::show(ui, |form| tool.options(form));
+            form::show(ui, |form| tool.options(form, false));
         });
         // egui panics when textures it handed out are dropped unused.
         output.textures_delta.clear();

@@ -73,7 +73,8 @@ impl Settings {
         tool.hardness = unit(self.hardness, defaults.hardness);
         tool.only_selected = self.only_selected;
         let p = &mut tool.paint;
-        p.recolor = self.recolor;
+        // Neither would leave a brush that does nothing.
+        p.recolor = self.recolor || !self.set_opacity;
         p.color = Vec3::from_array(self.color.map(|c| unit(c, 0.5)));
         p.mode = if self.tint {
             PaintMode::Tint

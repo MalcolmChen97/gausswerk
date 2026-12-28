@@ -52,6 +52,9 @@ only.
 - **Measure, Primitives, Scene and the View menu are sandboxed plugins** built into the app,
   written against the plugin contract as anyone's would be, so the default build includes the
   sandbox. Measure's Fit area, Axis legs and Units sit in the options bar only.
+- **Paint's options bar is shorter**: it shows what the picked brush uses, so the color is Paint's and
+  Tint's, and Aligned is Stamp's; Paint Selection comes with a selection. Color is Change color under
+  More options, beside Change opacity, to turn off for painting opacity alone.
 - **Help → Plugins** has two tabs, Installed and Built-in, a search field, and a card per plugin:
   an On switch, Remove…, its rights and what it adds, and Reload, which starts it again from its
   file, so a rebuild can be tried without a restart. Allowing, updating or removing a plugin takes

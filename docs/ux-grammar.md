@@ -321,8 +321,10 @@ The shell places each contribution by its kind and role; no plugin picks its own
 - **Viewport:** the rest floats over it, each piece in a place of its own:
   - *Top left,* the tools rail.
   - *Top, right of the tools rail,* the options bar: the active tool's options on one line, as
-    icons and short values, as wide as they are. Nothing else lives there; a command with
-    handles has its options in its panel.
+    icons and short values, as wide as they are. Only what applies shows: an option of one of
+    the tool's modes only in that mode, after those the modes share, which so keep their place;
+    a button for the selection only while there's one. What's rarely changed is in the popup at
+    its end. Nothing else lives there; a command with handles has its options in its panel.
   - *Top right,* the view bar: the view toggles used most, all in the View menu too, with the
     view cube under it.
   - *Lower left,* the commands rail, and beside it the open command's panel, bottom-aligned.

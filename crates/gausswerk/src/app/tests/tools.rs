@@ -923,6 +923,7 @@ fn paint_stamp_copies_from_its_source_and_previews_what_it_makes() {
     drag(&mut harness, a, b);
     settle(&mut harness);
     assert_eq!(grid_color(&harness, 0.85, 0.6), gray);
+    scroll_into_view(&mut harness, |h| h.get_by_label("Aligned"));
     harness.get_by_label("Aligned").click();
     harness.step();
     let (a, b) = (at(&harness, 0.75, -0.6), at(&harness, 0.95, -0.6));
@@ -975,6 +976,39 @@ fn paint_previews_what_it_makes_on_relit_splats_with_sh() {
     }
 }
 
+/// Each brush shows its own options, and the ones they share stay in their place.
+#[test]
+fn paint_shows_the_options_of_the_brush_picked() {
+    let mut harness = or_skip!(harness());
+    harness.set_size(egui::vec2(1500.0, 800.0));
+    harness.get_by_label("Paint (P)").click();
+    harness.run_steps(3);
+    let shows = |harness: &Harness<'_, GausswerkApp>, label| {
+        let strength = harness.get_by_label("Strength").rect();
+        let shown = harness.query_by_label(label).is_some();
+        (shown, strength.min.x)
+    };
+    let (aligned, strength) = shows(&harness, "Aligned");
+    assert!(!aligned);
+    assert!(!shows(&harness, "Paint Selection").0, "nothing is selected");
+    for (brush, aligned, whole_selection) in [
+        ("Stamp", true, false),
+        ("Blend", false, false),
+        ("Tint", false, true),
+    ] {
+        harness.get_by_label(brush).click();
+        key(&mut harness, Key::A, Modifiers::COMMAND);
+        harness.run_steps(3);
+        assert_eq!(shows(&harness, "Aligned"), (aligned, strength), "{brush}");
+        let paints = shows(&harness, "Paint Selection");
+        assert_eq!(paints, (whole_selection, strength), "{brush}");
+        shot(
+            &mut harness,
+            &format!("paint_options_{}", brush.to_lowercase()),
+        );
+    }
+}
+
 #[test]
 fn paint_brush_fades_and_escape_takes_a_stroke_back() {
     let mut harness = or_skip!(harness());
@@ -986,12 +1020,7 @@ fn paint_brush_fades_and_escape_takes_a_stroke_back() {
     let b = screen_pos(&harness, glam::Vec3::new(0.6, 0.0, 0.0));
 
     // Opacity alone, toward 0: a soft eraser. The preview fades the stroke.
-    // The options bar's "Color" checkbox (panels have "Color" labels too).
-    let recolor = egui_kittest::kittest::By::new()
-        .role(egui::accesskit::Role::CheckBox)
-        .label("Color");
-    harness.get(recolor).click();
-    // Opacity is in the options bar's popup; the button opens and closes it.
+    // Both are in the options bar's popup; the button opens and closes it.
     // The test window is narrow: the bar has to be scrolled to the button.
     // Scrolling is animated.
     scroll_into_view(&mut harness, |h| h.get_by_label("More options"));
@@ -999,7 +1028,12 @@ fn paint_brush_fades_and_escape_takes_a_stroke_back() {
     // A popup's first frame only sizes it.
     harness.step();
     harness.step();
+    // Color can't be turned off before there's something else to paint.
+    harness.get_by_label("Change color").click();
+    harness.step();
     harness.get_by_label("Change opacity").click();
+    harness.step();
+    harness.get_by_label("Change color").click();
     harness.step();
     harness.get_by_label("More options").click();
     harness.step();
