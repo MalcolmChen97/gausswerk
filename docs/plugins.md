@@ -1249,6 +1249,8 @@ ones, or a layer's.
   `values` (in the SDK, `Plugin::answered`, `read_hits` and `read_values`). Menu items and
   tools ask the same way (Box Select 3D's C counts what's in its box): an answer comes
   whether or not the panel that asked is still shown, or the tool still active.
+  `ask-color` gets the color seen in a circle of the viewport, of any layer, read with
+  `requests.color`: Read Color, in `color_tool.rs`, copies the one clicked.
 - **Commands** (Opacity Filter): a panel made a command (`panel.set-command`, with its role
   on the commands rail) opens over the viewport, as the built-in ones do, and the
   `commands` export says its main action: `action` sets the button's label on the

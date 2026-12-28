@@ -401,9 +401,9 @@ pub trait Plugin {
     // `answering`.
 
     /// The app answered request `id`: GPU work the plugin asked for with
-    /// [`requests::ask_hits`] or [`requests::ask_values`], read with
-    /// [`read_hits`] or [`read_values`], or the end of a job asked for
-    /// with [`job_control::Job::ask_ended`], read with
+    /// [`requests::ask_hits`], [`requests::ask_values`] or
+    /// [`requests::ask_color`], read with [`read_hits`], [`read_values`] or
+    /// [`requests::color`], or the end of a job asked for with [`job_control::Job::ask_ended`], read with
     /// [`requests::job_ended`] and [`read_job_result`] (only here).
     fn answered(id: u64, doc: &Document) -> Result<(), String> {
         let _ = doc;

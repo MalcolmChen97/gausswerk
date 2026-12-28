@@ -232,7 +232,7 @@ What's new:
   app. What answers an edit joins its undo step, and no plugin is told of it.
 - **What they can ask the app for**: files, folders and places to save (a right of its own,
   `dialogs`), pictures and depths of the splats from cameras of their own (`requests.ask-views`), the
-  surface around a pick, a sample of the selection, the camera, and the view's and tools' settings
+  color seen at a point (`requests.ask-color`), the surface around a pick, a sample of the selection, the camera, and the view's and tools' settings
   by name.
 - **Formats** can be found by content, read files beside their own, and say what they left out.
   Textures' offset, scale and turn reach those that read and write meshes.

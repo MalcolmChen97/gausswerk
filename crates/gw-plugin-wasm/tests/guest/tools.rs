@@ -174,7 +174,7 @@ impl ToolApp {
 
     /// Hands the plugin's frame hook the answer to its request `id`, as
     /// the app does.
-    fn answer_hook(&mut self, id: RequestId, answer: Answer) {
+    pub(super) fn answer_hook(&mut self, id: RequestId, answer: Answer) {
         let hook = &mut self.registry.frame_hooks_mut()[0];
         with_context(&self.doc, &mut self.actions, |mut ctx| {
             ctx.set_asker(Some(Asker::Hook(0)));

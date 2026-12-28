@@ -58,6 +58,7 @@ mod meshes;
 mod panels;
 mod previews;
 mod ranges;
+mod seen_color;
 mod tools;
 mod views;
 

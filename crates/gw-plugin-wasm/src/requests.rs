@@ -21,6 +21,7 @@
 //! GPU work is, but only in the calls the user makes ([`by_the_user`]), once
 //! in each: a plugin that could ask in `answered` could show another whenever
 //! one is cancelled, and a browser shows one only shortly after a click.
+use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::{ShaderFilter, ShaderValues};
 use gw_plugin_api::{FileTarget, JobOutcome, PickedFiles, Request, Values};
 
@@ -91,6 +92,8 @@ pub(crate) enum Answered {
     /// The splats kept, in order.
     Hits(Vec<u32>),
     Values(Values),
+    /// The color seen; `None` if nothing is.
+    Color(Option<Vec3>),
     /// How a job ended, and what it handed back.
     Job(JobOutcome, Vec<u8>),
     /// How the job that drew the views ended, and the views if it's done.
@@ -109,6 +112,9 @@ impl Answered {
     pub(crate) fn of(answer: gw_plugin_api::Answer) -> Option<Self> {
         if let Some(values) = answer.clone().into_values() {
             return Some(Self::Values(values));
+        }
+        if let Some(color) = answer.color() {
+            return Some(Self::Color(color));
         }
         if let Some(picked) = answer.clone().into_picked() {
             return Some(Self::Picked(picked));
@@ -203,6 +209,23 @@ impl Host for State {
         Ok(self
             .requests
             .push(Ask::App(Request::Values(ShaderValues { source, params }))))
+    }
+
+    fn ask_color(&mut self, at: (f32, f32), radius: f32, lit: bool) -> HostResult<u64> {
+        let at = [at.0, at.1];
+        if !(at.iter().all(|v| v.is_finite()) && radius.is_finite() && radius >= 0.0) {
+            return Ok(Err(format!("no circle of radius {radius} around {at:?}")));
+        }
+        let request = Request::Color { at, radius, lit };
+        Ok(self.requests.push(Ask::App(request)))
+    }
+
+    fn color(&mut self, id: u64) -> HostResult<Option<(f32, f32, f32)>> {
+        Ok(match self.requests.answer(id) {
+            Ok(Answered::Color(color)) => Ok(color.map(Into::into)),
+            Ok(other) => Err(other.not_for(id, "a color")),
+            Err(e) => Err(e),
+        })
     }
 
     fn hits(&mut self, id: u64, start: u32, count: u32) -> HostResult<Vec<u32>> {
@@ -399,6 +422,7 @@ impl Answered {
         let is = match self {
             Self::Hits(_) => "hits",
             Self::Values(_) => "values",
+            Self::Color(_) => "a color",
             Self::Job(..) => "a job's end",
             Self::Views(..) => "views",
             Self::Picked(_) => "files to read",

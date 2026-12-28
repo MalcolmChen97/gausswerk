@@ -2582,7 +2582,7 @@ interface tool-control {
 // time, it fails. A request is answered whether or not the panel that asked
 // is still shown, or the tool that asked still active.
 interface requests {
-    use types.{shader};
+    use types.{shader, pixel, rgb};
     use files.{picked-files, save-target};
     use views.{view-request, drawn-views};
 
@@ -2609,6 +2609,15 @@ interface requests {
     // in `shader`.
     // Returns the request's id.
     ask-values: func(shader: borrow<shader>) -> result<u64, string>;
+    // Asks for the color seen in the circle of `radius` pixels around `at`,
+    // averaged: of splats and meshes in any layer, textures and locked ones
+    // included, without the background, the grid, tints and what plugins
+    // draw. With `lit` it's the color on screen, with the scene's lights,
+    // shadows, exposure and tone mapping; else the surfaces' own. The scene is
+    // drawn again for each, so ask at a click rather than at every move of
+    // the pointer. Returns the request's id. Fails for a radius below 0 and
+    // numbers that aren't finite, and as `ask-hits` does.
+    ask-color: func(at: pixel, radius: f32, lit: bool) -> result<u64, string>;
     // During `answered` for request `id`, from `ask-hits`: the splats
     // kept, in order, from the `start`th, at most `count` of them (fewer
     // once the end is reached). Fails for another request's id, and
@@ -2620,6 +2629,9 @@ interface requests {
     // splats that are hidden, locked or deleted. Fails with the shader's
     // error if it didn't compile, and as `hits` does.
     values: func(id: u64, start: u32, count: u32) -> result<list<f32>, string>;
+    // During `answered` for request `id`, from `ask-color`: the color, or none
+    // if nothing is seen there. Fails as `hits` does.
+    color: func(id: u64) -> result<option<rgb>, string>;
     // During `answered` for request `id`, from `job-control.job.ask-ended`:
     // how the job ended. Fails as `hits` does.
     job-ended: func(id: u64) -> result<job-end, string>;

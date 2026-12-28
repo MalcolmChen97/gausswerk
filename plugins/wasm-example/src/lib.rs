@@ -24,6 +24,7 @@
 //! | `mesh_layers.rs` | Add Pyramid, Hide Small Parts, Spread Parts | a layer of meshes built in the plugin (`new-layer`, `mesh-builder`, `add-mesh-layer`); a layer's meshes read (`layer.meshes`), also in a job, and its nodes hidden and moved |
 //! | `faces.rs` | Select Upward Faces, Paint Selected Faces | faces of a mesh by their numbers (`face-set`): their states read, selected and painted in a job |
 //! | `face_tool.rs` | Pick Face | the face of a mesh picked (`surface-pick.face`) and marked (`show-face-tint`) |
+//! | `color_tool.rs` | Read Color | the color seen at a click, of any layer (`ask-color`), put on the clipboard |
 //! | `points.rs` | point lists (.xyz) | a splat format read as a stream, with the lists it includes fetched from its folder, anti-aliasing |
 //! | `point_files.rs` | Add Point Files…, Add Folder of Points…, Save Selection as Points… | file dialogs (`ask-files`, `ask-folder`, `ask-save`), whose answer is given to a job (`job.give`, `given`); a folder read with those under it (`picked-files`), a file saved (`save-target`) |
 //! | `seen_points.rs` | Add Points Seen from Here | views of the splats the app draws from the plugin's own camera, in depth and in color (`view-request`, `ask-views`), given to a job (`job.give-views`) |
@@ -49,6 +50,7 @@ use gausswerk_plugin::tool_control::{GizmoDrag, StrokeHits, SurfacePick};
 mod box_select;
 mod brightness;
 mod clipboard;
+mod color_tool;
 mod crop_box;
 mod edits;
 mod face_tool;
@@ -355,6 +357,7 @@ impl Plugin for Example {
         (isolated::answered(id))
             .or_else(|| range::answered(id, doc))
             .or_else(|| box_select::answered(id))
+            .or_else(|| color_tool::answered(id))
             .or_else(|| point_files::answered(id))
             .or_else(|| seen_points::answered(id))
             .or_else(|| misbehave::answered(id))

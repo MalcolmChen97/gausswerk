@@ -17,8 +17,8 @@
 //! Escape drops them, and Enter or its Apply button keeps the path in the
 //! scene (`add-measurement`), as does picking another tool
 //! (`deactivate`). Box Select 3D is in `box_select.rs`, Crop to Box in
-//! `crop_box.rs`, Set Floor in `floor.rs` and Pick Face in `face_tool.rs`; their calls are passed on from
-//! here.
+//! `crop_box.rs`, Set Floor in `floor.rs`, Pick Face in `face_tool.rs` and Read Color in
+//! `color_tool.rs`; their calls are passed on from here.
 
 use std::sync::Mutex;
 
@@ -32,7 +32,7 @@ use crate::gausswerk::plugin::tool_control::{
     GizmoDrag, GizmoTransform, ScreenShape, StrokeHits, SurfaceFit, SurfacePick, hide_gizmo,
     pick_surface, redraw, show_gizmo, stroke,
 };
-use crate::{box_select, crop_box, face_tool, faces, floor, thousands};
+use crate::{box_select, color_tool, crop_box, face_tool, faces, floor, thousands};
 
 /// The Tape Measure's.
 const YELLOW: Rgba = (1.0, 0.8, 0.1, 1.0);
@@ -181,6 +181,7 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     crop_box::register(app)?;
     floor::register(app)?;
     face_tool::register(app)?;
+    color_tool::register(app)?;
     if cfg!(feature = "misbehave") {
         register_mark_test(app)?;
     }
@@ -196,6 +197,7 @@ pub(crate) fn input(tool: String, input: &InputEvent, doc: &Document) -> Result<
         crop_box::ID => crop_box::input(input),
         floor::ID => floor::input(input),
         face_tool::ID => face_tool::input(input),
+        color_tool::ID => color_tool::input(input),
         "marks" => mark_test(input),
         _ => Err(format!("no tool {tool}")),
     }
