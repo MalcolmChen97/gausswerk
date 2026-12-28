@@ -1,6 +1,6 @@
 //! `docs/features.md`, the list of features for users, made from what the
 //! built-in plugins say of themselves (each `about()`'s `help`, or its
-//! `description`), so it can't fall behind them. `scripts/sync.sh` writes
+//! `description`), so it can't fall behind them. `cargo xtask sync` writes
 //! it, and so does the test here that finds it stale. Also the ids
 //! of the built-in tools, panels and menu items, which stay, and the app's
 //! Cargo.toml's lines for the built-in plugins, made from their folders.
@@ -192,7 +192,7 @@ fn formats(out: &mut String, registry: &Registry) {
 fn page(registry: &mut Registry) -> String {
     let features = features(registry);
     let mut out = String::from(
-        "<!-- Made by scripts/sync.sh from what the plugins say of themselves (the `help` or
+        "<!-- Made by `cargo xtask sync` from what the plugins say of themselves (the `help` or
 `description` of their `about()`): change it there. -->
 
 # Features
@@ -237,7 +237,7 @@ or open Help → Controls for every shortcut.
 
 /// Checks that `file` (from the repository's root) holds `made`, line endings
 /// aside, and writes it if not. It fails then, so a stale file doesn't get past
-/// CI, but only once: running the tests again passes. `scripts/sync.sh` runs the
+/// CI, but only once: running the tests again passes. `cargo xtask sync` runs the
 /// tests here with `GW_SYNC=1`, which writes without failing.
 pub(super) fn keep(file: &str, made: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -251,7 +251,7 @@ pub(super) fn keep(file: &str, made: &str) {
     assert!(
         std::env::var_os("GW_SYNC").is_some(),
         "{file} was out of date and has been remade: commit it with your change (on CI: run \
-         scripts/sync.sh and commit what it changes)"
+         `cargo xtask sync` and commit what it changes)"
     );
 }
 
@@ -264,7 +264,7 @@ fn features_md_is_made_from_the_plugins() {
 /// The built-in tools', panels' and menu items' ids stay: settings and recent
 /// commands are saved under them, and plugins name them (the sandboxed plugins' SDK
 /// makes its `names::tool` from the file). `built_in_ids.txt` keeps them;
-/// `scripts/sync.sh` adds new ones to it but takes none out, so an id changed by
+/// `cargo xtask sync` adds new ones to it but takes none out, so an id changed by
 /// mistake fails here rather than being written over.
 #[test]
 fn built_in_ids_stay() {
@@ -353,7 +353,7 @@ fn every_built_in_plugin_is_a_feature() {
         let component = root.join(format!("crates/gausswerk/plugins/{name}.wasm"));
         assert!(
             component.exists(),
-            "plugins/{name} isn't built into the app yet: run scripts/sync.sh"
+            "plugins/{name} isn't built into the app yet: run `cargo xtask sync`"
         );
     }
 

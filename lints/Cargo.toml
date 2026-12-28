@@ -10,7 +10,7 @@ description = "Gausswerk's own lint rules, run by dylint"
 crate-type = ["cdylib"]
 
 [dependencies]
-# Clippy as it was when synced with the nightly scripts/nightly.sh pins, whose compiler it's
+# Clippy as it was when synced with the nightly `xtask/src/nightly.rs` pins, whose compiler it's
 # written for: the merge that follows the commit moving clippy's rust-toolchain.toml to that
 # date. Bump the two together.
 clippy_utils = { git = "https://github.com/rust-lang/rust-clippy", rev = "57957ea010d3daeff2b66731048131e012b6ef60" }

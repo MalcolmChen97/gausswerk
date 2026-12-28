@@ -16,7 +16,7 @@
       "PowerShell(cargo fmt:*)",
       "PowerShell(cargo tree:*)",
       "PowerShell(trunk build:*)",
-      "Bash(scripts/check.sh:*)"
+      "Bash(cargo xtask check:*)"
     ]
   }
 }

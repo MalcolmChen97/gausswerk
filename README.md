@@ -94,11 +94,11 @@ cargo run                                   # the app
 cargo run -p gw-cli --release -- --help     # gwcli
 ```
 
-Web (requires [trunk](https://trunkrs.dev); on Windows, run it in Git Bash). The script installs
-the nightly toolchain it needs the first time:
+Web (requires [trunk](https://trunkrs.dev)). The command installs the nightly toolchain it
+needs the first time:
 
 ```sh
-crates/gausswerk/web.sh serve --open
+cargo xtask web serve --open
 ```
 
 ## How it's built
@@ -143,4 +143,4 @@ any contribution you submit for inclusion is licensed under the same terms.
 
 Dependencies must stay MIT-compatible: `cargo deny check licenses` enforces the allowlist in
 [deny.toml](deny.toml). The dependencies' notices are shown in the app (Help → Licenses);
-`scripts/sync.sh` remakes them when dependencies change.
+`cargo xtask sync` remakes them when dependencies change.

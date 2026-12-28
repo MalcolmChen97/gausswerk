@@ -40,7 +40,7 @@ pub(super) struct BuiltIn {
 }
 
 /// The sandboxed plugins built into the app whose features are on, each
-/// built from `plugins/<name>` by `scripts/sync.sh` (which the test
+/// built from `plugins/<name>` by `cargo xtask sync` (which the test
 /// `built_in_plugins_are_built_from_their_sources` checks was run since its
 /// files changed).
 #[cfg(feature = "wasm-plugins")]
@@ -276,7 +276,7 @@ mod tests {
 
     /// No component the repo keeps names the home folder of whoever built it:
     /// panic messages hold their source files' full paths, unless the build
-    /// maps them (`remap` in `scripts/sync.sh`). Only the builder's own run
+    /// maps them (`remap` in `xtask/src/sync.rs`). Only the builder's own run
     /// can tell, as only there is it the home folder. Skipped without git.
     #[test]
     fn kept_components_leave_out_the_builders_home() {
@@ -304,14 +304,14 @@ mod tests {
             assert!(
                 !bytes.windows(home.len()).any(|part| part == home),
                 "{file} names your home folder: build it with the flags of `remap` in \
-                 scripts/sync.sh (Go: GOFLAGS=-trimpath)"
+                 xtask/src/sync.rs (Go: GOFLAGS=-trimpath)"
             );
         }
     }
 
     /// Each sandboxed plugin built into the app (a `plugins/<name>` whose
     /// Cargo.toml says `built-in = true`) was built from its files as they
-    /// are: the list `scripts/sync.sh` wrote beside the component holds
+    /// are: the list `cargo xtask sync` wrote beside the component holds
     /// their git blob hashes (the component's own bytes differ from one
     /// rustc to the next). Skipped without git.
     #[test]
@@ -365,7 +365,7 @@ mod tests {
             assert_eq!(
                 listed.lines().collect::<Vec<_>>(),
                 now,
-                "{name}'s files changed since it was built: run scripts/sync.sh"
+                "{name}'s files changed since it was built: run `cargo xtask sync`"
             );
             checked += 1;
         }

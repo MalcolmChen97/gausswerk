@@ -1,4 +1,4 @@
-<!-- Made by scripts/sync.sh from what the plugins say of themselves (the `help` or
+<!-- Made by `cargo xtask sync` from what the plugins say of themselves (the `help` or
 `description` of their `about()`): change it there. -->
 
 # Features

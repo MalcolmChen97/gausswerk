@@ -28,7 +28,7 @@ struct Guest {
     /// Its build. Rebuilt only when the example changes or starts using a newer
     /// contract (a plugin built for 0.3.0 loads in every later 0.3), and, while
     /// its contract is unreleased, when these tests fail with it or a release is
-    /// prepared: `scripts/sync.sh` does.
+    /// prepared: `cargo xtask sync` does.
     fixture: &'static str,
     id: &'static str,
     name: &'static str,

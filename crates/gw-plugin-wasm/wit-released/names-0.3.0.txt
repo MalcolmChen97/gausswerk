@@ -4,7 +4,7 @@
 # followed by one, in kebab case, for bindings' constants (the Rust SDK's
 # `names` module).
 #
-# Made from the host's tables by scripts/sync.sh (gw-plugin-wasm's
+# Made from the host's tables by `cargo xtask sync` (gw-plugin-wasm's
 # src/names.rs says where each set comes from): change those, not this.
 #
 # Within a minor version a set only grows: a name stays once released

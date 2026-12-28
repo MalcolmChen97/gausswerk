@@ -1,22 +1,6 @@
-#!/usr/bin/env bash
-# Stops a commit whose code isn't formatted, as CI would; builds the sandboxed plugins
-# built into the app whose files it changes, and adds them to it (scripts/sync.sh); and
-# lists comment lines it adds that may tell history (a warning only:
-# scripts/history-words.sh). Enabled per clone with
+#!/bin/sh
+# Checks the commit's formatting, builds the built-in sandboxed plugins it changes and warns
+# of comments that tell history: xtask/src/hooks.rs. git runs this in a shell it brings, on
+# Windows too. Enabled per clone with
 #   git config core.hooksPath .githooks
-# Clippy and the tests are left to scripts/check.sh: too slow for every commit.
-set -euo pipefail
-
-if ! "$(git rev-parse --show-toplevel)/scripts/fmt.sh" --check >/dev/null 2>&1; then
-  echo "pre-commit: the code isn't formatted. Run \`scripts/fmt.sh\`, add it, commit again." >&2
-  exit 1
-fi
-
-"$(git rev-parse --show-toplevel)/scripts/sync.sh" built-in --staged
-
-found=$("$(git rev-parse --show-toplevel)/scripts/history-words.sh" --cached)
-if [ -n "$found" ]; then
-  echo "pre-commit: these added lines may tell history; say how the code is instead" >&2
-  echo "(.claude/skills/code-comments), unless they're about the program's own state:" >&2
-  echo "$found" >&2
-fi
+exec cargo xtask hook pre-commit

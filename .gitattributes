@@ -1,0 +1,3 @@
+# LF everywhere, whatever git is set to on Windows: some tests compare files with what's made
+# for them, and the commit hooks are shell scripts.
+* text=auto eol=lf

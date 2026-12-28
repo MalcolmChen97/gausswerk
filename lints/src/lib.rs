@@ -1,4 +1,4 @@
-//! Gausswerk's own lint rules, which `scripts/lints.sh` runs with dylint, as clippy runs
+//! Gausswerk's own lint rules, which `cargo xtask lints` runs with dylint, as clippy runs
 //! its own. A module each: the doc of its lint says what the rule asks, why, and what to
 //! do instead. Code that has to break a rule says why where it does, in an
 //! `#[expect(the_lint, reason = "..")]`, which warns once it's not needed.

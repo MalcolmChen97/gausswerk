@@ -16,7 +16,7 @@ introducing them.
   panels (a column beside the viewport, no docking).
 - Crates: `glam` + `bytemuck` (math/GPU data), `gltf` + `tobj` (mesh import), `image` (png/jpeg
   textures, hdr/exr environment maps), `rfd` (file dialogs, works on web).
-- Web build via **trunk** (`crates/gausswerk/web.sh` runs it on `index.html`, canvas id
+- Web build via **trunk** (`cargo xtask web` runs it on `index.html`, canvas id
   `gausswerk_canvas`), with threads: Web Workers that share the wasm memory.
 - Bevy and Tauri were considered and rejected: Bevy because of API churn and its complex
   custom-render APIs; Tauri because it would mean two UI stacks.
@@ -49,12 +49,13 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `gw-plugin-crop`), on `gw-plugin-api` and `gw-plugin-kit` only (plus gw-io or `ops/*` crates). |
 | `ops/*` | Headless algorithms that more than their plugin runs, a crate each on `gw-core` alone: `gw-op-meshing` (splats to mesh), `gw-op-decimate` (Decimate, Splats from Mesh), `gw-op-collision` (the app's walk mode). |
 | `gw-plugin-example` | A small plugin written only against `gw-plugin-api` and `gw-plugin-kit`, which the app runs with in `cargo run -p gausswerk --example with_plugin`. |
-| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (WIT; wasmtime on the desktop, wcmp on the web), feature `wasm-plugins`. Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/starter` (the least, to copy), `plugins/wasm-example` (on the SDK, everything), `plugins/wasm-tests` (what only the host's tests need: crashes, refusals), `plugins/wasm-minimal` (raw wit-bindgen), `plugins/wasm-go` (Go, componentize-go) and `plugins/wasm-js` (TypeScript, componentize-qjs; both tested from their builds in `tests/fixtures/`), all outside the workspace. Built-in sandboxed plugins (`plugins/measure`, feature `gw-plugin-measure`; `plugins/primitives`; `plugins/scene`; `plugins/view-menu`) are embedded from `crates/gausswerk/plugins/`, where `scripts/sync.sh` builds them (with the list of sources a test checks) when their Cargo.toml says `built-in = true`. |
+| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (WIT; wasmtime on the desktop, wcmp on the web), feature `wasm-plugins`. Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/starter` (the least, to copy), `plugins/wasm-example` (on the SDK, everything), `plugins/wasm-tests` (what only the host's tests need: crashes, refusals), `plugins/wasm-minimal` (raw wit-bindgen), `plugins/wasm-go` (Go, componentize-go) and `plugins/wasm-js` (TypeScript, componentize-qjs; both tested from their builds in `tests/fixtures/`), all outside the workspace. Built-in sandboxed plugins (`plugins/measure`, feature `gw-plugin-measure`; `plugins/primitives`; `plugins/scene`; `plugins/view-menu`) are embedded from `crates/gausswerk/plugins/`, where `cargo xtask sync` builds them (with the list of sources a test checks) when their Cargo.toml says `built-in = true`. |
 | `gw-session` | The editing session: the open document, its undo history, whether it's saved, what happened to it, and the rules for what's selected and active and the context plugins get. **No window or GPU deps** (gw-core and the plugin API alone); the app holds one `Session` and draws around it, and plugins' tests run their code on one (`Session::run`). |
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell, a library whose `Gausswerk` builder runs it with more plugins (native and wasm entries in `lib.rs`), and its program (`main.rs`). |
 | `gw-cli` | `gwcli`, the headless command line (info, convert, SH, transforms, commands and recipes, batches) on `gw-core`, `gw-io` and the headless plugins (the file formats, the Edit menu, Decimate, Select by Attributes). Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/`, `crates/ops/` and `crates/gpu/` are picked up by a glob). |
-| `lints` | Gausswerk's own lint rules, a module each, which dylint runs (`scripts/lints.sh`). A workspace of its own, on the pinned nightly and the compiler's crates. |
+| `xtask` | The development commands, `cargo xtask <command>`: a module each, on the standard library alone; not shell scripts, which PowerShell doesn't run. A workspace of its own, so that a hook or an editor doesn't wait for a build that's running. |
+| `lints` | Gausswerk's own lint rules, a module each, which dylint runs (`cargo xtask lints`). A workspace of its own, on the pinned nightly and the compiler's crates. |
 
 ## Architecture rules
 
@@ -95,10 +96,10 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 - Nothing made from other files is kept by hand. A list the code implies is worked out
   from it (a glob, a build script) rather than written beside it. A file a tool makes and
   the repo keeps (the contract's names, the built-in sandboxed plugins, the list of
-  features, the license notices) is remade by `scripts/sync.sh`, and the check that finds it
+  features, the license notices) is remade by `cargo xtask sync`, and the check that finds it
   stale remakes it and fails once (`feature_list.rs`'s `keep`), or says to run the script
   where a test can't. Kept by hand is only what takes judgment: CHANGELOG.md, the WIT snapshot taken at a
-  release. A change that would add a step to remember adds it to `sync.sh` or a build
+  release. A change that would add a step to remember adds it to `cargo xtask sync` or a build
   script instead.
 - Built-in plugins write their panels and options as data (`gw_plugin_kit::form`), not with egui,
   which is for the viewport (drawing over it, handles, keys). A widget they need and `form` lacks is
@@ -115,7 +116,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   `..` from that; an enum the app hands plugins that may grow is `#[non_exhaustive]`,
   with what plugins need per kind as methods in the API crate (where matches stay
   exhaustive); enums plugins hand the app stay unmarked, so the app's matches stay
-  exhaustive. `scripts/semver.sh` (in CI and `check.sh`) compares the API, the kit and
+  exhaustive. `cargo xtask semver` (in CI and `cargo xtask check`) compares the API, the kit and
   what the API re-exports (gw-core, gw-maths, egui's version, ...) with the last release: an
   item of gw-core that only gw-core uses is `pub(crate)`, and a change that breaks plugins needs a `**Breaking: ...**` line
   under CHANGELOG.md's Unreleased, Plugin API, saying what to change.
@@ -136,7 +137,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   `plugins/wasm-tests`, the tests' own plugin, for what no plugin author would want to see),
   with a test of what the host makes of it: `tests/guest/contract.rs` fails for a function no
   tested plugin calls. The names the sets named by strings take
-  (menus, roles, icons, keys, ...) are listed in `wit/names.txt`, which `scripts/sync.sh`
+  (menus, roles, icons, keys, ...) are listed in `wit/names.txt`, which `cargo xtask sync`
   makes from the host's tables (`src/names.rs`), and which only grows within the minor
   version and bumps the patch version as the WIT file does.
 - Web constraints: chunk large GPU buffers to fit per-device buffer size limits; wasm32 memory
@@ -148,7 +149,7 @@ MIT (`LICENSE`, `license = "MIT"` in the workspace manifest). New dependencies m
 permissive: `cargo deny check licenses` enforces the allowlist in `deny.toml` (keep
 `about.toml`'s `accepted` in step). Their notices are embedded in the app (Help → Licenses,
 `app/licenses.rs`, `include_str!` of `crates/gausswerk/THIRD_PARTY_LICENSES.txt`):
-`scripts/sync.sh` remakes that file (with cargo-about), and `check.sh` and CI fail while it's stale. The one exception is wcmp (MPL-2.0, a file-level
+`cargo xtask sync` remakes that file (with cargo-about), and `cargo xtask check` and CI fail while it's stale. The one exception is wcmp (MPL-2.0, a file-level
 copyleft, for the web's sandboxed plugins: per-crate exceptions in `deny.toml`). No GPL/LGPL/AGPL crates, and never copy code from the
 original Inria 3DGS repos (graphdeco-inria/gaussian-splatting, diff-gaussian-rasterization)
 or their forks (e.g. Mip-Splatting): their license is non-commercial research only. Using
@@ -165,30 +166,30 @@ its copyright notice in a comment.
 ## Commands
 
 ```sh
-scripts/check.sh                  # all of CI's checks (Git Bash), some minutes; run before pushing, not for each commit
-scripts/check.sh quick            # for each commit, with the tests of the crates it touches: formatting, clippy and Gausswerk's own lints on the workspace only (for gw-plugin-wasm, also run its clippy with --all-targets --features wcmp); --no-gpu skips the GPU tests
-scripts/health.sh                 # the health check's measurements (docs/notes/health-check.md)
+cargo xtask check                 # all of CI's checks, some minutes; run before pushing, not for each commit
+cargo xtask check quick           # for each commit, with the tests of the crates it touches: formatting, clippy and Gausswerk's own lints on the workspace only (for gw-plugin-wasm, also run its clippy with --all-targets --features wcmp); --no-gpu skips the GPU tests
+cargo xtask health                # the health check's measurements (docs/notes/health-check.md)
 git config core.hooksPath .githooks   # once per clone: formatting, and CHANGELOG.md for plugin/API commits ("Changelog: none (why)" if none)
 cargo run                         # native app
 cargo run -p gw-cli -- --help     # command line (gwcli)
 cargo build -j 4                  # limit parallel jobs if Windows runs out of virtual memory (os error 1455)
 cargo clippy --workspace          # its thresholds are in clippy.toml
 cargo test --workspace            # plain `cargo test` leaves out gw-cli
-scripts/lints.sh                  # Gausswerk's own lints (`lints/`), with dylint; --web lints the web build, --test runs their tests
-scripts/fmt.sh                    # cargo fmt, plus imports grouped and merged (a pinned nightly rustfmt)
+cargo xtask lints                 # Gausswerk's own lints (`lints/`), with dylint; --web lints the web build, --test runs their tests
+cargo xtask fmt                   # cargo fmt, plus imports grouped and merged (a pinned nightly rustfmt)
 cargo deny check                  # dependency licenses, advisories, sources
-scripts/sync.sh                   # remakes the generated files: the contract's names, its copies and test guests while it's unreleased, built-in sandboxed plugins (the pre-commit hook does too), the built-in items' ids (adds new ones only), docs/features.md, license notices
-crates/gausswerk/web.sh serve --open   # web app (on the nightly scripts/nightly.sh pins; Git Bash)
-crates/gausswerk/web.sh serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
-crates/gausswerk/web.sh cargo clippy -p gausswerk   # cargo for the web
+cargo xtask sync                  # remakes the generated files: the contract's names, its copies and test guests while it's unreleased, built-in sandboxed plugins (the pre-commit hook does too), the built-in items' ids (adds new ones only), docs/features.md, license notices
+cargo xtask web serve --open           # web app (on the nightly xtask/src/nightly.rs pins)
+cargo xtask web serve --features automation           # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
+cargo xtask web cargo clippy -p gausswerk           # cargo for the web
 git push origin main, then git tag vX.Y.Z && git push origin vX.Y.Z    # release (X.Y.Z = Cargo.toml's new version), after bumping it and writing CHANGELOG.md's section; tag only once CI passed on that commit, as release.yml doesn't wait for it: release.yml checks the tag, builds the Windows, macOS, Linux and web packages and attaches them to the release
 ```
 
 ## Environment
 
 Windows 11, VS Code. Rust stable (rustup), MSVC from VS 2022 Community, the
-`wasm32-wasip2` target installed, the nightly `scripts/nightly.sh` pins (installed on first
-use, by `fmt.sh`, `web.sh` and `lints.sh`), cargo-dylint and dylint-link, trunk 0.21.14 installed as a prebuilt binary in `~/.cargo/bin`. Heavy
+`wasm32-wasip2` target installed, the nightly `xtask/src/nightly.rs` pins (installed on first
+use, by the xtask commands `fmt`, `web` and `lints`), cargo-dylint and dylint-link, trunk 0.21.14 installed as a prebuilt binary in `~/.cargo/bin`. Heavy
 parallel builds can run out of virtual memory ("paging file too small"); use fewer `-j` jobs.
 
 ## Testing
@@ -201,7 +202,7 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
   creation behind a mutex. New GPU tests must use those helpers and never create a device.
 - CI (`.github/workflows/ci.yml`) runs fmt, `cargo deny`, clippy (`-D warnings`), Gausswerk's own lints, the docs'
   links, the web build and the tests on Linux, without a GPU: GPU tests skip there, so run them locally.
-  `scripts/check.sh` runs the same steps: a step added to one goes in the other.
+  `cargo xtask check` runs the same steps: a step added to one goes in the other.
   The repo pays for its minutes, so the author pushes sparingly: don't push unless asked.
 - End-to-end UI tests live in `gausswerk/src/app/tests/` (`egui_kittest`, real app + wgpu), a
   module per area; helpers more than one area uses are in `app/tests.rs`.
@@ -249,7 +250,7 @@ are the `code-comments` skill's (`.claude/skills/code-comments/SKILL.md`).
 | Doc | Covers |
 |---|---|
 | `docs/architecture.md` | The crates and how they fit together, on a page, for newcomers: its crate diagram and the README's are checked against the manifests (`app/conventions/diagrams.rs`) |
-| `docs/features.md` | What each tool, command and panel is for, for users: made by `scripts/sync.sh` from the plugins' `about()` (`help`, or `description`), so change it there |
+| `docs/features.md` | What each tool, command and panel is for, for users: made by `cargo xtask sync` from the plugins' `about()` (`help`, or `description`), so change it there |
 | `docs/ux-grammar.md` | How the interface is structured and the rules it follows (tools, commands, sections, objects, zones, feedback): read before changing UI, in the shell or a plugin; guidelines, not a complete spec, so apply its principles where it's silent and update it when a rule changes. It names kinds of things, not particular tools or commands |
 | `docs/plugins.md` | How to write a plugin (for plugin authors): keep it in step when the API changes |
 | `docs/notes/roadmap.md` | Open work by area: add what a change leaves undone, remove what it finishes |

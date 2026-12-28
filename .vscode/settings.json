@@ -1,10 +1,11 @@
 {
-  // Clippy, and Gausswerk's own lints where dylint is installed. Through a git alias, as
-  // git runs those in a shell it brings: `bash` on Windows can be WSL's, or missing.
+  // Clippy, and Gausswerk's own lints where dylint is installed. Through a git alias, which
+  // git runs from the repository's root, where `cargo xtask` has to be: rust-analyzer runs
+  // this in each project's folder.
   "rust-analyzer.check.overrideCommand": [
     "git",
     "-c",
-    "alias.editor-check=!scripts/editor-check.sh",
+    "alias.editor-check=!cargo xtask editor-check",
     "editor-check"
   ],
   // Its own target dir (target/rust-analyzer): sharing target/ makes a build
@@ -19,7 +20,8 @@
     "plugins/sdk/Cargo.toml",
     "plugins/wasm-example/Cargo.toml",
     "plugins/wasm-minimal/Cargo.toml",
-    "plugins/wasm-tests/Cargo.toml"
+    "plugins/wasm-tests/Cargo.toml",
+    "xtask/Cargo.toml"
   ],
   "[rust]": {
     "editor.formatOnSave": true,

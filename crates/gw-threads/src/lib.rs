@@ -21,7 +21,7 @@
 // Built without them, the web app would start and fail at its first job.
 // (Stable Rust never sets the feature, whatever its flags.)
 #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
-compile_error!("the web app needs std built with atomics: build it with crates/gausswerk/web.sh");
+compile_error!("the web app needs std built with atomics: build it with `cargo xtask web`");
 
 #[cfg(target_arch = "wasm32")]
 mod memory;

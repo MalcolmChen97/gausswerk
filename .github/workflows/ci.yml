@@ -45,7 +45,7 @@ jobs:
       # Installs the pinned nightly's rustfmt (rustc, cargo and rustfmt: some 20 s) for
       # the imports' grouping.
       - name: Formatting
-        run: scripts/fmt.sh --check
+        run: cargo xtask fmt --check
       - name: Linux system libraries
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
       # For the sandboxed-plugin tests, which build the example guest (they skip without
@@ -71,25 +71,25 @@ jobs:
         run: cargo deny check advisories
         continue-on-error: true
       - name: The plugin API since the last release
-        run: scripts/semver.sh
+        run: cargo xtask semver
       - name: Clippy
         env:
           # Cargo's own warnings too, which `-D warnings` leaves: a crate without
           # `[lints] workspace = true`, say.
           CARGO_BUILD_WARNINGS: deny
         run: cargo clippy --workspace --all-targets -- -D warnings
-      # On the pinned nightly too, with the compiler's crates (the script installs them).
+      # On the pinned nightly too, with the compiler's crates (the command installs them).
       - name: Gausswerk's own lints
-        run: scripts/lints.sh
+        run: cargo xtask lints
       - name: Tests, Gausswerk's own lints
-        run: scripts/lints.sh --test
+        run: cargo xtask lints --test
       - name: Clippy, the app with its optional features
         run: cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation -- -D warnings
-      # On the pinned nightly, as it rebuilds std (the script installs what that needs).
+      # On the pinned nightly, as it rebuilds std (the command installs what that needs).
       - name: Clippy, the web build
-        run: crates/gausswerk/web.sh cargo clippy -p gausswerk --features wasm-plugins,automation -- -D warnings
+        run: cargo xtask web cargo clippy -p gausswerk --features wasm-plugins,automation -- -D warnings
       - name: Gausswerk's own lints, the web build
-        run: scripts/lints.sh --web
+        run: cargo xtask lints --web
       - name: Clippy, sandboxed plugins on the web's engine (wcmp)
         run: cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
       - name: The app without its default features
@@ -105,8 +105,15 @@ jobs:
         run: for m in plugins/*/Cargo.toml; do cargo test --quiet --manifest-path "$m"; done
         env:
           CARGO_TARGET_DIR: target/guests
+      # The commands these steps run (`cargo xtask`), a workspace of their own.
+      - name: Clippy and tests, xtask
+        run: |
+          cargo clippy --manifest-path xtask/Cargo.toml --all-targets -- -D warnings
+          cargo test --quiet --manifest-path xtask/Cargo.toml
+        env:
+          CARGO_TARGET_DIR: target/guests
       - name: Generated files are current
-        run: scripts/sync.sh --check
+        run: cargo xtask sync --check
       - name: Docs' links
         run: cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins
         env:

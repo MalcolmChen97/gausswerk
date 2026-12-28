@@ -54,7 +54,7 @@ edition = "2024"
 license = "MIT"
 repository = "https://github.com/Mistale/gausswerk"
 
-# Gausswerk's own lints, which scripts/lints.sh runs.
+# Gausswerk's own lints, which `cargo xtask lints` runs.
 [workspace.metadata.dylint]
 libraries = [{ path = "lints" }]
 
@@ -63,7 +63,7 @@ libraries = [{ path = "lints" }]
 # Gausswerk's own, calls the code must not make among them, are in `lints/`.
 [workspace.lints.rust]
 # An `#[expect]` of a lint in `lints/`, whose names only dylint knows. It denies
-# this, so scripts/lints.sh finds a misspelt lint, rustc's too.
+# this, so `cargo xtask lints` finds a misspelt lint, rustc's too.
 unknown_lints = "allow"
 # `pub` only on what a crate's users can reach: an item that's `pub` inside a
 # private module is `pub(crate)`, which also lets rustc's dead-code lint see
@@ -97,7 +97,7 @@ mod_module_files = "warn"
 # structs of checkboxes, fine as they are.
 
 [workspace.lints.rustdoc]
-# The docs are built with the private items (`scripts/check.sh`, CI), where a
+# The docs are built with the private items (`cargo xtask check`, CI), where a
 # public item's doc can point at the private one that explains it.
 private_intra_doc_links = "allow"
 

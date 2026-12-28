@@ -91,7 +91,7 @@ jobs:
       # A relative public URL lets the build be served from any folder. It loads
       # sandboxed plugins (wasm-plugins), kept in the browser's storage. `--release`
       # runs wasm-opt; the cargo profile is dist.
-      - run: bash crates/gausswerk/web.sh build --release --cargo-profile dist --features wasm-plugins --public-url ./ --dist web-dist
+      - run: cargo xtask web build --release --cargo-profile dist --features wasm-plugins --public-url ./ --dist web-dist
       - run: cd web-dist && zip -r ../gausswerk-${{ github.ref_name }}-web.zip .
       - uses: actions/upload-artifact@v4
         with: { name: web, path: "gausswerk-*" }

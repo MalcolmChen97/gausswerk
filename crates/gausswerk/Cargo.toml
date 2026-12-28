@@ -13,7 +13,7 @@ default = ["builtin-plugins"]
 # written against the plugin API or the WIT contract only, as a third
 # party's would be. A plugin's feature is its crate's name, the optional
 # dependency's own, and build.rs registers each one that's on. The plugins'
-# lines in this file are made from their folders by scripts/sync.sh, or by the
+# lines in this file are made from their folders by `cargo xtask sync`, or by the
 # tests. `--no-default-features` builds the bare app, which shows that it
 # doesn't depend on any of them; add some back with e.g.
 # `--features gw-plugin-layers,gw-plugin-formats`.
@@ -46,7 +46,7 @@ builtin-plugins = [
     "gw-plugin-view-menu",
 ]
 # The sandboxed plugins built into the app (`plugins/measure` at the
-# workspace's root, built by scripts/sync.sh into `plugins/measure.wasm`
+# workspace's root, built by `cargo xtask sync` into `plugins/measure.wasm`
 # here), named as plugin crates would be, and on with the sandbox they run in.
 gw-plugin-measure = ["wasm-plugins"]
 gw-plugin-primitives = ["wasm-plugins"]
@@ -58,7 +58,7 @@ gw-plugin-view-menu = ["wasm-plugins"]
 # docs/plugins.md.
 wasm-plugins = ["dep:gw-plugin-wasm"]
 # Puts a JavaScript API on `window.gausswerk` in the web app, to drive it
-# from the console or a script: `web.sh serve --features automation`. See
+# from the console or a script: `cargo xtask web serve --features automation`. See
 # docs/notes/testing.md.
 automation = ["dep:kittest"]
 

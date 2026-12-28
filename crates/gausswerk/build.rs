@@ -28,7 +28,7 @@ fn main() {
 /// either an optional dependency on that plugin crate, which exports
 /// `plugin()`, or a sandboxed plugin built into the app: `plugins/<name>`
 /// at the workspace's root, whose Cargo.toml says `built-in = true`,
-/// embedded from `plugins/<name>.wasm` here, where `scripts/sync.sh` puts
+/// embedded from `plugins/<name>.wasm` here, where `cargo xtask sync` puts
 /// it. (`gw-plugin-wasm`, the sandbox's host, is named only as `dep:`, so
 /// it has no feature.)
 fn plugins() {

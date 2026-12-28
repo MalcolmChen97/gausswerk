@@ -1,6 +1,6 @@
 //! The names of the sets the contract names by strings (menus, roles,
 //! icons, keys, commands, ...): `wit/names.txt`, made here from the
-//! host's tables (`scripts/sync.sh` writes it), and the checks that a set
+//! host's tables (`cargo xtask sync` writes it), and the checks that a set
 //! only grows within a minor version. The built-in tools' ids aren't in it:
 //! they're the app's, not the contract's, so that adding a tool neither bumps
 //! the contract's version nor rebuilds the sandboxed plugins. The app keeps
@@ -105,7 +105,7 @@ const PREAMBLE: &str = "\
 # followed by one, in kebab case, for bindings' constants (the Rust SDK's
 # `names` module).
 #
-# Made from the host's tables by scripts/sync.sh (gw-plugin-wasm's
+# Made from the host's tables by `cargo xtask sync` (gw-plugin-wasm's
 # src/names.rs says where each set comes from): change those, not this.
 #
 # Within a minor version a set only grows: a name stays once released
@@ -370,7 +370,7 @@ fn made() -> String {
 }
 
 /// A stale file is remade, and fails this once, so it doesn't get past CI;
-/// `scripts/sync.sh` runs this with `GW_SYNC=1`, which writes without failing.
+/// `cargo xtask sync` runs this with `GW_SYNC=1`, which writes without failing.
 #[test]
 fn names_txt_is_made_from_the_hosts_tables() {
     let made = made();
@@ -381,7 +381,7 @@ fn names_txt_is_made_from_the_hosts_tables() {
     std::fs::write(&path, &made).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
     assert!(
         std::env::var_os("GW_SYNC").is_some(),
-        "wit/names.txt was out of date and has been remade: run scripts/sync.sh, which rebuilds \
+        "wit/names.txt was out of date and has been remade: run `cargo xtask sync`, which rebuilds \
          the built-in sandboxed plugins it's a source of, and commit both"
     );
 }

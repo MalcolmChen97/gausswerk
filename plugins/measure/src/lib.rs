@@ -4,7 +4,7 @@
 //! section of a kept measurement, which also draws the kept ones and drags
 //! their points (`kept.rs`).
 //!
-//! `scripts/sync.sh` builds it into `crates/gausswerk/plugins/`, where the
+//! `cargo xtask sync` builds it into `crates/gausswerk/plugins/`, where the
 //! app embeds it from (the pre-commit hook runs it when its files change).
 
 mod draw;

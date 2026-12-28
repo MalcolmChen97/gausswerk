@@ -1,7 +1,7 @@
 # cargo-about: generates the third-party notices that ship inside the app
 # (Help → Licenses embeds the file). Install with
-# `cargo install --locked cargo-about --features cli`; `scripts/sync.sh` remakes
-# the notices with it, and `scripts/check.sh` and CI fail while they're stale.
+# `cargo install --locked cargo-about --features cli`; `cargo xtask sync` remakes
+# the notices with it, and `cargo xtask check` and CI fail while they're stale.
 #
 # The template (about.hbs) leaves out the workspace's own crates, the ones without
 # a `source`, so that adding one doesn't make the notices stale: LICENSE, which the

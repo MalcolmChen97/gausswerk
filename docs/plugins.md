@@ -128,7 +128,7 @@ To load it in this repository (or see [In a repository of your own](#in-a-reposi
    Its name is its feature: the app's build script registers each `gw-plugin-*` crate
    whose feature is on. Crates in `crates/plugins/` are workspace members already; a
    built-in one is also listed in the app's default `builtin-plugins`. In this repository
-   `scripts/sync.sh` writes both lines (as does `cargo test`, failing once to say so).
+   `cargo xtask sync` writes both lines (as does `cargo test`, failing once to say so).
 
 Then `cargo run --features gw-plugin-my-plugin`. Help → Plugins lists what each plugin added.
 
@@ -170,8 +170,9 @@ Windows until your build script gives it one, as `crates/gausswerk/build.rs` doe
 
 Cargo takes some settings from your repository only, so copy `.cargo/config.toml` (the web's
 random numbers and threads, and Windows programs that need no Visual C++ runtime installed).
-For the web, copy `index.html`, `assets/icon.ico`, the `web` folder and `web.sh` from
-`crates/gausswerk` too, with `Trunk.toml` and `scripts/nightly.sh`, and run `web.sh serve`.
+For the web, copy `index.html`, `assets/icon.ico` and the `web` folder from `crates/gausswerk`
+too, with `Trunk.toml` and the `xtask` folder, and run `cargo xtask web serve`: `xtask` is a
+workspace of its own, and `.cargo/config.toml` has the command.
 
 ### Across releases
 
@@ -242,7 +243,7 @@ the command palette (Ctrl+K), which searches their names and descriptions: give 
 Where a tooltip's one sentence is too little, `help` says more, optionally: what the feature
 is for and how to get the most out of it, in a few plain sentences that stand on their own.
 [features.md](features.md) is made from the built-in plugins' `help`, or their `description`
-where there's none, by `scripts/sync.sh`; a built-in tool, panel or menu item has to have a
+where there's none, by `cargo xtask sync`; a built-in tool, panel or menu item has to have a
 description (a test checks).
 Names and titles have no full stop; what a tool, command or menu item does (its
 `description`), why it's greyed out, and every tooltip are sentences that end with one
@@ -1090,7 +1091,7 @@ as `gw_core::maths` and sandboxed ones as `gausswerk_plugin::maths`.
   panic there) around them. What calls the app is tried in the app, run with
   `GAUSSWERK_PLUGIN_DIR` (see [Sandboxed plugins](#sandboxed-plugins)).
 - `cargo clippy --workspace --all-targets --features gausswerk/gw-plugin-my-plugin` and
-  `scripts/fmt.sh` before you send it in.
+  `cargo xtask fmt` before you send it in.
 
 ## Sandboxed plugins
 
@@ -1519,14 +1520,17 @@ on Windows, which has none, build it with
 `cargo install --git https://github.com/bytecodealliance/componentize-go --tag v0.5.4`):
 
 ```sh
-cd plugins/wasm-go && ./build.sh   # gw_wasm_go.wasm, with its manifest
+cd plugins/wasm-go
+go run ./cmd/build   # gw_wasm_go.wasm, with its manifest
 ```
 
 **TypeScript** (or JavaScript), `plugins/wasm-js`, needs Node 22 or later; npm installs the
 rest, [componentize-qjs](https://github.com/andreiltd/componentize-qjs) among it:
 
 ```sh
-cd plugins/wasm-js && npm install && npm run build   # gw_wasm_js.wasm, with its manifest
+cd plugins/wasm-js
+npm install
+npm run build   # gw_wasm_js.wasm, with its manifest
 ```
 
 The component holds the QuickJS engine, which interprets the plugin's code:
@@ -1546,7 +1550,7 @@ What a plugin in any language needs to know:
 - **A world of its own.** It names the app's contract and exports what the plugin
   provides (`plugins/wasm-go/wit/world.wit`: the `plugin` world, and `panels`). The
   app looks for each exported interface on its own, so export only what you use. The
-  WIT file goes in `wit/deps/` beside it, where `build.sh` copies it.
+  WIT file goes in `wit/deps/` beside it, where `cmd/build` copies it.
 - **Lent handles go back before the call returns.** An export that's lent a handle (the
   document, a `ui`, a `painter`, an `event`: any `borrow<..>`) must drop it before it
   returns, or the call fails ("borrow handles still remain at the end of the call"), as
@@ -1564,7 +1568,7 @@ What a plugin in any language needs to know:
   imports one doesn't load, and the log says which. Log with the host's `log`, or to
   stderr (`console.error`); stdout (`console.log`) goes nowhere.
 - **The manifest is added after the build**, as a custom section ([Manifest](#manifest)):
-  the Go example's `build.sh` runs `go run ./cmd/add-manifest`, and the TypeScript one's
+  the Go example's `cmd/build` runs `cmd/add-manifest`, and the TypeScript one's
   `build.mjs` appends it.
 
 ### Versions
@@ -1643,7 +1647,7 @@ in another language, use your linker or `wasm-tools`, or append it after the bui
   dependency, regenerate `THIRD_PARTY_LICENSES.txt` (see the README).
 - egui is 0.36, whose API differs from most examples online; see the notes in
   `AGENTS.md`.
-- The web build is part of the app: check it with `crates/gausswerk/web.sh
+- The web build is part of the app: check it with `cargo xtask web
   cargo check -p gausswerk --features gw-plugin-my-plugin`. There are no folders, memory
   is capped at 4 GB, and `std::thread` doesn't work: use rayon for parallel loops, and
   don't lock a `Mutex` (or wait on a `OnceLock` or channel) in a loop the UI thread runs,

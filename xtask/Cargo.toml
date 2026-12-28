@@ -1,0 +1,18 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Gausswerk's development commands: cargo xtask"
+
+# None: it's built before the first command runs, in the commit hooks too.
+[dependencies]
+
+[lints.rust]
+unreachable_pub = "warn"
+
+# A workspace of its own, with a target folder of its own (.cargo/config.toml): a commit
+# hook or the editor's check would otherwise wait for a build that's running, and Windows
+# can't replace xtask.exe while it runs the build that would.
+[workspace]

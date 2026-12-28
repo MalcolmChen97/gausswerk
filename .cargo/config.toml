@@ -1,8 +1,13 @@
+# Gausswerk's development commands, in xtask/ (`cargo xtask` lists them). From the
+# repository's root, as the paths are taken from the folder cargo runs in.
+[alias]
+xtask = "run --quiet --manifest-path xtask/Cargo.toml --target-dir target/xtask --"
+
 # transform-gizmo pulls in ahash's runtime RNG, which uses getrandom 0.3. On the
 # web, getrandom needs its browser backend selected explicitly (together with
 # its `wasm_js` feature, enabled in crates/gausswerk/Cargo.toml).
 #
-# The rest is for the web app's threads (crates/gausswerk/web.sh): the memory is
+# The rest is for the web app's threads (`cargo xtask web`): the memory is
 # shared, imported (each worker instantiates the module on the page's memory) and
 # allowed to grow to 4 GB, wasm32's limit; wasm-bindgen sets up each thread's
 # thread-locals with the exports.

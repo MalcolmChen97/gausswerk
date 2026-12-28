@@ -16,18 +16,18 @@
 //! world has are checked.
 //!
 //! While the current version is unreleased, the file changes in place, and
-//! `scripts/sync.sh` remakes its copies and the guests built for it (the Go
+//! `cargo xtask sync` remakes its copies and the guests built for it (the Go
 //! and TypeScript ones only when a change breaks them, and for the release).
 //!
 //! After a release, if the file or `wit/names.txt` (the names of the sets it
 //! names by strings) changed: bump its version (patch for an additive
-//! change, minor for a breaking one) and run `scripts/sync.sh`: it copies the file to
+//! change, minor for a breaking one) and run `cargo xtask sync`: it copies the file to
 //! `wit-released/<version>.wit` and the names to
 //! `wit-released/names-<version>.txt` (`src/names.rs` checks they only
 //! grow), and keeps the example and the minimal guest built for it as
 //! `tests/fixtures/*-<version>.wasm`. The Go and
-//! TypeScript guests (`plugins/wasm-go/build.sh`, `npm run build` in
-//! `plugins/wasm-js`) are kept as `go-<version>.wasm` and `js-<version>.wasm`
+//! TypeScript guests (`go run ./cmd/build` in `plugins/wasm-go`,
+//! `npm run build` in `plugins/wasm-js`) are kept as `go-<version>.wasm` and `js-<version>.wasm`
 //! only when they start using a newer contract, the first time by hand: their
 //! builds are big, and CI installs neither's tools.
 //! `plugins/sdk`'s version follows the file's. A minor bump refuses every

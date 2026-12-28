@@ -9,7 +9,7 @@
 - CI (`.github/workflows/ci.yml`, on pushes to main that change more than docs, and on pull
   requests): fmt, `cargo deny` (advisories only warn), clippy with `-D warnings` (the
   workspace, the app with its optional features, the web build), Gausswerk's own lints
-  (`scripts/lints.sh`, on the desktop's build and the web's) and their tests, the app without default
+  (`cargo xtask lints`, on the desktop's build and the web's) and their tests, the app without default
   features, and the workspace's tests with `gausswerk/wasm-plugins` in one
   build. Linux only, to save a private repo's minutes; Windows-only tests (`fxc_tests`) run
   locally. The runner has no GPU, and `WGPU_BACKEND=metal` makes sure no software rasterizer
@@ -73,7 +73,7 @@
   keeps and uploads, on a `.gwproj` or a scene of its own; `REPEATS`), `ops/collision/examples/collision.rs` (walk tiles around a file's middle;
   `ALL=1` for every tile), and `gw-io`'s examples (`inspect`, `convert`, `sh_bands`).
 - Driving the web app (`automation.rs`, feature `automation`:
-  `crates/gausswerk/web.sh serve --features automation`): `window.gausswerk` reads the UI through egui's
+  `cargo xtask web serve --features automation`): `window.gausswerk` reads the UI through egui's
   AccessKit tree, queried with `kittest` as the egui_kittest tests do (an egui `Plugin` copies
   each frame's tree, which eframe's web runner otherwise drops, and adds queued input at the
   start of a frame). AccessKit is on from start-up in that build (~1 ms per 1000 widgets

@@ -7,7 +7,7 @@ codebase to add one.
 1. **[Set up](#setting-up)** and run the app.
 2. **[Find your way](#finding-your-way)**: what to read for your change, and what to skip.
 3. **[Put it in the right place](#where-a-change-goes)**.
-4. **[Check it](#before-you-commit)** and commit, then run `scripts/check.sh` before you push.
+4. **[Check it](#before-you-commit)** and commit, then run `cargo xtask check` before you push.
 
 [docs/architecture.md](docs/architecture.md) shows how the parts fit together, on one page. The
 rules in full are in [AGENTS.md](AGENTS.md), written for coding agents and as binding for
@@ -18,23 +18,25 @@ people. For something to work on, see the [roadmap](docs/notes/roadmap.md).
 ```sh
 cargo run                                       # the app
 cargo run -p gw-cli -- --help                   # the command line
-crates/gausswerk/web.sh serve --open            # the web app
+cargo xtask web serve --open                    # the web app
 git config core.hooksPath .githooks             # checks each commit (once per clone)
 ```
 
 - **Rust:** `rust-toolchain.toml` installs the right version the first time you run `cargo`.
-- **Web build:** needs [trunk](https://trunkrs.dev). `web.sh` installs the pinned nightly
+- **Web build:** needs [trunk](https://trunkrs.dev). `cargo xtask web` installs the pinned nightly
   toolchain the first time: the app's threads need the standard library rebuilt.
 - **Sandboxed plugins' tests:** need `rustup target add wasm32-wasip2`, and skip without it.
 - **Gausswerk's own lints:** need `cargo install --locked cargo-dylint dylint-link`, and
-  `scripts/check.sh` skips them without it (CI doesn't). `scripts/lints.sh` runs them, and
+  `cargo xtask check` skips them without it (CI doesn't). `cargo xtask lints` runs them, and
   installs the compiler's crates they're built on the first time.
 - **In the editor:** VS Code shows clippy's findings when you save, and with dylint installed
-  those of Gausswerk's own lints (`scripts/editor-check.sh`, which `.vscode/settings.json` has
+  those of Gausswerk's own lints (`cargo xtask editor-check`, which `.vscode/settings.json` has
   rust-analyzer run). RustRover runs only `cargo check` or clippy by itself: choose clippy in
-  Settings | Rust | External Linters, and run `scripts/lints.sh` for the rest.
+  Settings | Rust | External Linters, and run `cargo xtask lints` for the rest.
 - **Windows:** if a build fails with "paging file too small" (os error 1455), use fewer jobs:
-  `cargo build -j 4`. The scripts run in Git Bash.
+  `cargo build -j 4`.
+- **The project's own commands**, `cargo xtask ..`, are a small Rust program (`xtask/`), so they
+  run in any shell. Run them from the repository's root; `cargo xtask` lists them.
 
 ## Finding your way
 
@@ -104,11 +106,11 @@ Some rules are easy to break without noticing:
 
 | Run | When |
 |---|---|
-| `scripts/fmt.sh` | To format the code and group its imports. |
-| `scripts/check.sh quick` | For each commit: formatting, clippy and Gausswerk's own lints. |
+| `cargo xtask fmt` | To format the code and group its imports. |
+| `cargo xtask check quick` | For each commit: formatting, clippy and Gausswerk's own lints. |
 | `cargo test -p <crate>` | For each commit: the crates you changed. If many others build on one (gw-core, the plugin API or kit, gw-render), also the app: `-p gausswerk`. |
-| `scripts/check.sh` | Before you push, once for all your commits: everything CI checks, and the GPU tests. It takes some minutes. |
-| `scripts/sync.sh` | After changing dependencies or what a plugin says of itself: remakes the license notices, the list of features and the built-in items' ids. `cargo test` remakes the last two as well, failing once to say so. |
+| `cargo xtask check` | Before you push, once for all your commits: everything CI checks, and the GPU tests. It takes some minutes. |
+| `cargo xtask sync` | After changing dependencies or what a plugin says of itself: remakes the license notices, the list of features and the built-in items' ids. `cargo test` remakes the last two as well, failing once to say so. |
 
 CI has no GPU and skips the GPU tests, so run those yourself. Some calls, such as
 `std::thread::spawn`, are lints too: `lints/src/calls.rs` has them, with each one's reason.
@@ -134,7 +136,7 @@ with the tests on real scenes.
   it's done. A commit that needs none says so in its message: `Changelog: none (why)`.
 - **[docs/features.md](docs/features.md)** is made from the plugins' `about()`: give a new tool,
   panel or menu item a `description` (its tooltip) and, if there's more to say, a `help`. Then
-  run `scripts/sync.sh`, or the tests twice.
+  run `cargo xtask sync`, or the tests twice.
 - **[docs/plugins.md](docs/plugins.md)** follows the plugin API, and the
   [roadmap](docs/notes/roadmap.md) what your change finishes or leaves open.
 

@@ -3,7 +3,7 @@
 //! plugins add sections to the Scene too (Lighting's); these are the ones that
 //! describe the scene itself rather than a feature working on it.
 //!
-//! `scripts/sync.sh` builds it into `crates/gausswerk/plugins/`, where the
+//! `cargo xtask sync` builds it into `crates/gausswerk/plugins/`, where the
 //! app embeds it from (the pre-commit hook runs it when its files change).
 
 mod units;

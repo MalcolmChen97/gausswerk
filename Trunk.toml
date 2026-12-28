@@ -4,7 +4,7 @@
 target = "crates/gausswerk/index.html"
 dist = "crates/gausswerk/dist"
 
-# The web app (built by crates/gausswerk/web.sh) shares its memory between Web
+# The web app (built by `cargo xtask web`) shares its memory between Web
 # Workers, which browsers allow only in cross-origin isolated pages.
 [serve.headers]
 "Cross-Origin-Opener-Policy" = "same-origin"

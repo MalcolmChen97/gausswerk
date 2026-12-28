@@ -71,7 +71,7 @@ only.
 - **One web build, with threads**: the single-threaded one in the web zip's `single-thread/` is
   gone. The page has to be served over https (or from localhost), as WebGPU asks for anyway.
   Sandboxed plugins run on workers of their own there, so they no longer hold up the page, and a
-  call that hangs is stopped. Building it takes `crates/gausswerk/web.sh` rather than `trunk` alone.
+  call that hangs is stopped. Building it takes `cargo xtask web` rather than `trunk` alone.
 - **Settings are with what they're about**: captured light is each layer's, in its Light section,
   so scans taken in different light can be relit side by side; the up axis is the scene's, in a
   section of its own, undone and saved with the project; and the scene's units no longer need

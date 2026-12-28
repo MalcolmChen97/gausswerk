@@ -7,7 +7,7 @@
 //! `settings.rs` is what the user set, `panel.rs` shows and changes it, and
 //! `create.rs` makes the layer.
 //!
-//! `scripts/sync.sh` builds it into `crates/gausswerk/plugins/`, where the
+//! `cargo xtask sync` builds it into `crates/gausswerk/plugins/`, where the
 //! app embeds it from (the pre-commit hook runs it when its files change).
 
 mod create;

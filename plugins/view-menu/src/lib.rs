@@ -6,7 +6,7 @@
 //! rings. They only change how the scene is shown, so they work while a job
 //! runs too.
 //!
-//! `scripts/sync.sh` builds it into `crates/gausswerk/plugins/`, where the
+//! `cargo xtask sync` builds it into `crates/gausswerk/plugins/`, where the
 //! app embeds it from (the pre-commit hook runs it when its files change).
 
 use gausswerk_plugin::app_control::{move_camera, set_view_setting, view_setting};
