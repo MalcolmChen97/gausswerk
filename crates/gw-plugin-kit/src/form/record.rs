@@ -30,6 +30,7 @@ pub fn show(ui: &mut egui::Ui, mut contents: impl FnMut(&mut Form)) {
     let (ctx, id) = (ui.ctx().clone(), ui.id().with("form"));
     let mut seen = Seen::take(&ctx, id);
     let held = std::mem::take(&mut seen.held);
+    let hovered = seen.hovered.clone();
     let mut form = Form {
         seen,
         events: held.clone(),
@@ -75,6 +76,10 @@ pub fn show(ui: &mut egui::Ui, mut contents: impl FnMut(&mut Form)) {
         }
     }
     view.end(&ctx, &mut seen);
+    // For what `contents` makes of it ([`Entry::hovered`]).
+    if seen.hovered != hovered {
+        ctx.request_repaint();
+    }
     seen.keep(&ctx, id);
 }
 
@@ -259,6 +264,13 @@ impl Form {
         self.add(String::new(), text.as_ref(), WidgetKind::Warning)
     }
 
+    /// A square of `color` (sRGB-encoded, 0 to 1), then `label`: what the color
+    /// stands for in the viewport, or one picked up there.
+    pub fn swatch(&mut self, label: &str, color: impl Into<[f32; 3]>) -> Entry<'_> {
+        let [r, g, b] = color.into();
+        self.add(String::new(), label, WidgetKind::Swatch((r, g, b)))
+    }
+
     /// The name of what the panel is about now.
     pub fn title(&mut self, text: impl AsRef<str>) -> Entry<'_> {
         let id = self.id("", "title");
@@ -395,6 +407,23 @@ impl Form {
                 })
             },
         )
+    }
+
+    /// A number over `range`, dragged sideways or typed in: a
+    /// [`slider`](Self::slider) in less room, for an options bar.
+    pub fn number_within<'v, N: Numeric>(
+        &mut self,
+        label: &str,
+        value: impl Into<Field<'v, N>>,
+        range: RangeInclusive<N>,
+    ) -> Entry<'_> {
+        let range = range.start().to_f64()..=range.end().to_f64();
+        let span = range.end() - range.start();
+        // About 300 points of dragging from one end to the other.
+        let number = self.number(label, value).speed(span / 300.0);
+        // Whole numbers for big ranges (radii in points), else hundredths.
+        let decimals = if N::INTEGRAL || span >= 20.0 { 0 } else { 2 };
+        number.limits(range).decimals(Decimals::AtMost(decimals))
     }
 
     /// X, Y and Z on one line: a place in the scene, sizes along the axes, angles
@@ -553,6 +582,16 @@ impl Form {
         self.group("", WidgetKind::Indented, contents)
     }
 
+    /// In a popup that a button at the end of an options bar opens, laid out as a
+    /// panel is: what needn't be in view all the time. It stays open while its
+    /// widgets are used.
+    pub fn more_options(&mut self, contents: impl FnOnce(&mut Self)) {
+        let id = self.id("", "more options");
+        self.add(id, "", WidgetKind::MoreOptions);
+        contents(self);
+        self.add(String::new(), "", WidgetKind::End);
+    }
+
     /// Side by side, and on the next line what doesn't fit.
     pub fn wrapped_row(&mut self, contents: impl FnOnce(&mut Self)) {
         self.group("", WidgetKind::WrappedRow, contents);
@@ -651,6 +690,13 @@ impl Entry<'_> {
     /// item heard as one.
     pub fn double_clicked(&self) -> bool {
         (self.did.iter()).any(|event| event.value == Value::DoubleClicked)
+    }
+
+    /// Whether the pointer was on it as it was last drawn: to mark in the
+    /// viewport what it's about.
+    pub fn hovered(&self) -> bool {
+        let id = &self.form.widgets[self.at].id;
+        self.form.seen.hovered.as_ref() == Some(id)
     }
 
     /// The modifier keys held as something was done to it.
@@ -940,6 +986,40 @@ mod tests {
         assert!(form.button("Apply").clicked());
         assert!(!form.button("Cancel").clicked());
         assert!(check(&form.widgets).is_ok());
+    }
+
+    #[test]
+    fn an_options_bar_has_numbers_in_a_range_and_more_options() {
+        let mut form = answered(vec![event("Radius", Value::Number(40.0), false)]);
+        let (mut radius, mut tolerance, mut count) = (20.0f32, 0.1f32, 3u32);
+        assert!(
+            form.number_within("Radius", &mut radius, 2.0..=302.0)
+                .dragging()
+        );
+        assert_eq!(radius, 40.0);
+        form.number_within("Tolerance", &mut tolerance, 0.0..=0.6);
+        form.number_within("Count", &mut count, 1..=7);
+        let numbers: Vec<_> = (form.widgets.iter_mut())
+            .flat_map(|widget| widget.kind.numbers())
+            .map(|n| (n.speed, n.max, n.decimals))
+            .collect();
+        let digits = |n| Some(Decimals::AtMost(n));
+        let expected = [
+            (1.0, Some(302.0), digits(0)),
+            (0.002, Some(0.6f32.into()), digits(2)),
+            (0.02, Some(7.0), digits(0)),
+        ];
+        for ((speed, max, decimals), expected) in numbers.into_iter().zip(expected) {
+            assert!((speed - expected.0).abs() < 1e-6, "{speed}");
+            assert_eq!((max, decimals), (expected.1, expected.2));
+        }
+        form.swatch("Reference", Vec3::X);
+        form.more_options(|form| {
+            form.text("Edges by");
+        });
+        assert_eq!(check(&form.widgets), Ok(()));
+        form.more_options(|_| {});
+        assert!(check(&form.widgets).is_err(), "one bar has one");
     }
 
     #[test]

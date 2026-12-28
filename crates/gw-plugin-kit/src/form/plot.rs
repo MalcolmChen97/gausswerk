@@ -198,7 +198,7 @@ fn draw_nearest(
     }
 }
 
-fn rgb((r, g, b): Rgb) -> egui::Color32 {
+pub(super) fn rgb((r, g, b): Rgb) -> egui::Color32 {
     crate::widgets::to_color32(Vec3::new(r, g, b))
 }
 

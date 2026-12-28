@@ -11,7 +11,7 @@ use gw_plugin_api::{
     EditorContext, Role, SelectionStep, SharedOptions, Tool, ToolAbout, ToolContext, ToolKey, glam,
     gw_core, icons,
 };
-use gw_plugin_kit::widgets;
+use gw_plugin_kit::form;
 
 /// The Selection Tools plugin.
 pub struct SelectPlugin;
@@ -296,8 +296,10 @@ impl Tool for BrushSelect {
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
-        widgets::value_field(ui, &mut self.radius, 2.0..=300.0, "Radius")
-            .on_hover_text("In screen points. [ and ] change it.");
+        form::show(ui, |form| {
+            form.number_within("Radius", &mut self.radius, 2.0..=300.0)
+                .hint("In screen points. [ and ] change it.");
+        });
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {

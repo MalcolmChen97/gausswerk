@@ -99,10 +99,8 @@ Docs: `docs/plugins.md`.
   pipeline families, so each source is three variants, checked with naga and FXC, and
   cached), or a displacement field the plugin works out on the CPU (no variants, any
   deformation, but only as fine as its grid, and one more binding in those passes).
-- Panels written as data (the kit's `form`): a form for the bar over the viewport, whose tools'
-  options (Select, Paint, Similar, Linked, Lattice, Align, Level) are on egui, once a sandboxed tool
-  asks for more there; and leaving out a tree's rows that are out of view, if a big mesh's nodes
-  make the Layers panel slow.
+- Panels written as data (the kit's `form`): leaving out a tree's rows that are out of view, if a big
+  mesh's nodes make the Layers panel slow.
 - Commands (`Command`) from sandboxed plugins, which the contract can't add, and tools' strokes
   as commands.
 - Compute passes of a plugin's own (its buffers and dispatch size), for what per-splat

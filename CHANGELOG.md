@@ -150,7 +150,9 @@ What breaks plugins, by subject, with what to change:
     makes the mesh. `Plane::moved(scene_move)` is `scene_move.plane(plane)`.
   - The kit's `widgets::splat_style_ui`, `variation_ui`, `advanced`, `mesh_layer` and `xyz_buttons` are
     `form.splat_style`, `form.slider`, `form.collapsing("Advanced", false, ..)`,
-    `active_mesh_layer(ctx)` with a `form.note`, and `form.xyz_buttons`, in a `form::show`.
+    `active_mesh_layer(ctx)` with a `form.note`, and `form.xyz_buttons`, in a `form::show`. So are
+    `widgets::value_field` and `more_options`, for a tool's options: `form.number_within` and
+    `form.more_options`. `PlanePicker::radius_ui(ui)` is `fit_area(form)`.
 
 What's new:
 
@@ -186,7 +188,7 @@ What's new:
 - **Shared maths and helpers**: `gw-maths` (`gw_core::maths`) has planes, shapes, `median` and more for both
   kinds of plugins, and `gw_core::bounds` boxes around points; the kit has `plane::fit_surface` on a
   `&Snapshot`, `dropping::DropPlace`, `overlay::segment_to_screen`, `files::file_error`,
-  `widgets::reset_button` and `to_color32`, and `line_with_reset`, a `value_line` for a widget that
+  `widgets::reset_button`, `to_color32` and `from_color32`, and `line_with_reset`, a `value_line` for a widget that
   names itself.
 
 ### Sandboxed plugins

@@ -12,6 +12,7 @@ mod checks;
 mod draft;
 mod draw;
 mod footer;
+mod group;
 mod histogram;
 mod item;
 mod menu;
@@ -91,6 +92,8 @@ pub enum WidgetKind {
     Dim,
     /// Small, in the color of warnings, after a warning sign.
     Warning,
+    /// A square of a color, then its label: what the color stands for.
+    Swatch(Rgb),
     Separator,
     /// With its icon's glyph, if it has one.
     Button(Option<&'static str>),
@@ -125,6 +128,8 @@ pub enum WidgetKind {
     Group,
     /// Under the line before it, whose options it holds.
     Indented,
+    /// In a popup, which a button opens: what needn't be in view all the time.
+    MoreOptions,
     /// Open at first.
     Collapsing(bool),
     Branch(Branch),
@@ -147,6 +152,7 @@ impl WidgetKind {
             | Self::AtEnd
             | Self::Group
             | Self::Indented
+            | Self::MoreOptions
             | Self::Collapsing(_)
             | Self::Branch(_)
             | Self::Footer

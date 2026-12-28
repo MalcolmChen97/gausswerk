@@ -64,10 +64,10 @@ pub trait Tool {
     fn answered(&mut self, _id: RequestId, _answer: Answer, _ctx: &mut EditorContext<'_>) {}
 
     /// Tool-specific options, shown in the options bar at the viewport's top
-    /// left while the tool is active and a document is loaded. `ui` lays
-    /// widgets out in a row, so keep them compact (toggles, short sliders,
-    /// drag values) and put rarely changed options in
-    /// `gw_plugin_kit::widgets::more_options`. A button there can edit
+    /// left while the tool is active and a document is loaded. Write them with
+    /// `gw_plugin_kit::form::show`, as a panel's. `ui` lays them out in a row,
+    /// so keep them compact (toggles, `number_within` rather than sliders) and
+    /// put rarely changed ones in the form's `more_options`. A button there can edit
     /// through `ctx`, as a panel's can; the edit is made at the end of the
     /// frame. A tool with an [`Self::action`] draws them in its command
     /// panel instead, top to bottom, and its main action isn't among them.

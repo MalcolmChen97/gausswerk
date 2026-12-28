@@ -8,6 +8,7 @@ use gw_core::scene_setup::SceneMove;
 use gw_plugin_api::egui::{self, Color32, Modifiers, Pos2, Stroke};
 use gw_plugin_api::{Answer, Request, RequestId, ToolContext};
 
+use crate::form::{Decimals, Form};
 use crate::overlay::{label, to_screen};
 use crate::plane::{FitError, Plane, SurfaceFit, fit_surface};
 
@@ -265,20 +266,17 @@ impl PlanePicker {
         }
     }
 
-    /// The fit radius setting.
-    pub fn radius_ui(&mut self, ui: &mut egui::Ui) {
-        ui.add(
-            egui::DragValue::new(&mut self.radius)
-                .range(4.0..=200.0)
-                .speed(0.5)
-                .max_decimals(0)
-                .prefix("Fit area ")
-                .suffix(" pt"),
-        )
-        .on_hover_text(
-            "How far around a click the surface is fitted to find its plane (the ring \
-             around the cursor). Bigger averages out more noise; smaller fits small patches.",
-        );
+    /// The fit radius setting, in a tool's options.
+    pub fn fit_area(&mut self, form: &mut Form) {
+        form.number("Fit area", &mut self.radius)
+            .limits(4.0..=200.0)
+            .speed(0.5)
+            .decimals(Decimals::AtMost(0))
+            .unit(" pt")
+            .hint(
+                "How far around a click the surface is fitted to find its plane (the ring \
+                 around the cursor). Bigger averages out more noise; smaller fits small patches.",
+            );
     }
 }
 

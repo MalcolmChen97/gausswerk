@@ -25,6 +25,12 @@ pub fn to_color32(rgb: glam::Vec3) -> egui::Color32 {
     egui::Color32::from_rgb(r, g, b)
 }
 
+/// The display values (0..1) of `color`, as [`to_color32`] takes them.
+pub fn from_color32(color: egui::Color32) -> glam::Vec3 {
+    let [r, g, b, _] = color.to_array();
+    glam::Vec3::from([r, g, b].map(|v| f32::from(v) / 255.0))
+}
+
 /// Marks a number field (`field`, already added) as the value along axis
 /// `axis` (0 = X, 1 = Y, 2 = Z) with a stripe of the axis's color down its
 /// left edge, so rows of X/Y/Z fields read at a glance.
@@ -189,41 +195,25 @@ pub fn icon_value_help<T: PartialEq>(
     response
 }
 
-/// A compact number field for options bars, shown as "label value": drag
-/// sideways to change it, click to type. Needs much less room than a slider.
-pub fn value_field<N: egui::emath::Numeric>(
-    ui: &mut Ui,
-    value: &mut N,
-    range: std::ops::RangeInclusive<N>,
-    label: &str,
-) -> Response {
-    // About 300 points of dragging from one end of the range to the other.
-    let span = range.end().to_f64() - range.start().to_f64();
-    let field = egui::DragValue::new(value)
-        .range(range)
-        .speed(span / 300.0)
-        // Whole numbers for big ranges (radii in points), else hundredths.
-        .max_decimals(if span >= 20.0 { 0 } else { 2 })
-        .prefix(format!("{label} "));
-    let response = ui.add(field);
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::DragValue, response.enabled(), label));
-    response
-}
-
 /// A button that opens a popup of further options, for the end of a tool's
 /// options bar: what doesn't need to be in view all the time. The popup
-/// stays open while its widgets are used; a click outside closes it.
-pub fn more_options<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+/// stays open while its widgets are used; a click outside closes it. Returns
+/// the button's response, and what `add_contents` did while it's open.
+pub(crate) fn more_options<R>(
+    ui: &mut Ui,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> (Response, Option<R>) {
     const LABEL: &str = "More options";
     let text = format!("{} {}", icons::SLIDERS_HORIZONTAL, icons::CARET_DOWN);
     let response = ui.button(RichText::new(text).size(ICON_SIZE));
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, response.enabled(), LABEL));
     let response = response.on_hover_text(LABEL);
-    egui::Popup::menu(&response)
+    let shown = egui::Popup::menu(&response)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .layout(egui::Layout::top_down(egui::Align::Min))
         .show(add_contents)
-        .map(|r| r.inner)
+        .map(|r| r.inner);
+    (response, shown)
 }
 
 /// A selection mode's icon, what it does, and the keys that pick it.

@@ -478,6 +478,11 @@ fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
   its lines out with their labels. `form.warning` says what may go wrong as things are, and
   `form.light_color` picks a color kept in linear light. `.unless(why_not)` greys a widget out
   with the reason as its tooltip, if there's one.
+- **A tool's options** (`options_ui`) are a form too, laid out along the options bar, or top to
+  bottom in the command panel of a command with handles: `form.number_within` is a number over a
+  range in less room than a slider, `form.more_options` a popup for what needn't be in view all the
+  time, and `form.swatch` says what a color in the viewport stands for. An entry's `hovered` says
+  whether the pointer is on it, to mark in the viewport what it's about (`crates/plugins/align`).
 - `form.histogram` has a range picked on it, and `form.footer` stays at the bottom while what's
   above it scrolls.
 

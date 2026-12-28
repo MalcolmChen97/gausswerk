@@ -25,7 +25,8 @@ use gw_plugin_api::{
     ToolAbout, ToolContext, ToolKey, ViewInfo, icons, serde_json,
 };
 use gw_plugin_kit::Slot;
-use gw_plugin_kit::widgets::{self, format_count};
+use gw_plugin_kit::form::{self, Form};
+use gw_plugin_kit::widgets::{format_count, from_color32};
 
 use crate::graph::{Graph, Touching};
 use crate::separate::{self, Cues, Side, Split};
@@ -238,14 +239,64 @@ impl SeparateTool {
         self.revision = doc.revision();
     }
 
-    fn cue(&mut self, ui: &mut egui::Ui, label: &str, tip: &str, get: fn(&mut Cues) -> &mut f32) {
-        let response = ui
-            .add(egui::Slider::new(get(&mut self.cues), 0.0..=5.0).text(label))
-            .on_hover_text(tip);
-        self.dragging |= response.dragged();
-        if response.changed() || response.drag_stopped() {
-            self.stale = true;
+    fn cue(&mut self, form: &mut Form, label: &str, tip: &str, get: fn(&mut Cues) -> &mut f32) {
+        let slider = form.slider(label, get(&mut self.cues), 0.0..=5.0).hint(tip);
+        self.dragging |= slider.dragging();
+        self.stale |= slider.changed();
+    }
+
+    fn options(&mut self, form: &mut Form) {
+        form.number_within("Radius", &mut self.radius, 2.0..=300.0)
+            .hint("In screen points. [ and ] change it.");
+        let count = |side| self.strokes.iter().filter(|s| s.side == side).count();
+        form.swatch(&count(Side::Object).to_string(), from_color32(OBJECT))
+            .hint("Strokes on the object.");
+        let surroundings = count(Side::Surroundings).to_string();
+        form.swatch(&surroundings, from_color32(SURROUNDINGS))
+            .hint("Strokes on its surroundings.");
+        let clear = form
+            .button("Clear")
+            .hint("Drops the strokes (Escape); the selection stays.")
+            .enabled(!self.strokes.is_empty());
+        if clear.clicked() {
+            self.clear();
         }
+        form.more_options(|form| {
+            form.text("Edges by")
+                .hint("What counts as an edge between the object and its surroundings.");
+            self.cue(form, "Color", "Hue and colorfulness.", |c| &mut c.color);
+            self.cue(
+                form,
+                "Lightness",
+                "Shadows and gaps differ mostly in this, so it counts less by default.",
+                |c| &mut c.lightness,
+            );
+            self.cue(
+                form,
+                "Orientation",
+                "The angle between the surfaces on either side.",
+                |c| &mut c.orientation,
+            );
+            self.cue(
+                form,
+                "Creases",
+                "How sharply the surface bends, as where an object stands on a floor.",
+                |c| &mut c.crease,
+            );
+            self.cue(form, "Size", "How much the splats' sizes differ.", |c| {
+                &mut c.size
+            });
+            self.cue(
+                form,
+                "Opacity",
+                "How much the splats' opacities differ.",
+                |c| &mut c.opacity,
+            );
+            if form.button("Reset").clicked() {
+                self.cues = Cues::default();
+                self.stale = true;
+            }
+        });
     }
 }
 
@@ -341,61 +392,7 @@ impl Tool for SeparateTool {
 
     fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
         self.dragging = false;
-        widgets::value_field(ui, &mut self.radius, 2.0..=300.0, "Radius")
-            .on_hover_text("In screen points. [ and ] change it.");
-        let count = |side| self.strokes.iter().filter(|s| s.side == side).count();
-        ui.label(
-            egui::RichText::new(format!("{} {}", icons::CIRCLE, count(Side::Object))).color(OBJECT),
-        )
-        .on_hover_text("Strokes on the object.");
-        ui.label(
-            egui::RichText::new(format!("{} {}", icons::CIRCLE, count(Side::Surroundings)))
-                .color(SURROUNDINGS),
-        )
-        .on_hover_text("Strokes on its surroundings.");
-        if ui
-            .add_enabled(!self.strokes.is_empty(), egui::Button::new("Clear"))
-            .on_hover_text("Drops the strokes (Escape); the selection stays.")
-            .clicked()
-        {
-            self.clear();
-        }
-        widgets::more_options(ui, |ui| {
-            ui.label("Edges by")
-                .on_hover_text("What counts as an edge between the object and its surroundings.");
-            self.cue(ui, "Color", "Hue and colorfulness.", |c| &mut c.color);
-            self.cue(
-                ui,
-                "Lightness",
-                "Shadows and gaps differ mostly in this, so it counts less by default.",
-                |c| &mut c.lightness,
-            );
-            self.cue(
-                ui,
-                "Orientation",
-                "The angle between the surfaces on either side.",
-                |c| &mut c.orientation,
-            );
-            self.cue(
-                ui,
-                "Creases",
-                "How sharply the surface bends, as where an object stands on a floor.",
-                |c| &mut c.crease,
-            );
-            self.cue(ui, "Size", "How much the splats' sizes differ.", |c| {
-                &mut c.size
-            });
-            self.cue(
-                ui,
-                "Opacity",
-                "How much the splats' opacities differ.",
-                |c| &mut c.opacity,
-            );
-            if ui.button("Reset").clicked() {
-                self.cues = Cues::default();
-                self.stale = true;
-            }
-        });
+        form::show(ui, |form| self.options(form));
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {

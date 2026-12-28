@@ -8,9 +8,10 @@ use gw_plugin_api::egui::{self, Pos2, Vec2};
 
 #[cfg(doc)]
 use super::check;
+use super::group::draw_group;
 use super::histogram::draw_histogram;
-use super::item::{Did, Dropped, draw_branch, draw_item};
-use super::plot::draw_plot;
+use super::item::{Did, Dropped, draw_item};
+use super::plot::{draw_plot, rgb};
 use super::seen::{Seen, View};
 use super::xyz::{draw_xyz, draw_xyz_buttons, draw_xyz_line};
 use super::{
@@ -158,6 +159,10 @@ pub(super) fn draw_part(
             .inner
         };
         if let Some(response) = response {
+            if !widget.id.is_empty() && response.hovered() {
+                let mut now = view.now.borrow_mut();
+                now.hovered.get_or_insert_with(|| widget.id.clone());
+            }
             menu::show(&response, widget, view, events);
             // A toggle's tooltip has its hint in it, but not while it's greyed out.
             let told = widget.enabled && is_toggle(widget);
@@ -196,7 +201,7 @@ fn flows(ui: &egui::Ui, widget: &Widget) -> bool {
 /// its own id comes from the plugin's name rather than from its place, which
 /// egui's count, so a slider being dragged keeps its drag when a line above it
 /// appears.
-fn scope_of(parent: egui::Id, id: &str, enabled: bool) -> egui::UiBuilder {
+pub(super) fn scope_of(parent: egui::Id, id: &str, enabled: bool) -> egui::UiBuilder {
     let scope = match id {
         "" => egui::UiBuilder::new(),
         id => egui::UiBuilder::new().id(parent.with(id)),
@@ -224,8 +229,9 @@ fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) ->
         WidgetKind::Checkbox(c) if c.look != CheckboxLook::Line => "",
         _ => label.as_str(),
     };
-    // So is a slider's in a row, by which egui names its number too.
-    let own_label = column.is_empty() || matches!(kind, WidgetKind::Slider(_));
+    // So is a slider's in a row, by which egui names its number too, and a number's.
+    let own_label =
+        column.is_empty() || matches!(kind, WidgetKind::Slider(_) | WidgetKind::Number(_));
     let to = reset.as_deref().filter(|_| *enabled);
     let name = format!("Reset {label}");
     let (ui_id, in_row) = (ui.id(), ui.layout().is_horizontal());
@@ -353,7 +359,9 @@ fn draw_value(
             send_number(&response, slider.value, send);
             response
         }
-        WidgetKind::Number(number) => draw_number(ui, number, send),
+        WidgetKind::Number(number) => {
+            draw_number(ui, if in_row { label } else { "" }, number, send)
+        }
         WidgetKind::Xyz(xyz) => draw_xyz(ui, label, xyz, send),
         WidgetKind::XyzButtons(hints) => {
             let (response, clicked) = draw_xyz_buttons(ui, label, hints);
@@ -420,6 +428,7 @@ fn draw_other(
         WidgetKind::Note => ui.label(egui::RichText::new(label).small().weak()),
         WidgetKind::Dim => ui.label(egui::RichText::new(label).weak()),
         WidgetKind::Warning => ui.label(warning_text(ui, label)),
+        WidgetKind::Swatch(color) => draw_swatch(ui, label, rgb(*color)),
         WidgetKind::Separator => ui.separator(),
         WidgetKind::Button(icon) => {
             let response = draw_button(ui, label, *icon, widget.hint.as_deref());
@@ -517,6 +526,7 @@ fn draw_other(
         | WidgetKind::AtEnd
         | WidgetKind::Group
         | WidgetKind::Indented
+        | WidgetKind::MoreOptions
         | WidgetKind::Collapsing(_)
         | WidgetKind::Branch(_)
         | WidgetKind::Footer => draw_group(ui, widget, body, (view, dims), events),
@@ -533,115 +543,6 @@ fn draw_other(
         | WidgetKind::Choice(_)
         | WidgetKind::Color(_) => return None,
     })
-}
-
-/// Whether `widget` is a row and nothing more: not greyed out, without a tooltip.
-fn is_plain_row(widget: &Widget) -> bool {
-    widget.kind == WidgetKind::Row && widget.enabled && widget.hint.is_none()
-}
-
-/// Draws the group `widget` opens, with `body` in it, whose lines `dims` is for.
-fn draw_group(
-    ui: &mut egui::Ui,
-    widget: &Widget,
-    body: &mut [Widget],
-    (view, dims): (&View<'_>, bool),
-    events: &mut Vec<Event>,
-) -> egui::Response {
-    match &widget.kind {
-        WidgetKind::Row => {
-            ui.horizontal(|ui| draw_part(ui, body, view, false, events))
-                .response
-        }
-        WidgetKind::LabeledRow => draw_labeled_row(ui, widget, body, view, events),
-        WidgetKind::WrappedRow => {
-            ui.horizontal_wrapped(|ui| {
-                // Between its widgets, never in them.
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                draw_part(ui, body, view, false, events);
-            })
-            .response
-        }
-        WidgetKind::AtEnd => {
-            let leftwards = egui::Layout::right_to_left(egui::Align::Center);
-            ui.with_layout(leftwards, |ui| draw_part(ui, body, view, false, events))
-                .response
-        }
-        WidgetKind::Group => {
-            ui.scope(|ui| draw_part(ui, body, view, dims, events))
-                .response
-        }
-        WidgetKind::Indented => {
-            ui.indent("indented", |ui| draw_part(ui, body, view, dims, events))
-                .response
-        }
-        WidgetKind::Collapsing(open) => {
-            egui::CollapsingHeader::new(&widget.label)
-                .default_open(*open)
-                .show(ui, |ui| draw_part(ui, body, view, dims, events))
-                .header_response
-        }
-        WidgetKind::Branch(branch) => {
-            let how = (*branch, view.unfolds(&widget.id));
-            let (response, shows) = draw_branch(ui, how, body, |ui, part, under| {
-                // A branch lays its line out as a row already: another `Ui` for
-                // the same would cost each line of a long tree.
-                match part {
-                    [row, line @ .., _end] if !under && is_plain_row(row) => {
-                        draw_part(ui, line, view, false, events);
-                    }
-                    part => draw_part(ui, part, view, dims && under, events),
-                }
-            });
-            let mut now = view.now.borrow_mut();
-            now.branches.push((widget.id.clone(), shows));
-            response
-        }
-        WidgetKind::Footer => {
-            ui.vertical(|ui| draw_part(ui, body, view, dims, events))
-                .response
-        }
-        other => unreachable!("{other:?} is no group"),
-    }
-}
-
-/// Draws the row `widget` opens after its label, with `body` in it. The ↺ of the
-/// first that has one is at the line's end, where other lines have theirs.
-fn draw_labeled_row(
-    ui: &mut egui::Ui,
-    widget: &Widget,
-    body: &mut [Widget],
-    view: &View<'_>,
-    events: &mut Vec<Event>,
-) -> egui::Response {
-    // Its label's column is the panel's, by whose id the lines line up.
-    let scope = scope_of(ui.id(), &widget.id, widget.enabled);
-    let row = |ui: &mut egui::Ui, body: &mut [Widget], events: &mut Vec<Event>| {
-        ui.scope_builder(scope, |ui| draw_part(ui, body, view, false, events))
-            .response
-    };
-    if ui.layout().is_horizontal() {
-        ui.label(&widget.label);
-        return row(ui, body, events);
-    }
-    let resets = body.iter().position(|w| w.reset.is_some());
-    let reset = resets.and_then(|k| body[k].reset.take());
-    let (response, was_reset) =
-        widgets::labeled_line_with_reset(ui, &widget.label, reset.as_deref(), |ui| {
-            row(ui, body, events)
-        });
-    if let Some(k) = resets {
-        body[k].reset = reset;
-        if was_reset {
-            events.push(Event {
-                id: body[k].id.clone(),
-                value: Value::Reset,
-                done: true,
-                held: ui.input(|i| i.modifiers),
-            });
-        }
-    }
-    response
 }
 
 /// A checkbox, or the icon it's shown as, and whether it was clicked.
@@ -785,9 +686,24 @@ fn significant(value: f64, digits: u32) -> String {
     format_significant(value as f32, digits as i32)
 }
 
-/// A number dragged or typed in.
+/// A square of `color`, with `label` after it, if any.
+fn draw_swatch(ui: &mut egui::Ui, label: &str, color: egui::Color32) -> egui::Response {
+    let square = |ui: &mut egui::Ui| {
+        let (rect, response) = ui.allocate_exact_size(Vec2::splat(16.0), egui::Sense::hover());
+        ui.painter().rect_filled(rect, 3.0, color);
+        response
+    };
+    if label.is_empty() {
+        return square(ui);
+    }
+    let labeled = |ui: &mut egui::Ui| square(ui) | ui.label(label);
+    ui.horizontal(labeled).inner
+}
+
+/// A number dragged or typed in, with `label` in its field, if any.
 pub(super) fn draw_number(
     ui: &mut egui::Ui,
+    label: &str,
     number: &mut Number,
     send: &mut impl FnMut(Value, bool),
 ) -> egui::Response {
@@ -808,7 +724,15 @@ pub(super) fn draw_number(
             .custom_formatter(|v, _| widgets::format_count(v as usize))
             .max_decimals(0),
     };
+    if !label.is_empty() {
+        drag = drag.prefix(format!("{label} "));
+    }
     let mut response = ui.add(drag);
+    if !label.is_empty() {
+        let enabled = ui.is_enabled();
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, enabled, label));
+    }
     // A drag value has no steps of its own: the value is rounded to
     // them as it changes.
     if let Some(step) = number.step
@@ -985,7 +909,7 @@ mod tests {
             let mut output = ctx.run_ui(input, |ui| {
                 let mut send = |value, done| told.push((value, done));
                 let response = match &mut kind {
-                    WidgetKind::Number(number) => draw_number(ui, number, &mut send),
+                    WidgetKind::Number(number) => draw_number(ui, "", number, &mut send),
                     WidgetKind::TextInput(input) => {
                         let response = ui.text_edit_singleline(&mut input.text);
                         send_text(response, &input.text, &mut send)

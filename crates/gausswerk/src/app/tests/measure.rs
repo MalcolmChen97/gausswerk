@@ -434,11 +434,6 @@ fn level_tool_wall_mode_squares_a_wall_to_an_axis() {
     harness.step();
     // The options bar shows the new tool's options from the next frame.
     harness.run_steps(2);
-    let mode = egui_kittest::kittest::By::new()
-        .role(egui::accesskit::Role::ComboBox)
-        .value("Floor");
-    harness.get(mode).click();
-    harness.run_steps(2);
     harness.get_by_label("Wall").click();
     harness.step();
     for (x, y) in [(-0.5, -0.5), (0.5, -0.4), (0.0, 0.5)] {

@@ -22,9 +22,9 @@ use gw_plugin_api::{
     CommandAction, EditorContext, Notice, Role, SharedOptions, Tool, ToolContext, ToolKey,
     ViewInfo, glam, gw_core, icons,
 };
+use gw_plugin_kit::form::{self, Decimals, Form};
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
-use gw_plugin_kit::widgets::{self, choice, value_line};
 
 /// The Lattice plugin.
 pub struct LatticePlugin;
@@ -467,6 +467,74 @@ impl LatticeTool {
     }
 }
 
+impl LatticeTool {
+    fn options(&mut self, form: &mut Form) {
+        let edited = self.session.as_ref().is_some_and(Session::edited);
+        let gizmos = GizmoKind::ALL.map(|kind| {
+            let hint = match kind {
+                GizmoKind::Off => "No gizmo: drag the points in the view plane.",
+                _ => "",
+            };
+            (kind, kind.label(), hint)
+        });
+        form.choice("Gizmo", &mut self.gizmo_kind, gizmos)
+            .icons(GizmoKind::ALL.map(|kind| match kind {
+                GizmoKind::Off => icons::CURSOR,
+                GizmoKind::Move => icons::ARROWS_OUT_CARDINAL,
+                GizmoKind::Rotate => icons::ARROW_CLOCKWISE,
+                GizmoKind::Scale => icons::ARROWS_OUT,
+            }));
+        form.row(|form| {
+            let unedited = (!edited).then_some("Move some of the lattice's points first.");
+            let reset = form
+                .button("Reset")
+                .hint("Put every point back, keeping the lattice.")
+                .unless(unedited);
+            if reset.clicked() {
+                self.reset();
+            }
+            let no_lattice =
+                (self.session.is_none()).then_some("Select splats to put a lattice around first.");
+            let all = form
+                .button("Pick all")
+                .hint("Pick every point of the lattice, to move them together.")
+                .unless(no_lattice);
+            if all.clicked()
+                && let Some(s) = &mut self.session
+            {
+                s.picked.fill(true);
+            }
+        });
+        let d = Self::default();
+        let as_xyz = |points: [usize; 3]| Vec3::from(points.map(|n| n as f32));
+        let mut points = as_xyz(self.resolution);
+        let entry = form
+            .xyz("Points", (&mut points, as_xyz(d.resolution)))
+            .headed()
+            .limits(2.0..=MAX_RESOLUTION as f64)
+            .speed(0.25)
+            .decimals(Decimals::Fixed(0))
+            .hint("Control points per axis.")
+            .unless(edited.then_some("Apply or cancel the lattice to change its points."));
+        if entry.changed() {
+            self.resolution = points.to_array().map(|n| n.round() as usize);
+        }
+        let bends = Interpolation::ALL.map(|interpolation| {
+            let hint = match interpolation {
+                Interpolation::Smooth => {
+                    "Every point pulls on the whole lattice, bending it smoothly."
+                }
+                Interpolation::Linear => {
+                    "Each point only moves the cells next to it; cell borders can show as \
+                     creases."
+                }
+            };
+            (interpolation, interpolation.label(), hint)
+        });
+        form.choice("Bend", (&mut self.interpolation, d.interpolation), bends);
+    }
+}
+
 impl Tool for LatticeTool {
     fn about(&self) -> ToolAbout<'_> {
         ToolAbout {
@@ -500,107 +568,7 @@ impl Tool for LatticeTool {
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
-        let edited = self.session.as_ref().is_some_and(Session::edited);
-        ui.horizontal(|ui| {
-            ui.label("Gizmo");
-            for kind in GizmoKind::ALL {
-                let icon = match kind {
-                    GizmoKind::Off => icons::CURSOR,
-                    GizmoKind::Move => icons::ARROWS_OUT_CARDINAL,
-                    GizmoKind::Rotate => icons::ARROW_CLOCKWISE,
-                    GizmoKind::Scale => icons::ARROWS_OUT,
-                };
-                let response =
-                    widgets::icon_value(ui, &mut self.gizmo_kind, kind, icon, kind.label());
-                if kind == GizmoKind::Off {
-                    response.on_hover_text("No gizmo: drag the points in the view plane.");
-                }
-            }
-        });
-        ui.horizontal(|ui| {
-            let unedited = (!edited).then_some("Move some of the lattice's points first.");
-            if widgets::add_unless(ui, unedited, egui::Button::new("Reset"))
-                .on_hover_text("Put every point back, keeping the lattice.")
-                .clicked()
-            {
-                self.reset();
-            }
-            let no_lattice = self
-                .session
-                .is_none()
-                .then_some("Select splats to put a lattice around first.");
-            if widgets::add_unless(ui, no_lattice, egui::Button::new("Pick all"))
-                .on_hover_text("Pick every point of the lattice, to move them together.")
-                .clicked()
-                && let Some(s) = &mut self.session
-            {
-                s.picked.fill(true);
-            }
-        });
-        let d = Self::default();
-        // Fixed while the lattice is bent: no reset then either.
-        let points = if edited {
-            self.resolution
-        } else {
-            d.resolution
-        };
-        value_line(
-            ui,
-            "Points",
-            (&mut self.resolution, &points),
-            &d.resolution.map(|n| n.to_string()).join(" × "),
-            |ui, resolution| {
-                ui.add_enabled_ui(!edited, |ui| {
-                    let mut response = None::<egui::Response>;
-                    for (i, (axis, n)) in ["X", "Y", "Z"].into_iter().zip(resolution).enumerate() {
-                        let field = ui.add(
-                            egui::DragValue::new(n)
-                                .range(2..=MAX_RESOLUTION)
-                                .prefix(format!("{axis} ")),
-                        );
-                        widgets::axis_stripe(ui, &field, i);
-                        response = Some(match response {
-                            Some(r) => r | field,
-                            None => field,
-                        });
-                    }
-                    response.expect("three fields")
-                })
-                .inner
-                .on_hover_text("Control points per axis.")
-                .on_disabled_hover_text("Apply or cancel the lattice to change its points.")
-            },
-        );
-        value_line(
-            ui,
-            "Bend",
-            (&mut self.interpolation, &d.interpolation),
-            d.interpolation.label(),
-            |ui, v| {
-                choice(ui, |ui| {
-                    let mut response = None::<egui::Response>;
-                    for interpolation in Interpolation::ALL {
-                        let tip = match interpolation {
-                            Interpolation::Smooth => {
-                                "Every point pulls on the whole lattice, bending it smoothly."
-                            }
-                            Interpolation::Linear => {
-                                "Each point only moves the cells next to it; cell borders \
-                             can show as creases."
-                            }
-                        };
-                        let button = ui
-                            .selectable_value(v, interpolation, interpolation.label())
-                            .on_hover_text(tip);
-                        response = Some(match response {
-                            Some(r) => r | button,
-                            None => button,
-                        });
-                    }
-                    response.expect("an interpolation")
-                })
-            },
-        );
+        form::show(ui, |form| self.options(form));
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {

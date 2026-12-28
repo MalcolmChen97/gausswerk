@@ -20,7 +20,8 @@ use gw_plugin_api::{
     EditorContext, Role, SelectionStep, SharedOptions, StepKey, StrokeResult, StrokeUse, Tool,
     ToolAbout, ToolContext, glam, gw_core, icons,
 };
-use gw_plugin_kit::widgets::{self, to_color32};
+use gw_plugin_kit::form::{self, CheckboxLook, Decimals, Entry, Form};
+use gw_plugin_kit::widgets;
 
 /// The Select Similar plugin.
 pub struct SimilarPlugin;
@@ -110,28 +111,99 @@ impl SimilarSelect {
         }
     }
 
+    /// Takes in what the user did to a setting's widget.
+    fn heed(&mut self, entry: &Entry<'_>) {
+        self.changed |= entry.changed();
+        self.dragging |= entry.dragging();
+    }
+
     /// An optional limit: a checkbox, then its value when on.
     fn optional(
         &mut self,
-        ui: &mut egui::Ui,
-        label: &str,
-        tip: &str,
+        form: &mut Form,
+        (label, tip): (&str, &str),
         get: fn(&mut Similarity) -> &mut Option<f32>,
         default: f32,
-        field: impl FnOnce(&mut egui::Ui, &mut f32) -> egui::Response,
+        field: impl for<'f> FnOnce(&'f mut Form, &mut f32) -> Entry<'f>,
     ) {
-        let option = get(&mut self.similarity);
-        let mut on = option.is_some();
-        let response = ui.checkbox(&mut on, label).on_hover_text(tip);
-        if response.changed() {
-            *option = on.then_some(default);
-            self.changed = true;
+        let mut on = get(&mut self.similarity).is_some();
+        let checkbox = form.checkbox(label, &mut on).hint(tip);
+        if checkbox.changed() {
+            *get(&mut self.similarity) = on.then_some(default);
         }
-        if let Some(value) = option {
-            let response = field(ui, value);
-            self.changed |= response.changed();
-            self.dragging |= response.dragged();
+        self.heed(&checkbox);
+        if let Some(value) = get(&mut self.similarity) {
+            let number = field(form, value);
+            self.heed(&number);
         }
+    }
+
+    fn options(&mut self, form: &mut Form) {
+        if let Some(last) = &self.last {
+            let count = widgets::format_count(last.sample.count);
+            form.swatch("", last.sample.color).hint(format!(
+                "The sampled color ({count} splats under the click)"
+            ));
+        } else if self.missed {
+            form.dim("Nothing there to sample");
+        }
+        let color = form
+            .number_within("Color", &mut self.similarity.color, 0.0..=0.5)
+            .hint(
+                "How different a color may be (perceptually, Oklab): 0.02 is barely \
+                 visible, 0.1 clearly different.",
+            );
+        self.heed(&color);
+        let ignore = form
+            .checkbox("Ignore brightness", &mut self.similarity.ignore_lightness)
+            .look(CheckboxLook::Toggle(icons::SUN_DIM))
+            .hint("Compare only hue and colorfulness, so shaded and lit parts match.");
+        self.heed(&ignore);
+        form.separator();
+        self.optional(
+            form,
+            (
+                "Size",
+                "Only splats of about the sampled size: within this factor (2 = half to double).",
+            ),
+            |s| &mut s.size,
+            2.0,
+            |form, v| form.number_within("×", v, 1.0..=10.0),
+        );
+        self.optional(
+            form,
+            (
+                "Opacity",
+                "Only splats of about the sampled opacity: within this much.",
+            ),
+            |s| &mut s.opacity,
+            0.2,
+            |form, v| form.number_within("±", v, 0.0..=1.0),
+        );
+        self.optional(
+            form,
+            (
+                "Within",
+                "Only splats within this distance of the sampled point (scene units).",
+            ),
+            |s| &mut s.radius,
+            1.0,
+            |form, v| {
+                let speed = (f64::from(*v) * 0.01).max(1e-4);
+                form.number("", v)
+                    .limits(0.0..=f32::MAX.into())
+                    .speed(speed)
+                    .decimals(Decimals::AtMost(3))
+            },
+        );
+        form.more_options(|form| {
+            form.slider("Sample radius", &mut self.sample_radius, 1.0..=30.0)
+                .unit(" points")
+                .hint(
+                    "The splats this close to the click are averaged. The depth limit \
+                     (Surface if it's off) keeps what's behind out.",
+                );
+        });
     }
 }
 
@@ -165,82 +237,10 @@ impl Tool for SimilarSelect {
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
-        self.dragging = false;
-        if let Some(last) = &self.last {
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-            ui.painter()
-                .rect_filled(rect, 3.0, to_color32(last.sample.color));
-            response.on_hover_text(format!(
-                "The sampled color ({} splats under the click)",
-                widgets::format_count(last.sample.count)
-            ));
-        } else if self.missed {
-            ui.label(egui::RichText::new("Nothing there to sample").weak());
-        }
-        let response = widgets::value_field(ui, &mut self.similarity.color, 0.0..=0.5, "Color")
-            .on_hover_text(
-                "How different a color may be (perceptually, Oklab): 0.02 is barely \
-                 visible, 0.1 clearly different.",
-            );
-        self.changed |= response.changed();
-        self.dragging |= response.dragged();
-        let response = widgets::icon_toggle_help(
-            ui,
-            self.similarity.ignore_lightness,
-            icons::SUN_DIM,
-            "Ignore brightness",
-            "Compare only hue and colorfulness, so shaded and lit parts match.",
-        );
-        if response.clicked() {
-            self.similarity.ignore_lightness ^= true;
-            self.changed = true;
-        }
-        ui.separator();
-        self.optional(
-            ui,
-            "Size",
-            "Only splats of about the sampled size: within this factor (2 = half to double).",
-            |s| &mut s.size,
-            2.0,
-            |ui, v| widgets::value_field(ui, v, 1.0..=10.0, "×"),
-        );
-        self.optional(
-            ui,
-            "Opacity",
-            "Only splats of about the sampled opacity: within this much.",
-            |s| &mut s.opacity,
-            0.2,
-            |ui, v| widgets::value_field(ui, v, 0.0..=1.0, "±"),
-        );
         let was_limited = self.similarity.radius.is_some();
-        self.optional(
-            ui,
-            "Within",
-            "Only splats within this distance of the sampled point (scene units).",
-            |s| &mut s.radius,
-            1.0,
-            |ui, v| {
-                let speed = (*v * 0.01).max(1e-4);
-                ui.add(
-                    egui::DragValue::new(v)
-                        .range(0.0..=f32::MAX)
-                        .speed(speed)
-                        .max_decimals(3),
-                )
-            },
-        );
+        self.dragging = false;
+        form::show(ui, |form| self.options(form));
         self.fit_radius |= !was_limited && self.similarity.radius.is_some();
-        widgets::more_options(ui, |ui| {
-            ui.add(
-                egui::Slider::new(&mut self.sample_radius, 1.0..=30.0)
-                    .text("Sample radius (points)"),
-            )
-            .on_hover_text(
-                "The splats this close to the click are averaged. The depth limit \
-                 (Surface if it's off) keeps what's behind out.",
-            );
-        });
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {

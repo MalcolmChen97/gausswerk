@@ -16,6 +16,7 @@ use gw_plugin_api::{
     Answer, CommandAction, EditorContext, Notice, RequestId, Role, Tool, ToolAbout, ToolContext,
     ToolKey, glam, gw_core, icons,
 };
+use gw_plugin_kit::form::{self, Form};
 use gw_plugin_kit::overlay::{label, to_screen};
 use gw_plugin_kit::plane::{FitError, Plane};
 use gw_plugin_kit::widgets::AXIS_COLORS;
@@ -313,6 +314,47 @@ fn axis_name(axis: Vec3) -> &'static str {
     }
 }
 
+impl LevelTool {
+    fn options(&mut self, form: &mut Form) {
+        let modes = [
+            (
+                Mode::Floor,
+                "Floor",
+                "Level the scene from points on the floor.",
+            ),
+            (
+                Mode::Wall,
+                "Wall",
+                "Turn the scene about up only, so a wall faces along an axis: level the floor \
+                 first.",
+            ),
+        ];
+        if form.choice("Points on", &mut self.mode, modes).changed() {
+            self.cancel();
+        }
+        self.picker.fit_area(form);
+        match self.mode {
+            Mode::Floor => {
+                form.checkbox("Floor at height 0", &mut self.floor_at_zero)
+                    .hint("Also move the scene so the floor is at height 0.");
+            }
+            Mode::Wall => {
+                let up = self.up;
+                let mut toward = self.toward.filter(|t| t.dot(up).abs() < 0.5);
+                let axes = horizontal_axes(up).map(|axis| (Some(axis), axis_name(axis), ""));
+                let options = [(None, "Nearest axis", "")].into_iter().chain(axes);
+                let faces = form.choice("Wall faces", &mut toward, options).hint(
+                    "Which way the wall's front (the side you clicked from) faces afterwards. \
+                     Nearest axis turns by 45° at most.",
+                );
+                if faces.changed() {
+                    self.toward = toward;
+                }
+            }
+        }
+    }
+}
+
 impl Tool for LevelTool {
     fn about(&self) -> ToolAbout<'_> {
         ToolAbout {
@@ -357,48 +399,7 @@ impl Tool for LevelTool {
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
-        let up = self.up;
-        let before = self.mode;
-        egui::ComboBox::from_id_salt("level mode")
-            .selected_text(match self.mode {
-                Mode::Floor => "Floor",
-                Mode::Wall => "Wall",
-            })
-            .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.mode, Mode::Floor, "Floor")
-                    .on_hover_text("Level the scene from points on the floor.");
-                ui.selectable_value(&mut self.mode, Mode::Wall, "Wall")
-                    .on_hover_text(
-                        "Turn the scene about up only, so a wall faces along an axis: level \
-                     the floor first",
-                    );
-            });
-        if self.mode != before {
-            self.cancel();
-        }
-        self.picker.radius_ui(ui);
-        match self.mode {
-            Mode::Floor => {
-                ui.checkbox(&mut self.floor_at_zero, "Floor at height 0")
-                    .on_hover_text("Also move the scene so the floor is at height 0.");
-            }
-            Mode::Wall => {
-                let toward = self.toward.filter(|t| t.dot(up).abs() < 0.5);
-                egui::ComboBox::from_id_salt("level_wall_faces")
-                    .selected_text(toward.map_or("Nearest axis", axis_name))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.toward, None, "Nearest axis");
-                        for axis in horizontal_axes(up) {
-                            ui.selectable_value(&mut self.toward, Some(axis), axis_name(axis));
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "Which way the wall's front (the side you clicked from) faces \
-                         afterwards. Nearest axis turns by 45° at most.",
-                    );
-            }
-        }
+        form::show(ui, |form| self.options(form));
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {

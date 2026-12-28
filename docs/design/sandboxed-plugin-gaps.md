@@ -137,7 +137,8 @@ the plugin calling in rather than returning records), before adding a seam:
 1. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
    `scene-text`).
 2. **Richer UI**, as `ui` methods: grids, slider formatters, and what the kit's forms have beside:
-   buttons for the axes, scales, a choice kept side by side, digits in groups.
+   buttons for the axes, scales, a choice kept side by side, digits in groups, an options bar's
+   popup of further options, color swatches, whether the pointer is on a widget.
 
 ### Wait for a second user
 

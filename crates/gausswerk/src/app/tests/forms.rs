@@ -701,6 +701,7 @@ fn every_panel_and_its_options_shots() {
         let file = tool.to_lowercase().replace(' ', "_");
         shot(&mut harness, &format!("tool_{file}"));
         if harness.query_all_by_label("More options").count() == 1 {
+            scroll_into_view(&mut harness, |h| h.get_by_label("More options"));
             harness.get_by_label("More options").click();
             harness.run_steps(10);
             shot(&mut harness, &format!("tool_{file}_more"));

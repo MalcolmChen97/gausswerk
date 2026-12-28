@@ -24,6 +24,8 @@ pub(super) struct Seen {
     pub(super) unfold: HashSet<String>,
     /// The widget whose menu was open.
     pub(super) menu: Option<String>,
+    /// The widget the pointer was on.
+    pub(super) hovered: Option<String>,
     /// How high the footer was.
     pub(super) footer: Option<f32>,
     /// The item that asked to be seen.
@@ -103,6 +105,8 @@ pub(super) struct Now {
     /// The branches drawn, and whether they show what's under them.
     pub(super) branches: Vec<(String, bool)>,
     pub(super) menu: Option<String>,
+    /// The widget the pointer is on, the innermost of nested ones.
+    pub(super) hovered: Option<String>,
     pub(super) opened: Option<Opened>,
     /// The item being scrolled to is in full view.
     revealed: bool,
@@ -173,6 +177,7 @@ impl<'a> View<'a> {
             }
         }
         seen.menu = now.menu;
+        seen.hovered = now.hovered;
         // The lines above it may unfold over a few frames, and the list grows
         // with them.
         if let Some((_, frames)) = &mut seen.reveal {

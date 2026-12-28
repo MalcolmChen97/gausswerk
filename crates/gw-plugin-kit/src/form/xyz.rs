@@ -43,7 +43,7 @@ impl Xyz {
         let mut did = None;
         let before = self.values();
         let field = &mut self.fields[axis];
-        let response = draw_number(ui, field, &mut |_, done| did = Some(done));
+        let response = draw_number(ui, "", field, &mut |_, done| did = Some(done));
         if let Some(done) = did {
             let after = self.values();
             if let Some(scales) = self.scales

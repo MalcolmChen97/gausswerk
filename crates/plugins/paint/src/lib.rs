@@ -21,7 +21,8 @@ use gw_plugin_api::{
     Answer, EditorContext, Request, RequestId, Role, SharedOptions, StrokeResult, Tool, ToolAbout,
     ToolContext, ToolKey, glam, gw_core, icons, serde_json,
 };
-use gw_plugin_kit::widgets::{self, to_color32};
+use gw_plugin_kit::form::{self, Form};
+use gw_plugin_kit::widgets::to_color32;
 use rayon::prelude::*;
 
 use self::stroke::project;
@@ -292,6 +293,130 @@ impl PaintTool {
     }
 }
 
+impl PaintTool {
+    fn options(&mut self, form: &mut Form) {
+        form.checkbox("Color", &mut self.paint.recolor)
+            .hint("Change the splats' color.");
+        let recolor = self.paint.recolor;
+        let mode = self.paint.mode;
+        let mut brush = (self.effect, mode);
+        let brushes = [
+            (
+                (Effect::Paint, PaintMode::Paint),
+                PaintMode::Paint.label(),
+                "Toward the color.",
+            ),
+            (
+                (Effect::Paint, PaintMode::Tint),
+                PaintMode::Tint.label(),
+                "Toward its hue and saturation, keeping each splat's brightness (shading and \
+                 texture stay).",
+            ),
+            (
+                (Effect::Blend, mode),
+                Effect::Blend.label(),
+                "Toward the colors around each splat (in 3D, within the brush radius): smooths \
+                 blotches and seams.",
+            ),
+            (
+                (Effect::Stamp, mode),
+                Effect::Stamp.label(),
+                "Copies the colors seen at the source (Ctrl + click), as far from the brush as \
+                 the source was from the first stroke: covers blemishes with texture from \
+                 elsewhere.",
+            ),
+        ];
+        form.choice("", &mut brush, brushes)
+            .side_by_side()
+            .enabled(recolor);
+        (self.effect, self.paint.mode) = brush;
+        let effect = self.effect;
+        let paints = effect == Effect::Paint;
+
+        let mut color = self.paint.color.to_array();
+        let no_color = match effect {
+            _ if !recolor => Some("Turn on Color first."),
+            Effect::Paint => None,
+            Effect::Blend => Some("Blend takes the colors around each splat."),
+            Effect::Stamp => Some("Stamp copies the colors at its source."),
+        };
+        let picked = form
+            .color("", &mut color)
+            .hint("Ctrl + click in the view picks up the color there.")
+            .unless(no_color);
+        if picked.changed() {
+            self.paint.color = color.into();
+        }
+        let not_stamp =
+            (effect != Effect::Stamp).then_some("Stamp's: where its strokes copy from.");
+        form.checkbox("Aligned", &mut self.aligned)
+            .hint(
+                "Every stroke copies from as far away as the first one from the source did. \
+                 Off: each stroke starts copying at the source.",
+            )
+            .unless(not_stamp.or((!recolor).then_some("Turn on Color first.")));
+        form.separator();
+        form.number_within("Strength", &mut self.paint.strength, 0.0..=1.0);
+        form.number_within("Radius", &mut self.radius, 2.0..=300.0)
+            .hint("In screen points. [ and ] change it.");
+        form.number_within("Hardness", &mut self.hardness, 0.0..=1.0)
+            .hint("How much of the brush paints at full strength before fading out.");
+        form.separator();
+        let why_not = if !paints {
+            let name = effect.label();
+            Some(format!(
+                "{name} works with the brush: drag over the splats."
+            ))
+        } else if self.paint.strength <= 0.0 {
+            Some("Raise the strength first.".into())
+        } else if !self.paint.is_active() {
+            Some("Turn on Color, or Change opacity (more options), first.".into())
+        } else {
+            None
+        };
+        let selection = form
+            .button("Paint Selection")
+            .hint("Paint every selected splat and mesh face at the set strength.")
+            .unless(why_not);
+        self.paint_selection |= selection.clicked();
+        form.more_options(|form| self.further_options(form));
+    }
+
+    fn further_options(&mut self, form: &mut Form) {
+        let effect = self.effect;
+        let paints = effect == Effect::Paint;
+        let color_only = (!paints).then(|| format!("{} changes color only.", effect.label()));
+        form.checkbox("Change opacity", &mut self.paint.set_opacity)
+            .hint(
+                "Move splats' opacity toward a target. At 0 the brush is a soft eraser: \
+                 splats that fade out completely are deleted. Raising opacity can turn \
+                 soft, translucent splats into visible blobs. Splats only: mesh faces keep \
+                 their material's opacity.",
+            )
+            .unless(color_only);
+        let keeps_opacity =
+            (!self.paint.set_opacity || !paints).then_some("Turn on Change opacity first.");
+        form.slider("Target opacity", &mut self.paint.opacity, 0.0..=1.0)
+            .unless(keeps_opacity);
+        form.separator();
+        let keeps_flat = match effect {
+            Effect::Blend => Some("Blend blends the view-dependent color too."),
+            Effect::Stamp => Some("Stamp copies the view-dependent color too."),
+            Effect::Paint => (!self.paint.recolor).then_some("Turn on Color first."),
+        };
+        let mut flatten = self.paint.flatten > 0.0;
+        form.checkbox("Remove view-dependent color", &mut flatten)
+            .hint(
+                "Fade the color that changes with the viewing angle (higher SH bands) as \
+                 much as the base color is painted. Stray sky reflections often live there.",
+            )
+            .unless(keeps_flat);
+        self.paint.flatten = if flatten { 1.0 } else { 0.0 };
+        form.checkbox("Only inside the selection", &mut self.only_selected)
+            .hint("With a selection, paint only selected splats.");
+    }
+}
+
 impl Tool for PaintTool {
     fn about(&self) -> ToolAbout<'_> {
         ToolAbout {
@@ -337,134 +462,7 @@ impl Tool for PaintTool {
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
-        ui.checkbox(&mut self.paint.recolor, "Color")
-            .on_hover_text("Change the splats' color.");
-        ui.add_enabled_ui(self.paint.recolor, |ui| {
-            widgets::choice(ui, |ui| {
-                for mode in PaintMode::ALL {
-                    let on = self.effect == Effect::Paint && self.paint.mode == mode;
-                    let hover = match mode {
-                        PaintMode::Paint => "Toward the color.",
-                        PaintMode::Tint => {
-                            "Toward its hue and saturation, keeping each splat's brightness \
-                         (shading and texture stay)."
-                        }
-                    };
-                    if ui
-                        .selectable_label(on, mode.label())
-                        .on_hover_text(hover)
-                        .clicked()
-                    {
-                        self.paint.mode = mode;
-                        self.effect = Effect::Paint;
-                    }
-                }
-                let others = [
-                    (
-                        Effect::Blend,
-                        "Toward the colors around each splat (in 3D, within the brush radius): \
-                     smooths blotches and seams.",
-                    ),
-                    (
-                        Effect::Stamp,
-                        "Copies the colors seen at the source (Ctrl + click), as far from the \
-                     brush as the source was from the first stroke: covers blemishes with \
-                     texture from elsewhere.",
-                    ),
-                ];
-                for (effect, hover) in others {
-                    if ui
-                        .selectable_label(self.effect == effect, effect.label())
-                        .on_hover_text(hover)
-                        .clicked()
-                    {
-                        self.effect = effect;
-                    }
-                }
-            });
-            ui.add_enabled_ui(self.effect == Effect::Paint, |ui| {
-                swatch(ui, &mut self.paint.color)
-                    .on_hover_text("Ctrl + click in the view picks up the color there.")
-                    .on_disabled_hover_text(match self.effect {
-                        Effect::Stamp => "Stamp copies the colors at its source.",
-                        _ => "Blend takes the colors around each splat.",
-                    });
-            });
-            ui.add_enabled(
-                self.effect == Effect::Stamp,
-                egui::Checkbox::new(&mut self.aligned, "Aligned"),
-            )
-            .on_hover_text(
-                "Every stroke copies from as far away as the first one from the source did. \
-                 Off: each stroke starts copying at the source.",
-            )
-            .on_disabled_hover_text("Stamp's: where its strokes copy from.");
-        });
-        ui.separator();
-        widgets::value_field(ui, &mut self.paint.strength, 0.0..=1.0, "Strength");
-        widgets::value_field(ui, &mut self.radius, 2.0..=300.0, "Radius")
-            .on_hover_text("In screen points. [ and ] change it.");
-        widgets::value_field(ui, &mut self.hardness, 0.0..=1.0, "Hardness")
-            .on_hover_text("How much of the brush paints at full strength before fading out.");
-        ui.separator();
-        if ui
-            .add_enabled(
-                self.paint.is_active() && self.effect == Effect::Paint,
-                egui::Button::new("Paint Selection"),
-            )
-            .on_hover_text("Paint every selected splat and mesh face at the set strength.")
-            .on_disabled_hover_text(if self.effect != Effect::Paint {
-                format!(
-                    "{} works with the brush: drag over the splats.",
-                    self.effect.label()
-                )
-            } else if self.paint.strength > 0.0 {
-                "Turn on Color, or Change opacity (more options), first.".into()
-            } else {
-                "Raise the strength first.".into()
-            })
-            .clicked()
-        {
-            self.paint_selection = true;
-        }
-        widgets::more_options(ui, |ui| {
-            let effect = self.effect;
-            let paints = effect == Effect::Paint;
-            ui.add_enabled(
-                paints,
-                egui::Checkbox::new(&mut self.paint.set_opacity, "Change opacity"),
-            )
-            .on_disabled_hover_text(format!("{} changes color only.", effect.label()))
-            .on_hover_text(
-                "Move splats' opacity toward a target. At 0 the brush is a soft eraser: \
-                     splats that fade out completely are deleted. Raising opacity can turn \
-                     soft, translucent splats into visible blobs. Splats only: mesh faces keep \
-                     their material's opacity.",
-            );
-            ui.add_enabled(
-                self.paint.set_opacity && paints,
-                egui::Slider::new(&mut self.paint.opacity, 0.0..=1.0).text("Target opacity"),
-            )
-            .on_disabled_hover_text("Turn on Change opacity first.");
-            ui.separator();
-            let mut flatten = self.paint.flatten > 0.0;
-            ui.add_enabled(
-                self.paint.recolor && paints,
-                egui::Checkbox::new(&mut flatten, "Remove view-dependent color"),
-            )
-            .on_hover_text(
-                "Fade the color that changes with the viewing angle (higher SH bands) as \
-                 much as the base color is painted. Stray sky reflections often live there.",
-            )
-            .on_disabled_hover_text(match effect {
-                Effect::Blend => "Blend blends the view-dependent color too.",
-                Effect::Stamp => "Stamp copies the view-dependent color too.",
-                Effect::Paint => "Turn on Color first.",
-            });
-            self.paint.flatten = if flatten { 1.0 } else { 0.0 };
-            ui.checkbox(&mut self.only_selected, "Only inside the selection")
-                .on_hover_text("With a selection, paint only selected splats.");
-        });
+        form::show(ui, |form| self.options(form));
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
@@ -737,18 +735,6 @@ impl PaintTool {
     }
 }
 
-/// A button of `color`, a display value, which opens a picker.
-fn swatch(ui: &mut egui::Ui, color: &mut Vec3) -> egui::Response {
-    let [r, g, b, _] = to_color32(*color).to_array();
-    let mut rgb = [r, g, b];
-    let response = ui.color_edit_button_srgb(&mut rgb);
-    // Only then: a picked-up color would be rounded.
-    if response.changed() {
-        *color = Vec3::from(rgb.map(|v| f32::from(v) / 255.0));
-    }
-    response
-}
-
 #[cfg(test)]
 mod tests {
     use gw_plugin_api::glam::Mat4;
@@ -881,14 +867,15 @@ mod tests {
             }
         }
         let picked = Vec3::new(0.2003, 0.5, 0.7);
-        let mut color = picked;
+        let mut tool = PaintTool::default();
+        tool.paint.color = picked;
         let mut output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
-            swatch(ui, &mut color);
+            form::show(ui, |form| tool.options(form));
         });
         // egui panics when textures it handed out are dropped unused.
         output.textures_delta.clear();
         let mut shapes = output.shapes.iter();
         assert!(shapes.any(|s| fills(&s.shape, to_color32(picked))));
-        assert_eq!(color, picked);
+        assert_eq!(tool.paint.color, picked);
     }
 }

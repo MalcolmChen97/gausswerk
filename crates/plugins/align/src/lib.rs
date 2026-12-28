@@ -13,8 +13,9 @@ use gw_plugin_api::{
     ToolKey, glam, gw_core, icons,
 };
 use gw_plugin_kit::SurfacePicker;
+use gw_plugin_kit::form::{self, Form};
 use gw_plugin_kit::overlay::{HANDLE_REACH, label, to_screen};
-use gw_plugin_kit::widgets::format_length;
+use gw_plugin_kit::widgets::{format_length, from_color32};
 
 /// The Align plugin.
 pub struct AlignPlugin;
@@ -355,6 +356,62 @@ impl AlignTool {
     }
 }
 
+impl AlignTool {
+    fn options(&mut self, form: &mut Form) {
+        form.row(|form| {
+            form.swatch(&self.subject, from_color32(SUBJECT)).hint(
+                "The subject, which Align moves: the selection, or the active layer if \
+                 nothing is selected",
+            );
+            form.swatch("Reference", from_color32(REFERENCE))
+                .hint("What the subject is aligned to: everything else.");
+        });
+        form.checkbox("Preview", &mut self.preview)
+            .hint("Show the subject aligned, without changing it yet.");
+        let not_a_layer = (!self.subject_is_layer)
+            .then_some("Only when aligning a whole layer (nothing selected)");
+        form.checkbox("Isolate", &mut self.isolate)
+            .hint(
+                "While placing points, show only the side being clicked on: the subject layer, \
+                 or everything else",
+            )
+            .unless(not_a_layer);
+        let scale = form
+            .checkbox("Scale", &mut self.with_scale)
+            .hint("Also scale the subject to fit; off, it is only turned and moved.");
+        if scale.changed() {
+            self.refit();
+        }
+
+        // A button per pair, to remove it; hovering one marks its points.
+        self.highlighted = None;
+        let mut remove = None;
+        if !self.pairs.is_empty() {
+            form.wrapped_row(|form| {
+                form.text("Pairs");
+                for (i, pair) in self.pairs.iter().enumerate() {
+                    let dots = if pair.reference.is_some() { "" } else { "…" };
+                    let button = form
+                        .button(format!("{}{dots} {}", i + 1, icons::X))
+                        .hint(format!("Remove pair {}", i + 1));
+                    if button.hovered() {
+                        self.highlighted = Some(i);
+                    }
+                    if button.clicked() {
+                        remove = Some(i);
+                    }
+                }
+            });
+        }
+        if let Some(i) = remove {
+            self.pairs.remove(i);
+            self.drag = None;
+            self.highlighted = None;
+            self.refit();
+        }
+    }
+}
+
 impl Tool for AlignTool {
     fn about(&self) -> ToolAbout<'_> {
         ToolAbout {
@@ -395,62 +452,7 @@ impl Tool for AlignTool {
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(format!("{} {}", icons::CIRCLE, self.subject)).color(SUBJECT),
-            )
-            .on_hover_text(
-                "The subject, which Align moves: the selection, or the active layer if \
-                 nothing is selected",
-            );
-            ui.label(egui::RichText::new(format!("{} Reference", icons::CIRCLE)).color(REFERENCE))
-                .on_hover_text("What the subject is aligned to: everything else.");
-        });
-        ui.checkbox(&mut self.preview, "Preview")
-            .on_hover_text("Show the subject aligned, without changing it yet.");
-        ui.add_enabled(
-            self.subject_is_layer,
-            egui::Checkbox::new(&mut self.isolate, "Isolate"),
-        )
-        .on_hover_text(
-            "While placing points, show only the side being clicked on: the subject layer, \
-             or everything else",
-        )
-        .on_disabled_hover_text("Only when aligning a whole layer (nothing selected)");
-        if ui
-            .checkbox(&mut self.with_scale, "Scale")
-            .on_hover_text("Also scale the subject to fit; off, it is only turned and moved.")
-            .changed()
-        {
-            self.refit();
-        }
-
-        // A button per pair, to remove it; hovering one marks its points.
-        self.highlighted = None;
-        let mut remove = None;
-        if !self.pairs.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Pairs");
-                for (i, pair) in self.pairs.iter().enumerate() {
-                    let dots = if pair.reference.is_some() { "" } else { "…" };
-                    let response = ui
-                        .small_button(format!("{}{dots} {}", i + 1, icons::X))
-                        .on_hover_text(format!("Remove pair {}", i + 1));
-                    if response.hovered() {
-                        self.highlighted = Some(i);
-                    }
-                    if response.clicked() {
-                        remove = Some(i);
-                    }
-                }
-            });
-        }
-        if let Some(i) = remove {
-            self.pairs.remove(i);
-            self.drag = None;
-            self.highlighted = None;
-            self.refit();
-        }
+        form::show(ui, |form| self.options(form));
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {

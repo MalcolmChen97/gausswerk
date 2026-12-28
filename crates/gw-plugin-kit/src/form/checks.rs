@@ -181,7 +181,7 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 depth += 1;
                 false
             }
-            WidgetKind::Collapsing(_) => {
+            WidgetKind::Collapsing(_) | WidgetKind::MoreOptions => {
                 depth += 1;
                 true
             }
@@ -211,11 +211,11 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 }
                 true
             }
-            WidgetKind::Color(rgb) => {
+            WidgetKind::Color(rgb) | WidgetKind::Swatch(rgb) => {
                 if !finite(&[rgb.0, rgb.1, rgb.2].map(f64::from)) {
                     return Err(format!("color {id}: not a number"));
                 }
-                true
+                matches!(widget.kind, WidgetKind::Color(_))
             }
             WidgetKind::Number(n) => {
                 check_number(id, n)?;
