@@ -21,7 +21,7 @@ use crate::bindings::exports::gausswerk::plugin::formats;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
 use crate::bindings::exports::gausswerk::plugin::{
-    about, answering, commands, events, menus, panels, sections, tools,
+    about, actions, answering, events, menus, panels, sections, tools,
 };
 use crate::calls::Calls;
 #[cfg(target_arch = "wasm32")]
@@ -646,7 +646,7 @@ pub(crate) fn begin(
     let menus = export!(menus);
     let panels = export!(panels);
     let sections = export!(sections);
-    let commands = export!(commands);
+    let actions = export!(actions);
     let tools = export!(tools);
     let events = export!(events);
     let hears_events = events.is_some();
@@ -667,7 +667,7 @@ pub(crate) fn begin(
         menus,
         panels,
         sections,
-        commands,
+        actions,
         tools,
         events,
         answering,

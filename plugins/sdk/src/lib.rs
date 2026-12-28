@@ -220,7 +220,7 @@ pub trait Plugin {
         Ok(())
     }
 
-    // `commands`: panels and tools made commands (`Panel::set_command`,
+    // `actions`: panels and tools made commands (`Panel::set_command`,
     // `Tool::set_command`), by their ids.
 
     /// Command `command`'s main action, set on `action`: a label for its
@@ -729,7 +729,7 @@ macro_rules! export {
                 }
             }
 
-            impl e::commands::Guest for Exports {
+            impl e::actions::Guest for Exports {
                 fn action(
                     command: String,
                     action: &CommandAction,

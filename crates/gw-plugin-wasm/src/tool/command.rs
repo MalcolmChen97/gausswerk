@@ -1,12 +1,12 @@
 //! A tool made a command with handles (`tool.set-command`): its main action,
-//! as the `commands` export last said.
+//! as the `actions` export last said.
 
 use gw_plugin_api::CommandAction;
 
 use crate::answer::{Asking, Pending};
 use crate::{CallError, Instance};
 
-/// What a call of `commands.action` gave: none without a label.
+/// What a call of `actions.action` gave: none without a label.
 type Said = Result<Option<CommandAction>, CallError>;
 
 /// A tool's main action, kept from the plugin's last answer.

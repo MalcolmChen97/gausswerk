@@ -1108,7 +1108,7 @@ is in `gw-plugin-wasm`'s crate docs.
 
 The contract is `crates/gw-plugin-wasm/wit/gausswerk.wit`, whose comments describe every
 function and its limits. A plugin exports the interfaces it uses (`about`, the only one
-required, `menus`, `panels`, `sections`, `commands`, `tools`, `formats`, `jobs`, `events`, `answering`) and imports
+required, `menus`, `panels`, `sections`, `actions`, `tools`, `formats`, `jobs`, `events`, `answering`) and imports
 what the app provides (`host`, `registry`, `selecting`, `editing`, `app-control`,
 `job-control`, `tool-control`, `requests`, `widgets`, `viewport`). The plugin tells the app
 things by calling it, on handles the app lends or returns, never by returning records: so
@@ -1255,7 +1255,7 @@ module shows what):
   `requests.color`: Read Color, in `color_tool.rs`, copies the one clicked.
 - **Commands** (Opacity Filter): a panel made a command (`panel.set-command`, with its role
   on the commands rail) opens over the viewport, as the built-in ones do, and the
-  `commands` export says its main action: `action` sets the button's label on the
+  `actions` export says its main action: `action` sets the button's label on the
   `command-action` it's lent, with a tooltip, why it can't run now and what running it
   would make, asked again whenever the document or the plugin changes. `run-action` does
   it, as one undo step or a job, and the app shows the result, offers Update once a setting
@@ -1265,7 +1265,7 @@ module shows what):
   (`panel.set-selection-bar`).
 - **Tools made commands** (Set Floor, in `floor.rs`): a tool whose work ends in one action
   (`tool.set-command`) has the command panel while it's active, with its `options`, Cancel
-  and the same `commands` export's action, given the tool's id. Enter runs the action, and
+  and the same `actions` export's action, given the tool's id. Enter runs the action, and
   Cancel and Escape send the tool "cancel" (`tools.command`), which drops what was placed.
   Once `run-action` returns, the tool used before comes back; if it fails, the tool stays,
   its panel saying why.

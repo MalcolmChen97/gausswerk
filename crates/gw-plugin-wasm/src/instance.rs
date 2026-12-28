@@ -23,7 +23,7 @@ use crate::bindings::exports::gausswerk::plugin::formats;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
 use crate::bindings::exports::gausswerk::plugin::{
-    answering, commands, events, menus, panels, sections, tools,
+    actions, answering, events, menus, panels, sections, tools,
 };
 use crate::calls::Calls;
 use crate::cause::Cause;
@@ -264,7 +264,7 @@ pub(crate) struct Running {
     pub(crate) menus: Option<menus::Guest>,
     pub(crate) panels: Option<panels::Guest>,
     pub(crate) sections: Option<sections::Guest>,
-    pub(crate) commands: Option<commands::Guest>,
+    pub(crate) actions: Option<actions::Guest>,
     pub(crate) tools: Option<tools::Guest>,
     pub(crate) events: Option<events::Guest>,
     pub(crate) answering: Option<answering::Guest>,

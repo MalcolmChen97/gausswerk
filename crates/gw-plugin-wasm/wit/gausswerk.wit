@@ -17,7 +17,7 @@
 // through undo.
 //
 // Exports come in one interface per area (`about`, `menus`, `panels`,
-// `sections`, `commands`, `tools`, `formats`, `jobs`, `events`, `answering`). Only `about` is
+// `sections`, `actions`, `tools`, `formats`, `jobs`, `events`, `answering`). Only `about` is
 // required: the host looks for each of the others on its own, and a plugin
 // without one has none of what it adds. What a plugin adds (menu items,
 // panels, tools, formats) it registers in `about.register`.
@@ -601,7 +601,7 @@ interface registry {
         // docs/ux-grammar.md, "Commands"), for an operation that's set up, run
         // and closed: a button on the commands rail, in role `role`'s group
         // (see `tool.set-role`), opens it over the viewport, one command at a
-        // time. Its main action is `commands.action`'s; with none it's live,
+        // time. Its main action is `actions.action`'s; with none it's live,
         // its result following its settings. Fails for a role the app
         // doesn't have, or if another of the plugin's commands, a tool's
         // too, has its id.
@@ -716,9 +716,9 @@ interface registry {
         // Makes it a command with handles (the app's docs/ux-grammar.md),
         // for work that ends in one action: place points, then align. While
         // it's active the command panel over the viewport shows its options,
-        // Cancel, and its main action's button (`commands.action`), and its
+        // Cancel, and its main action's button (`actions.action`), and its
         // own button is on the commands rail, in its role's group.
-        // - Enter runs the action (`commands.run-action`), so the tool can't
+        // - Enter runs the action (`actions.run-action`), so the tool can't
         //   have it: neither key "enter" nor command "apply".
         // - Cancel and Escape send it "cancel" (`tools.command`), asked for
         //   with `set-takes` or not: it drops what was placed, or during a
@@ -1110,7 +1110,7 @@ interface widgets {
         add-switch: func(id: string, icon: string, label: string, on: bool) -> result<widget, string>;
     }
 
-    // A command's main action, lent to `commands.action`: a button at the
+    // A command's main action, lent to `actions.action`: a button at the
     // bottom of its panel. There's none until it has a label.
     resource command-action {
         // The button's text: what it does, as a verb ("Decimate").
@@ -1851,7 +1851,7 @@ interface jobs {
 
 // Edits to the document, asked for during the calls that may edit:
 // `menus.run-menu-item`, `panels.update`, `sections.reset`,
-// `sections.handle-moved`, `commands.run-action`, `events.on-event` (which
+// `sections.handle-moved`, `actions.run-action`, `events.on-event` (which
 // says after what), `answering.answered`, `jobs.run-job`, and a tool's `input`, `picked`, `gizmo-moved`, `hits`,
 // `command`, `deactivate` and `set-option`.
 //
@@ -2802,11 +2802,11 @@ interface sections {
     handle-moved: func(panel: string, drag: borrow<handle-drag>, doc: borrow<document>) -> result<_, string>;
 }
 
-// Commands, by the id of the panel (`registry.panel.set-command`) or tool
-// (`registry.tool.set-command`) made one: the main action at the bottom of
-// their panel. `panels.view` or `tools.options` draws the settings above it,
+// The main actions of the panels (`registry.panel.set-command`) and tools
+// (`registry.tool.set-command`) made commands, by their ids: the button at the
+// bottom of their panel. `panels.view` or `tools.options` draws the settings above it,
 // without a button of its own for it.
-interface commands {
+interface actions {
     use host.{document};
     use widgets.{command-action};
 
@@ -2891,7 +2891,7 @@ world full-plugin {
     import viewport;
     export panels;
     export sections;
-    export commands;
+    export actions;
     export tools;
     export formats;
     export jobs;

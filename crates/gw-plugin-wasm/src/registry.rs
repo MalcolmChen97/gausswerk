@@ -105,7 +105,7 @@ pub(crate) struct ToolLook {
     /// The commands it takes, with their labels.
     pub takes: BTreeMap<Command, String>,
     /// A command with handles (`tool.set-command`): its main action is
-    /// `commands.action`'s.
+    /// `actions.action`'s.
     pub command: bool,
 }
 
@@ -334,7 +334,7 @@ impl Registering {
 
 /// Why a command with handles can't take Enter for itself.
 const ENTER_IS_ITS_ACTIONS: &str =
-    "a tool that's a command has Enter for its main action (`commands.run-action`)";
+    "a tool that's a command has Enter for its main action (`actions.run-action`)";
 
 const ONLY_IN_REGISTER: &str = "only during `register`: the app sets it once, as the plugin loads";
 

@@ -102,7 +102,7 @@ impl Plugin for Example {
         filter.set_keywords(&["transparent".into(), "faint".into()])?;
         edit("isolated", "Isolated Splats")?;
         edit("brightness", "Brightness")?;
-        // Without an action (`commands.action`) it's live: it selects as the
+        // Without an action (`actions.action`) it's live: it selects as the
         // range changes.
         let range = app.add_panel("range", "Select by Range")?;
         range.set_command(names::role::SELECT)?;

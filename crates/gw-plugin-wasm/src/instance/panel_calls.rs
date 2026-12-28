@@ -55,21 +55,19 @@ impl Instance {
     }
 
     /// What command `panel`'s main action is, whose answer is to come: none
-    /// from a plugin without `commands`.
+    /// from a plugin without `actions`.
     pub(crate) fn ask_action(
         &self,
         panel: &str,
     ) -> Pending<Result<Option<CommandAction>, CallError>> {
         let panel = panel.to_owned();
         self.ask_flat(On::Document, move |running, doc| {
-            let Running {
-                store, commands, ..
-            } = running;
-            let Some(commands) = commands.as_ref() else {
+            let Running { store, actions, .. } = running;
+            let Some(actions) = actions.as_ref() else {
                 return Ok(Ok(None));
             };
             store.data_mut().ui.lend_action();
-            let said = crate::engine::now(commands.call_action(
+            let said = crate::engine::now(actions.call_action(
                 &mut *store,
                 &panel,
                 Resource::new_borrow(0),
@@ -84,16 +82,13 @@ impl Instance {
     /// and sends what it asks for to the frame hook.
     pub(crate) fn ask_run(&self, from: &Caller, id: &str) {
         let id = id.to_owned();
-        let call = move |Running {
-                             store, commands, ..
-                         }: &mut Running,
-                         doc| {
-            let Some(commands) = commands.as_ref() else {
-                return Ok(Err("the plugin doesn't export `commands`".into()));
+        let call = move |Running { store, actions, .. }: &mut Running, doc| {
+            let Some(actions) = actions.as_ref() else {
+                return Ok(Err("the plugin doesn't export `actions`".into()));
             };
             allowing(store, |store| {
                 crate::requests::by_the_user(store, |store| {
-                    crate::engine::now(commands.call_run_action(store, &id, doc))
+                    crate::engine::now(actions.call_run_action(store, &id, doc))
                 })
             })
         };

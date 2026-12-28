@@ -77,7 +77,7 @@ pub(crate) struct Building {
     series: usize,
     /// The row lent to `sections.row`, as the call has set it so far.
     row: Option<Row>,
-    /// The action lent to `commands.action`, as the call has set it so far.
+    /// The action lent to `actions.action`, as the call has set it so far.
     action: Option<CommandAction>,
 }
 
@@ -130,7 +130,7 @@ impl Building {
             .ok_or_else(|| format_err!("a `section-row` is only lent during `sections.row`"))
     }
 
-    /// Lends an action to `commands.action`, without a label.
+    /// Lends an action to `actions.action`, without a label.
     pub(crate) fn lend_action(&mut self) {
         self.action = Some(CommandAction::default());
     }
@@ -143,7 +143,7 @@ impl Building {
     fn lent_action(&mut self) -> engine::Result<&mut CommandAction> {
         self.action
             .as_mut()
-            .ok_or_else(|| format_err!("a `command-action` is only lent during `commands.action`"))
+            .ok_or_else(|| format_err!("a `command-action` is only lent during `actions.action`"))
     }
 
     /// Starts a view: the widgets drawn from here on are its.

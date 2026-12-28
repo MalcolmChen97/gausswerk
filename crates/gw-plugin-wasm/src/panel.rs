@@ -3,7 +3,7 @@
 //! describes its widgets as data (`view`); [`WasmPanel`] checks them, draws
 //! them with egui (see `widget.rs`) and sends what the user did back as
 //! events (`update`), then asks for the widgets again. A command's main
-//! action is the app's to draw, from what `commands.action` says. Its marks in the
+//! action is the app's to draw, from what `actions.action` says. Its marks in the
 //! viewport (`overlay`) are data too; a section's handles among them are
 //! dragged here, and the drags told to the plugin (`handle-moved`).
 
