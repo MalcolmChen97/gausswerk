@@ -1268,8 +1268,8 @@ interface panels {
 
     // The panel's widgets now, drawn on `ui`. Asked when the panel is
     // shown, after each event and whenever the document or the active object
-    // changes; kept otherwise. It runs while the app draws a frame, so it should be
-    // quick: its time limit is much shorter than other calls'. An error is
+    // changes; kept otherwise. It should be quick: the panel shows its last
+    // widgets, and the plugin's other calls wait, until it returns. An error is
     // shown in place of the widgets.
     view: func(panel: string, ui: borrow<ui>, doc: borrow<document>) -> result<_, string>;
     // The user changed or clicked a widget. May edit (see `editing`); an
@@ -1278,7 +1278,7 @@ interface panels {
     // What the panel draws in the viewport while it's open; nothing for
     // most. Asked like `view`: once, then after the plugin's events and menu
     // items, after the panel's `view`, and whenever the document or the
-    // selection's color changes; not when only the camera moves. Same short time limit as `view`.
+    // selection's color changes; not when only the camera moves. It should be quick, as `view`.
     overlay: func(panel: string, camera: borrow<camera>, painter: borrow<painter>, doc: borrow<document>) -> result<_, string>;
     // The panel's settings, kept between sessions by the app, in whatever
     // form the plugin likes (at most 64 kB), or none. Asked when the app
@@ -2787,8 +2787,8 @@ interface sections {
 
     // What section `panel`'s row says now, set on `row`. Asked when the
     // plugin loads, and again whenever the document or the plugin changes,
-    // whether the section is open or not. It runs while the app draws a
-    // frame, as `panels.view` does, with its time limit.
+    // whether the section is open or not. It should be quick, as
+    // `panels.view`.
     row: func(panel: string, row: borrow<section-row>, doc: borrow<document>) -> result<_, string>;
     // The user reset section `panel`, which its row offered
     // (`section-row.set-resettable`). May edit (see `editing`), as
@@ -2811,9 +2811,8 @@ interface commands {
     use widgets.{command-action};
 
     // What command `command`'s main action is now, set on `action`. Asked while
-    // it's open, again whenever the document or the plugin changes. It runs
-    // while the app draws a frame, as `panels.view` does, with its time
-    // limit. A tool's always has a label.
+    // it's open, again whenever the document or the plugin changes. It should
+    // be quick, as `panels.view`. A tool's always has a label.
     action: func(command: string, action: borrow<command-action>, doc: borrow<document>) -> result<_, string>;
     // Does command `command`'s main action: its button was clicked, or Enter
     // pressed, while it could run. May edit (see `editing`), as

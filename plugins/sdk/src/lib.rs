@@ -160,8 +160,8 @@ pub trait Plugin {
 
     // `panels`.
 
-    /// Draws panel `panel` with `ui`. Keep it quick: it runs while the app
-    /// draws a frame.
+    /// Draws panel `panel` with `ui`. Keep it quick: the panel shows
+    /// its last widgets, and the plugin's other calls wait, until it returns.
     fn view(panel: String, ui: &Ui, doc: &Document) -> Result<(), String> {
         let _ = (ui, doc);
         Err(format!("no panel {panel}"))

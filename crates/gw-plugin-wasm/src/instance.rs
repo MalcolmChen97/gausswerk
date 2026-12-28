@@ -194,8 +194,6 @@ pub(crate) struct Instance {
     pub(crate) template: Arc<Template>,
     /// Each call's time limit, in clock ticks.
     pub(crate) ticks: u64,
-    /// A panel's `view`'s and `overlay`'s.
-    pub(crate) view_ticks: u64,
     /// Counts the calls that may change what the plugin shows (menu
     /// items, events, loaded settings), so views, overlays and tool
     /// options kept from before can tell they're out of date.
@@ -353,20 +351,19 @@ impl Instance {
         }
     }
 
-    /// Makes a call (`f`), `on` the document or not, with `ticks` to
-    /// run, once sent; `deliver` gets its answer, or an error if it needs
-    /// the document and none is open by then. The changes the call made
-    /// through the plugin's kept handles go to the UI's side before its
-    /// answer does.
+    /// Makes a call (`f`), `on` the document or not, once sent; `deliver`
+    /// gets its answer, or an error if it needs the document and none is
+    /// open by then. The changes the call made through the plugin's kept
+    /// handles go to the UI's side before its answer does.
     fn call<R: Send + 'static>(
         &self,
-        ticks: u64,
         on: On,
         f: impl FnOnce(&mut Running, Resource<LentDocument>) -> crate::engine::Result<R>
         + Send
         + 'static,
         deliver: impl FnOnce(Result<R, CallError>) + Send + 'static,
     ) {
+        let ticks = self.ticks;
         let changes = self.change_sender.clone();
         let f = move |running: &mut Running, doc| {
             let result = f(running, doc);
@@ -392,7 +389,6 @@ impl Instance {
     /// (or why it failed) is to come.
     fn ask_flat<R: Send + 'static>(
         &self,
-        ticks: u64,
         on: On,
         f: impl FnOnce(&mut Running, Resource<LentDocument>) -> HostResult<R, CallError>
         + Send
@@ -401,7 +397,7 @@ impl Instance {
         let (deliver, pending) = crate::answer::pending();
         let deliver =
             move |answer: Result<Result<R, CallError>, CallError>| deliver(answer.and_then(|r| r));
-        self.call(ticks, on, f, deliver);
+        self.call(on, f, deliver);
         pending
     }
 
@@ -413,7 +409,7 @@ impl Instance {
         + Send
         + 'static,
     ) {
-        self.call(self.ticks, On::Nothing, f, |_| {});
+        self.call(On::Nothing, f, |_| {});
     }
 
     /// The changes the plugin's calls made to its menu items and tools,
@@ -472,7 +468,7 @@ impl Instance {
         let deliver = move |reply: Result<Result<Reply, String>, CallError>| {
             deliver(reply.and_then(|r| r.map_err(CallError::Plugin)))
         };
-        self.call(self.ticks, On::Document, call, deliver);
+        self.call(On::Document, call, deliver);
     }
 
     /// Tells panel `panel` what the user did; `deliver` gets its reply.
@@ -680,22 +676,18 @@ impl Instance {
     /// Asks for tool `tool`'s options, or why they can't be shown.
     pub(crate) fn ask_options(&self, tool: &str) -> Pending<Result<Vec<Widget>, CallError>> {
         let tool = tool.to_owned();
-        self.ask_flat(
-            self.view_ticks,
-            On::Document,
-            move |Running { store, tools, .. }, doc| {
-                let tools = tools.as_ref().expect(NO_TOOLS);
-                store.data_mut().ui.begin();
-                let viewed = crate::engine::now(tools.call_options(
-                    &mut *store,
-                    &tool,
-                    Resource::new_borrow(0),
-                    doc,
-                ));
-                let widgets = store.data_mut().ui.end();
-                Ok(viewed?.and(widgets).map_err(CallError::Plugin))
-            },
-        )
+        self.ask_flat(On::Document, move |Running { store, tools, .. }, doc| {
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            store.data_mut().ui.begin();
+            let viewed = crate::engine::now(tools.call_options(
+                &mut *store,
+                &tool,
+                Resource::new_borrow(0),
+                doc,
+            ));
+            let widgets = store.data_mut().ui.end();
+            Ok(viewed?.and(widgets).map_err(CallError::Plugin))
+        })
     }
 
     pub(crate) fn load_settings(&self, panel: &str, saved: &str) {

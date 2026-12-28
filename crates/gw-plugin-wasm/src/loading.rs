@@ -38,10 +38,11 @@ use crate::{Instance, Owner, Running, Template, WIT_VERSION, WasmPlugin, deadlin
 /// What each plugin gets.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    /// How long one call may run before it's stopped.
+    /// How long one call may run before it's stopped and the plugin switched
+    /// off, a panel's `view` as any other: a slow one holds up the plugin's
+    /// own calls, never a frame. Generous, as it's counted by the clock: a
+    /// quick call takes long too when the computer is busy.
     pub time: Duration,
-    /// How long a panel's `view` may run: it runs while a frame is drawn.
-    pub view_time: Duration,
     /// How long reading or writing a file may take.
     pub file_time: Duration,
     /// How much memory the plugin may grow to, in bytes.
@@ -55,7 +56,6 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             time: Duration::from_secs(5),
-            view_time: Duration::from_millis(50),
             file_time: Duration::from_secs(60),
             memory: 1 << 30,
             // On the web the app's whole memory is 4 GB (a 32-bit
@@ -582,7 +582,6 @@ impl Prepared {
                 outbox: RefCell::default(),
                 template: Arc::new(template),
                 ticks: ticks(limits.time),
-                view_ticks: ticks(limits.view_time),
                 changes: Cell::new(0),
                 answers: crate::answer::Answers::new(),
                 shows: crate::answer::Answers::new(),

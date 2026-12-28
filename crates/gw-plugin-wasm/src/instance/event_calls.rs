@@ -109,6 +109,6 @@ impl Instance {
                 answer(Ok(reply));
             }
         };
-        self.call(self.ticks, On::DocumentIfOpen, call, deliver);
+        self.call(On::DocumentIfOpen, call, deliver);
     }
 }

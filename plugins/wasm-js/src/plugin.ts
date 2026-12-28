@@ -41,9 +41,8 @@ let counted: { revision: bigint; splats: number } | undefined;
 /** Counts and selects the splats below an opacity set with a slider, kept
  * between sessions. */
 export const panels: typeof Panels = {
-  // It runs while the app draws a frame, so it only shows what `update` worked
-  // out: counting a large cloud here could run over the short time limit `view`
-  // calls have.
+  // The panel shows its last widgets until this returns, so it only shows what
+  // `update` worked out: counting a large cloud here would hold it up.
   view(_panel, ui, doc) {
     ui.slider("threshold", "Opacity below", threshold, 0, 1).setDecimals(2);
     // Greyed out once the document has changed since the count.

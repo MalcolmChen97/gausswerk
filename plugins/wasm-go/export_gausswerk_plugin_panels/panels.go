@@ -30,9 +30,9 @@ type count struct {
 	splats   int
 }
 
-// View draws the panel's widgets on ui. It runs while the app draws a frame,
-// so it only shows what Update worked out: counting a large cloud here could
-// run over the short time limit view calls have.
+// View draws the panel's widgets on ui. The panel shows its last widgets until
+// this returns, so it only shows what Update worked out: counting a large cloud
+// here would hold it up.
 func View(panel string, ui *widgets.Ui, doc *host.Document) reply.Result {
 	defer ui.Drop() // see Register in export_gausswerk_plugin_about
 	defer doc.Drop()

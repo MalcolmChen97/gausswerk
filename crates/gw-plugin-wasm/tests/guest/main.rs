@@ -105,13 +105,12 @@ fn file_at(path: &Path, text: &str) -> SourceFile {
 }
 
 /// The app's limits, but with more time for calls than a stalled machine
-/// takes: the limits count time by the clock, so a call of a millisecond goes
-/// over the app's 50 ms for a view if its thread has to wait for a processor,
-/// as it may with many tests at once. A test of a limit sets its own.
+/// takes: a limit counts time by the clock, and with many tests at once a
+/// call of a millisecond may wait seconds for a processor. A test of a limit
+/// sets its own.
 fn limits() -> Limits {
     Limits {
         time: Duration::from_secs(60),
-        view_time: Duration::from_secs(60),
         ..Limits::default()
     }
 }

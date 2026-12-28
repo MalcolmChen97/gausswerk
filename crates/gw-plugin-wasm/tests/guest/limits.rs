@@ -20,12 +20,14 @@ fn a_plugin_that_panics_or_grabs_too_much_memory_is_switched_off() {
     }
 }
 
-/// A call over its time limit switches the plugin off: stopped there
-/// natively, and on wcmp, which can't stop it, once it returns.
+/// On wcmp a call over its time limit can't be stopped, but switches the
+/// plugin off once it returns. (Natively it's stopped:
+/// `a_plugin_that_runs_too_long_is_stopped_and_switched_off`.)
 #[test]
-fn a_call_over_its_time_limit_switches_the_plugin_off() {
+#[cfg(wcmp)]
+fn a_call_over_its_time_limit_switches_the_plugin_off_on_wcmp() {
     let limits = Limits {
-        view_time: Duration::ZERO,
+        time: Duration::ZERO,
         ..limits()
     };
     let Some(plugin) = load(limits) else {
@@ -34,10 +36,6 @@ fn a_call_over_its_time_limit_switches_the_plugin_off() {
     let err = plugin.view("filter", &document()).unwrap_err();
     assert!(matches!(err, CallError::Trapped(_)), "{err}");
     let why = plugin.broken().expect("switched off");
-    if cfg!(wcmp) {
-        assert!(why.starts_with("it ran for "), "{why}");
-        assert!(why.ends_with(" ms, over its time limit of 0 ms"), "{why}");
-    } else {
-        assert!(why.contains("interrupt"), "{why}");
-    }
+    assert!(why.starts_with("it ran for "), "{why}");
+    assert!(why.ends_with(" ms, over its time limit of 0 ms"), "{why}");
 }

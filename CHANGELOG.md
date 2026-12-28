@@ -266,6 +266,8 @@ What's new:
   longer opens by itself when its plugin is installed or the page loads; `editing.merge-splats` and
   `set-layer-transform` fail in the call for values they can't take; and cancelling a `step` gives back
   the room its edits took.
+- A sandboxed plugin is no longer switched off when its panel takes more than 50 ms to answer, as
+  any may on a busy computer: a panel has 5 seconds, as the plugin's other calls do.
 
 ## 0.8.0
 

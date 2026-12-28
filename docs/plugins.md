@@ -1238,8 +1238,8 @@ ones, or a layer's.
   field shows what the user is typing until they leave it, whatever a view says it has, so
   the plugin needn't hold on to it; an event's
   `done` is false while the user is still dragging, so a plugin can preview on each and
-  make one undoable edit at the end. `view` runs while a frame is drawn and has a short
-  time limit, so do slow work in `update`: a picture (`make-picture`) is made once and
+  make one undoable edit at the end. The panel shows its last widgets until `view` returns,
+  so do slow work in `update`: a picture (`make-picture`) is made once and
   shown by its handle, as the filter's map is, made again only when the document changes.
   Panels can also draw over the viewport (`overlay`, with the `camera` and a `painter`:
   lines and markers in the scene, paths, circles and text on the screen), keep settings,

@@ -103,9 +103,9 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
         .count
         .as_ref()
         .is_some_and(|c| c.revision == revision && c.threshold == threshold);
-    // `view` has to be quick (50 ms), and counting takes about 9 ms per
-    // million splats: here only for smaller clouds, else in `update` when
-    // the slider is let go or Count is clicked (5 s).
+    // The panel shows its last widgets until `view` returns, and counting
+    // takes about 9 ms per million splats: here only for smaller clouds, else
+    // in `update` when the slider is let go or Count is clicked.
     if !fresh && !filter.dragging && doc.splat_count() <= COUNT_IN_VIEW {
         filter.count = Some(count_below(doc, threshold, revision)?);
         fresh = true;

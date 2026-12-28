@@ -74,14 +74,13 @@ impl Instance {
                 reply,
             }))
         };
-        self.ask_tool_call(self.ticks, f)
+        self.ask_tool_call(f)
     }
 
-    /// Makes `f`, one of a tool's calls on the document, with `ticks` to
-    /// run, whose answer is to come.
+    /// Makes `f`, one of a tool's calls on the document, whose answer is to
+    /// come.
     fn ask_tool_call(
         &self,
-        ticks: u64,
         f: impl FnOnce(
             &mut Running,
             Resource<LentDocument>,
@@ -93,14 +92,14 @@ impl Instance {
         let deliver = move |answer: Result<crate::tool::ToolAnswer, CallError>| {
             deliver(answer.unwrap_or_else(|e| Err(e.to_string())))
         };
-        self.call(ticks, On::Document, f, deliver);
+        self.call(On::Document, f, deliver);
         pending
     }
 
     /// Tool `tool`'s marks, as `camera` sees the scene: an answer with
     /// nothing else in it, or none in place of the marks to keep those
     /// drawn. Nothing can be asked of the app: it runs outside
-    /// [`allowing`](crate::allowing). Short, as a view is: it's asked as the tool is drawn.
+    /// [`allowing`](crate::allowing).
     pub(crate) fn ask_marks(
         &self,
         tool: &str,
@@ -119,7 +118,7 @@ impl Instance {
                 reply: Reply::take(base, store),
             }))
         };
-        self.ask_tool_call(self.view_ticks, f)
+        self.ask_tool_call(f)
     }
 
     /// What tool `tool` does about `input`. A press, release or key counts
@@ -294,6 +293,6 @@ impl Instance {
         let deliver = move |reply: Result<Result<Reply, String>, CallError>| {
             deliver(reply.and_then(|r| r.map_err(CallError::Plugin)))
         };
-        self.call(self.ticks, On::Document, call, deliver);
+        self.call(On::Document, call, deliver);
     }
 }

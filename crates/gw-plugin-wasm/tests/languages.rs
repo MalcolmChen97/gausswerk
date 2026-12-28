@@ -70,7 +70,6 @@ impl Guest {
 fn limits() -> Limits {
     Limits {
         time: Duration::from_secs(60),
-        view_time: Duration::from_secs(60),
         ..Limits::default()
     }
 }
