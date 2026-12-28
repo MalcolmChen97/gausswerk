@@ -32,25 +32,30 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # A hung test shouldn't burn the default six hours. Three times a usual run, as one
-    # without the cache takes that long: when Cargo.lock changed, rust-cache drops what's
-    # over a week old, which can be every dependency. A run stopped here saves no cache, so
-    # with less time than that the next one would start from nothing and be stopped too.
-    timeout-minutes: 100
+    # Room for a run without a cache, which takes some four times a usual one: after a new
+    # stable Rust, or a week without a run, when GitHub drops the cache. One stopped before
+    # its builds are done saves none, so with less time than that the next run would start
+    # from nothing and be stopped too. A hung test is stopped sooner, by its step's limit.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
         with:
           # The history and tags, for the plugin API's check against the last release.
           fetch-depth: 0
-      # Installs the pinned nightly's rustfmt (rustc, cargo and rustfmt: some 20 s) for
-      # the imports' grouping.
-      - name: Formatting
-        run: cargo xtask fmt --check
-      - name: Linux system libraries
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
-      # For the sandboxed-plugin tests, which build the example guest (they skip without
-      # it), and the guests' clippy.
-      - run: rustup target add wasm32-wasip2
+      # Only the pinned stable, until the cache is restored: rust-cache's key has the version of
+      # every toolchain that's installed, and it restores nothing of a run with others. So the
+      # runner image's own Rust goes, whose version changes with the image, and the pinned
+      # nightly is installed after (by Formatting, the first command that needs it): a new one
+      # keeps what stable built.
+      - name: The pinned Rust alone
+        run: |
+          rustup toolchain install --no-self-update
+          pinned=$(rustup show active-toolchain | cut -d ' ' -f 1)
+          rustup default "$pinned"
+          rustup toolchain list --quiet | awk -v pinned="$pinned" '$0 != pinned' | xargs -r rustup toolchain uninstall
+          # For the sandboxed-plugin tests, which build the example guest (they skip without
+          # it), and the guests' clippy.
+          rustup target add wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
         with:
           # Pull requests read main's cache but don't write their own over it.
@@ -58,7 +63,14 @@ jobs:
           # What dylint runs the lints with, built once for each nightly.
           cache-directories: ~/.dylint_drivers
           # Not `cache-on-failure`: a run that fails early would save the little it built,
-          # and the ones after it find that cache and don't save a whole one over it.
+          # and the ones after it find that cache and don't save a whole one over it. It's
+          # turned on below, once everything is built.
+      # Installs the pinned nightly's rustfmt (rustc, cargo and rustfmt: some 20 s) for
+      # the imports' grouping.
+      - name: Formatting
+        run: cargo xtask fmt --check
+      - name: Linux system libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
       - uses: taiki-e/install-action@v2
         # cargo-about pinned: another version may write the notices differently. dylint too:
         # one may not work with the pinned nightly.
@@ -118,11 +130,21 @@ jobs:
         run: cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins
         env:
           RUSTDOCFLAGS: -D warnings
+      # The two test steps' builds, before either runs, so that a test that fails or hangs
+      # doesn't lose them: from here on the cache is saved whatever happens (the variable is
+      # what rust-cache's own step looks at when the job ends).
+      - name: Build the tests
+        run: |
+          cargo test --no-run --workspace --features gausswerk/wasm-plugins
+          cargo test --no-run -p gw-plugin-wasm --features wcmp
+          echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       # One build for both: the workspace's tests, and the app's with sandboxed and
       # example plugins (the app's tests are GPU tests, so most of them skip here).
       - name: Tests
+        timeout-minutes: 30
         run: cargo test --workspace --features gausswerk/wasm-plugins
       # The web's host code for sandboxed plugins, on wcmp over wasmtime: the browser's
       # engine differs from wasmtime in what it accepts.
       - name: Tests, sandboxed plugins on the web's engine (wcmp, natively)
+        timeout-minutes: 15
         run: cargo test -p gw-plugin-wasm --features wcmp
