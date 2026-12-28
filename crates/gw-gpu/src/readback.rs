@@ -179,11 +179,29 @@ impl Readback {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
+        size: [u32; 2],
+        bytes_per_texel: u32,
+    ) {
+        self.copy_texture_area(encoder, texture, [0, 0], size, bytes_per_texel);
+    }
+
+    /// [`Self::copy_texture_rows`] of the `width` × `height` texels from
+    /// `[x, y]` on.
+    pub fn copy_texture_area(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+        [x, y]: [u32; 2],
         [width, height]: [u32; 2],
         bytes_per_texel: u32,
     ) {
         encoder.copy_texture_to_buffer(
-            texture.as_image_copy(),
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
             wgpu::TexelCopyBufferInfo {
                 buffer: &self.staging,
                 layout: wgpu::TexelCopyBufferLayout {

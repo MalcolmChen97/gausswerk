@@ -36,6 +36,7 @@ mod properties;
 mod rail;
 mod readbacks;
 mod recipes;
+mod sampling;
 #[cfg(feature = "wasm-plugins")]
 mod sandboxed;
 mod scene;
@@ -112,6 +113,7 @@ pub(crate) struct GausswerkApp {
     /// Finding the surface point at a pixel, for focus or a tool, and the
     /// camera turning to a focused point.
     picking: picking::Picking,
+    sampling: sampling::Sampling,
     /// Actions from tools and panels, applied once all panels have been drawn.
     frame_actions: Vec<ToolAction>,
     axes: axes_editor::Axes,
@@ -278,6 +280,7 @@ impl GausswerkApp {
             selecting: selecting::Selecting::default(),
             readbacks: readbacks::Readbacks::default(),
             picking: picking::Picking::default(),
+            sampling: sampling::Sampling::default(),
             frame_actions: Vec::new(),
             axes: axes_editor::Axes::default(),
             viewport: viewport_area::ViewportArea::default(),

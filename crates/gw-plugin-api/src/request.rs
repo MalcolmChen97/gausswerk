@@ -137,6 +137,20 @@ pub enum Request {
     /// cursor, ask again only once the last pick has answered; asking on
     /// every move gets no answers until it stops.
     Pick { at: [f32; 2] },
+    /// The color seen in the circle of `radius` pixels around a viewport pixel
+    /// (see [`crate::ToolContext::to_viewport_px`]), averaged: of splats and
+    /// meshes in any layer, locked ones and textures included, without tints,
+    /// the grid, the background and what plugins draw. With `lit` it's the
+    /// color on screen, with the scene's lights, shadows, exposure and tone
+    /// mapping; else the surface's own, what the light falls on.
+    ///
+    /// The scene is drawn again for each, one a frame, so ask on a click
+    /// rather than whenever the pointer moves.
+    Color {
+        at: [f32; 2],
+        radius: f32,
+        lit: bool,
+    },
     /// The splats `filter` keeps, run over them on the GPU, without
     /// changing the selection.
     Hits(ShaderFilter),
@@ -186,6 +200,9 @@ pub enum Answer {
     /// To [`Request::Pick`]: the point, or `None` if nothing solid is seen
     /// there.
     Pick(Option<Vec3>),
+    /// To [`Request::Color`]: the color (sRGB, 0–1), or `None` if nothing is
+    /// seen there.
+    Color(Option<Vec3>),
     /// To [`Request::Hits`]: bit `i % 32` of word `i / 32` is set if
     /// splat `i` was kept.
     Hits(Vec<u32>),
@@ -208,6 +225,14 @@ impl Answer {
     pub fn pick(&self) -> Option<Option<Vec3>> {
         match self {
             Self::Pick(point) => Some(*point),
+            _ => None,
+        }
+    }
+
+    /// The color seen (`Some(None)`: nothing is seen there).
+    pub fn color(&self) -> Option<Option<Vec3>> {
+        match self {
+            Self::Color(color) => Some(*color),
             _ => None,
         }
     }

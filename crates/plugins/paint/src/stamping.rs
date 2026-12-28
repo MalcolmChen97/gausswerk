@@ -154,7 +154,6 @@ mod tests {
             cloud.sh_rest.extend([rest; 3]);
         }
         let stroke = PaintStroke {
-            sample: false,
             paint: Paint {
                 strength: 1.0,
                 ..Default::default()

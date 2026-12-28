@@ -15,8 +15,6 @@ use super::{
 };
 
 pub(super) struct PaintStroke {
-    /// Picks up the color instead of painting.
-    pub(super) sample: bool,
     pub(super) paint: Paint,
     pub(super) hardness: f32,
     /// Only selected splats (and faces) get paint.
@@ -39,7 +37,7 @@ impl PaintStroke {
         let blends = self.blending.is_some();
         let stamps = self.stamping.is_some();
         StrokeUse::Tool {
-            preview: (!self.sample).then_some(PaintPreview {
+            preview: Some(PaintPreview {
                 only_selected: self.masked,
                 hardness: Some(self.hardness),
                 falloff_span: 1.0 / self.reach(),
@@ -54,11 +52,10 @@ impl PaintStroke {
     }
 
     /// The depth limit the stroke's steps take with `setting` the shared
-    /// one: picking up a color, blending and stamping look at the surface,
-    /// not through it (a blend through the depth would mix in the colors
+    /// one: blending and stamping look at the surface, not through it (a blend through the depth would mix in the colors
     /// of what's hidden behind).
     pub(super) fn depth(&self, setting: DepthLimit) -> DepthLimit {
-        let surface = self.sample || self.blending.is_some() || self.stamping.is_some();
+        let surface = self.blending.is_some() || self.stamping.is_some();
         match setting {
             DepthLimit::Off if surface => DepthLimit::SURFACE,
             depth => depth,

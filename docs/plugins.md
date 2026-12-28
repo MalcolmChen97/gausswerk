@@ -756,6 +756,7 @@ editor context to act on it (make an edit, ask again):
 | `Request` | `Answer`, read with |
 |---|---|
 | `Pick { at }`: the surface point at a viewport pixel | `pick()`: the point, or `None` where there's no surface |
+| `Color { at, radius, lit }`: the average color seen in a circle around a viewport pixel, of any layer, as lit on screen or the surfaces' own | `color()`: the color (sRGB, 0–1), or `None` where nothing is seen |
 | `JobEnded(handle)`: the end of a job (below) | `job()`: how it ended |
 | `Hits(filter)`: the splats a `ShaderFilter` keeps | `into_hits()`: a bit per splat (bit `i % 32` of word `i / 32`) |
 | `Values(shader)`: a number per splat (below) | `into_values()`: the values, or the shader's error |

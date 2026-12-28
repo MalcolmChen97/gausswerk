@@ -15,9 +15,7 @@ use crate::{Command, Document, SplatState, SplatsEdit};
 
 mod faces;
 
-pub use self::faces::{
-    FacePaint, SurfaceTriangle, average_face_color, preview_paint, stroke_face_paints,
-};
+pub use self::faces::{FacePaint, SurfaceTriangle, preview_paint, stroke_face_paints};
 pub(crate) use self::faces::{paint_faces, selected_face_surface};
 
 /// Rec. 709 luma weights.

@@ -117,6 +117,10 @@ pub struct Lighting {
     /// in it shade meshes. `None`: only meshes cast the sun's shadows,
     /// unless relighting's own region ([`crate::Relight::region`]) is set.
     pub splat_shadow_region: Option<(Vec3, f32)>,
+    /// Draws meshes in their own colors (base color and emission), as if all
+    /// their materials were unlit. Splats are lit by what's in
+    /// [`crate::FrameParams`]; exposure and tone mapping still apply.
+    pub unlit: bool,
 }
 
 impl Default for Lighting {
@@ -132,6 +136,7 @@ impl Default for Lighting {
             tone_mapping: ToneMapping::Neutral,
             contact_shadows: None,
             splat_shadow_region: None,
+            unlit: false,
         }
     }
 }

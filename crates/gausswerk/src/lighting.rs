@@ -52,6 +52,7 @@ pub(crate) fn to_render(settings: &LightingSettings, up: UpAxis) -> Lighting {
         }),
         // The app sets it from the document (`ShadowRegion`).
         splat_shadow_region: None,
+        unlit: false,
     }
 }
 

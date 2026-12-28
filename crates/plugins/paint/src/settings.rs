@@ -27,6 +27,7 @@ pub(super) struct Settings {
     blend: bool,
     stamp: bool,
     aligned: bool,
+    pick_lit: bool,
 }
 
 impl Default for Settings {
@@ -52,6 +53,7 @@ impl From<&PaintTool> for Settings {
             blend: tool.effect == Effect::Blend,
             stamp: tool.effect == Effect::Stamp,
             aligned: tool.aligned,
+            pick_lit: tool.pick_lit,
         }
     }
 }
@@ -91,5 +93,6 @@ impl Settings {
             _ => Effect::Paint,
         };
         tool.aligned = self.aligned;
+        tool.pick_lit = self.pick_lit;
     }
 }

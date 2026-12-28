@@ -205,7 +205,10 @@ impl SceneRenderer {
                 .eye
                 .extend(camera.orthographic as u32 as f32)
                 .to_array(),
-            forward: camera.forward.extend(0.0).to_array(),
+            forward: camera
+                .forward
+                .extend(lighting.unlit as u32 as f32)
+                .to_array(),
             sun_dir: sun.map_or([0.0; 4], |(d, _)| d.extend(1.0).to_array()),
             sun_color: sun.map_or([0.0; 4], |(_, c)| {
                 c.extend(shadow.enabled as u32 as f32).to_array()

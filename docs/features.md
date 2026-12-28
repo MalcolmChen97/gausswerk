@@ -41,7 +41,7 @@ or open Help → Controls for every shortcut.
 
 | | Key | |
 |---|---|---|
-| **Paint** | P | Paints or tints splats and mesh faces, or changes how opaque splats are. Blend smooths blotches and seams, and Stamp copies colors from elsewhere in the scene. Ctrl+click picks up the color under the brush, or sets where Stamp copies from. |
+| **Paint** | P | Paints or tints splats and mesh faces, or changes how opaque splats are. Blend smooths blotches and seams, and Stamp copies colors from elsewhere in the scene. Ctrl+click picks up the color under the brush, from any layer, or sets where Stamp copies from. |
 | **Bake Lighting** |  | Bakes the active splat layer's relit look (the Scene's Relight) into its splats' colors, so it looks the same in other splat viewers and in what you export. |
 
 ## Measure

@@ -142,7 +142,7 @@ fn surface_cut(in: VsOut, front: bool, cut: bool) -> Surfaced {
         s.sky = sky_occlusion(in.world, geometric_n, n);
     }
     s.emissive = draw.color * material.emissive.rgb * emissive_value;
-    s.unlit = material.emissive.w != 0.0;
+    s.unlit = material.emissive.w != 0.0 || frame.forward.w != 0.0;
     return Surfaced(s, alpha, geometric_n);
 }
 

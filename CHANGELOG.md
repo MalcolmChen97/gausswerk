@@ -36,8 +36,14 @@ only.
 - View → Walk Mode has right-drag walk on the ground rather than fly, as Tab does while
   right-dragging.
 
+- **Paint can pick colors with lighting**: with Pick colors with lighting under More options,
+  Ctrl + click takes the color as it is on screen; without it, the surface's own.
+
 ### Changed
 
+- **Paint picks up any color you see**: Ctrl + click takes the average color under the brush from
+  splats and meshes in every layer, textures and locked splats included, where it saw the active layer's alone.
+  It says so when there's nothing there.
 - **Big scenes are faster, and keep their color.** Moving, turning and painting many splats, and
   undoing it, takes a fraction of the time, and an edit made while a job or a sandboxed plugin
   reads the scene no longer copies all of it. The web app opens a scene of 12 million splats some three times
@@ -147,7 +153,7 @@ What breaks plugins, by subject, with what to change:
   - Private to `gw_core`: `attributes::{Evaluator, format_significant, hsv, top_eigenvalues}`,
     `color::linear_to_srgb`, `layer::bake_color`, `mesh::smooth_normals`, `paint::layer_looks`,
     `sh_bands::highest_band`, `soft::selection_points`, `capture::depth::unpack_normal` and some
-    constants: copy what you used. For `scene_setup::set_length`, put an `Edit::MoveScene` and an
+    constants: copy what you used. `paint::average_face_color` is gone: ask for `Request::Color`. For `scene_setup::set_length`, put an `Edit::MoveScene` and an
     `Edit::SetUnits` in an `Edit::Batch`.
   - `Shape::triangles` takes no material: `primitive::to_mesh(shape.triangles(detail), material)`
     makes the mesh. `Plane::moved(scene_move)` is `scene_move.plane(plane)`.
@@ -175,6 +181,8 @@ What's new:
   tools and menu items their context and makes the edits they ask for (docs/plugins.md, "Testing").
 - **Files and folders to read**, on the web too: `Request::OpenFiles` and `Request::OpenFolder` are
   answered with a `PickedFiles`.
+- **The color seen**: `Request::Color` is answered with the average color in a circle of the viewport,
+  of any layer, as lit on screen or the surfaces' own.
 - **Results made again**: `ctx.replace_edit(key, named)` undoes the last edit made with `key` first, and an
   attribute or shader filter's preview ends by itself once it isn't asked for.
 - **What items say of themselves**: `help`, a few sentences beside the tooltip's `description`, from

@@ -985,6 +985,7 @@ fn wait_for_picks(harness: &mut Harness<'_, GausswerkApp>) {
         if app.picking.pending.is_none()
             && app.picking.queued.is_none()
             && app.picking.request.is_none()
+            && !app.sampling.is_busy()
         {
             // The tool reads the answer in its next frame.
             harness.step();

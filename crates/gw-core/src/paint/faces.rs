@@ -365,33 +365,6 @@ pub(crate) fn selected_face_surface(doc: &Snapshot) -> Vec<SurfaceTriangle> {
     out
 }
 
-/// The average shown color (display, 0..1) of placed primitives' vertices,
-/// weighted; `None` if they have no weight.
-pub fn average_face_color(doc: &Document, faces: &[FacePaint]) -> Option<(Vec3, f32)> {
-    let placed: HashMap<PlacedPrimitive, &Primitive> = doc
-        .placed_primitives()
-        .into_iter()
-        .map(|p| (p.key, p.primitive))
-        .collect();
-    let (mut sum, mut total) = (Vec3::ZERO, 0.0);
-    for f in faces {
-        let (Some(p), Some(color)) = (placed.get(&f.key), shown_color(doc, &f.key)) else {
-            continue;
-        };
-        let base = Vec3::from_slice(&p.material.base_color[..3]);
-        for (v, &w) in f.weights.iter().enumerate().filter(|(_, w)| **w > 0.0) {
-            let vertex = p
-                .colors
-                .as_ref()
-                .map_or(Vec3::ONE, |c| Vec3::from_slice(&c[v][..3]));
-            let shown = linear_to_srgb(color * (base * vertex));
-            sum += shown * w;
-            total += w;
-        }
-    }
-    (total > 1e-6).then(|| (sum / total, total))
-}
-
 fn srgb_to_linear(c: Vec3) -> Vec3 {
     c.to_array().map(color::srgb_to_linear).into()
 }
@@ -456,16 +429,6 @@ mod tests {
         let shown = linear_to_srgb(Vec3::from_slice(&colors[1][..3]));
         let expected = linear_to_srgb(Vec3::new(0.5, 0.0, 0.0)).lerp(Vec3::Y, 0.5);
         assert!((shown - expected).length() < 1e-4, "{shown} vs {expected}");
-        let (average, _) = average_face_color(
-            &doc,
-            &[FacePaint {
-                key: doc.placed_primitives()[0].key,
-                weights: vec![0.0, 1.0, 0.0, 0.0],
-                only: None,
-            }],
-        )
-        .unwrap();
-        assert!((average - expected).length() < 1e-4);
         h.undo(&mut doc);
         assert!(primitive(&doc).colors.is_none());
     }

@@ -134,7 +134,7 @@ impl CallbackTrait for ViewportCallback {
             }
             // Everything is drawn here, into the float target; `paint` only
             // draws that onto the window.
-            let size = self.frame.viewport_px.map(|v| v.round() as u32);
+            let size = target_size(self.frame.viewport_px);
             target.start(device, size);
             let draw = ViewportDraw {
                 renderer,
@@ -204,6 +204,52 @@ pub(crate) struct FrameExtras {
     pub geometry: gw_core::scene_geometry::SceneGeometry,
 }
 
+/// The view of the viewport `rect` as it's drawn into `render_rect`
+/// ([`viewport_shape`]).
+pub(crate) struct DrawnView {
+    view: glam::Mat4,
+    proj: glam::Mat4,
+    viewport_px: [f32; 2],
+    /// Pixel positions the GPU is given are the viewport's (`rect`'s): this
+    /// moves them to where `rect` is in what's drawn.
+    pub offset: [f32; 2],
+}
+
+impl DrawnView {
+    /// Its camera, for a view of its own at the same size.
+    pub(crate) fn camera(&self) -> gw_plugin_api::ViewCamera {
+        let [width, height] = target_size(self.viewport_px);
+        gw_plugin_api::ViewCamera {
+            view: self.view,
+            proj: self.proj,
+            width,
+            height,
+        }
+    }
+}
+
+/// The size of the target a view of `viewport_px` pixels is drawn into.
+fn target_size(viewport_px: [f32; 2]) -> [u32; 2] {
+    viewport_px.map(|v| v.round() as u32)
+}
+
+pub(crate) fn drawn_view(
+    ppp: f32,
+    rect: egui::Rect,
+    render_rect: egui::Rect,
+    camera: &OrbitCamera,
+) -> DrawnView {
+    let render_rect = drawn_rect(rect, render_rect);
+    let proj = camera.projection_matrix(rect.width() / rect.height().max(1.0));
+    let offset = (rect.min - render_rect.min) * ppp;
+    DrawnView {
+        view: camera.view_matrix(),
+        proj: widen_projection(proj, rect, render_rect),
+        viewport_px: [render_rect.width() * ppp, render_rect.height() * ppp],
+        offset: [offset.x, offset.y],
+    }
+}
+
 /// The paint callback that renders the meshes, background and splats of the
 /// viewport `rect` into `render_rect`, which holds it: the same view drawn
 /// past the viewport's edges (under the Floating theme's see-through
@@ -217,16 +263,13 @@ pub(crate) fn viewport_shape(
     settings: &ViewSettings,
     extras: FrameExtras,
 ) -> egui::Shape {
-    let ppp = ctx.pixels_per_point();
-    let view = camera.view_matrix();
-    let proj = camera.projection_matrix(rect.width() / rect.height().max(1.0));
     let render_rect = drawn_rect(rect, render_rect);
-    let proj = widen_projection(proj, rect, render_rect);
-    let viewport_px = [render_rect.width() * ppp, render_rect.height() * ppp];
-    // Pixel positions the GPU is given are the viewport's (`rect`'s): move
-    // them to where `rect` is in what's drawn.
-    let offset = (rect.min - render_rect.min) * ppp;
-    let offset = [offset.x, offset.y];
+    let DrawnView {
+        view,
+        proj,
+        viewport_px,
+        offset,
+    } = drawn_view(ctx.pixels_per_point(), rect, render_rect, camera);
     let pick = extras.pick.map(|p| offset_px(p, offset));
     let selection = extras.selection.map(|request| SelectionRequest {
         shape: offset_shape(request.shape, offset),

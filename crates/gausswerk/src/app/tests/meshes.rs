@@ -857,6 +857,120 @@ fn paint_brush_paints_mesh_faces() {
     assert_eq!(harness.state().session.shared.face_counts.selected, 2);
 }
 
+/// The color Paint paints with after a Ctrl + click at `at`.
+fn picked_color(harness: &mut Harness<'_, GausswerkApp>, at: Pos2) -> Vec3 {
+    set_modifiers(harness, Modifiers::COMMAND);
+    click_and_pick(harness, at, Modifiers::COMMAND);
+    set_modifiers(harness, Modifiers::NONE);
+    let app = harness.state_mut();
+    let paint = app.tool.active.expect("Paint is active");
+    let saved = app.registry.tools_mut()[paint].save_settings().unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    Vec3::from_array(std::array::from_fn(|k| {
+        saved["color"][k].as_f64().unwrap() as f32
+    }))
+}
+
+/// Paint's Ctrl + click takes the color seen, whatever it's of: a texture of
+/// a mesh that isn't the active layer, locked splats. The surface's own, or
+/// as lit with Pick colors with lighting.
+#[test]
+fn paint_picks_up_the_color_seen_in_any_layer() {
+    use gw_core::mesh::{Material, Mesh, MeshScene, Primitive, Texture, TextureRef};
+    let gray = Vec3::splat(0.5);
+    let mut harness = or_skip!(harness());
+    let z = harness.state().camera.eye().z * 0.5;
+    let texel = [51, 102, 204, 255];
+    let texture = Texture::new("blue", 2, 2, texel.repeat(4));
+    let material = Material {
+        base_color_texture: Some(TextureRef::new(Arc::new(texture))),
+        roughness: 1.0,
+        double_sided: true,
+        ..Default::default()
+    };
+    let mut primitive = Primitive::new(
+        vec![
+            [-1.2, -1.2, z],
+            [0.0, -1.2, z],
+            [0.0, 1.2, z],
+            [-1.2, 1.2, z],
+        ],
+        None,
+        vec![0, 1, 2, 0, 2, 3],
+        Arc::new(material),
+    );
+    primitive.uvs[0] = Some(vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    let scene = MeshScene::single(Mesh::new("quad", vec![primitive]));
+    let mut layer = harness.state().mesh_layer("quad.glb", scene);
+    layer.transform = gw_core::Trs::IDENTITY;
+    let app = harness.state_mut();
+    app.import_mesh_layer("quad.glb".into(), layer);
+    app.set_active_layer(0);
+    light(app, |l| {
+        l.exposure = -1.0;
+        l.relight = true;
+        l.contact_shadows = true;
+    });
+    let lock = Edit::SetStates {
+        splats: Splats::All,
+        change: gw_core::StateChange::Lock,
+    };
+    make_edit(&mut harness, "Lock", lock);
+    key(&mut harness, Key::P, Modifiers::NONE);
+    // The contact shadows and the sky's light take some frames.
+    harness.run_steps(80);
+
+    let on_mesh = screen_pos(&harness, Vec3::new(-0.6, 0.0, z));
+    let on_splats = screen_pos(&harness, Vec3::new(0.5, 0.0, 0.0));
+    let own = Vec3::new(51.0, 102.0, 204.0) / 255.0;
+    let beside = on_mesh + egui::vec2(0.0, 60.0);
+    let shown = pixel_at(&mut harness, beside);
+    let undo = harness
+        .state()
+        .session
+        .history()
+        .undo_name()
+        .map(str::to_owned);
+    let picked = picked_color(&mut harness, on_mesh);
+    assert!(picked.abs_diff_eq(own, 0.005), "{picked} for {own}");
+    let picked = picked_color(&mut harness, on_splats);
+    assert!(picked.abs_diff_eq(gray, 0.005), "{picked}");
+    // The viewport's own light is as it was, in the first frame after.
+    assert_eq!(pixel_at(&mut harness, beside), shown);
+
+    scroll_into_view(&mut harness, |h| h.get_by_label("More options"));
+    harness.get_by_label("More options").click();
+    // A popup's first frame only sizes it.
+    harness.run_steps(2);
+    harness.get_by_label("Pick colors with lighting").click();
+    harness.step();
+    harness.get_by_label("More options").click();
+    harness.step();
+    let picked = picked_color(&mut harness, on_mesh);
+    let [r, g, b, _] = shown.map(|c| f32::from(c) / 255.0);
+    let shown = Vec3::new(r, g, b);
+    assert!(picked.distance(own) > 0.05, "{picked}, unlit {own}");
+    assert!(picked.abs_diff_eq(shown, 0.02), "{picked}, shown {shown}");
+    // (On screen, locked splats are tinted and let the background through.)
+    let picked = picked_color(&mut harness, on_splats);
+    assert!(
+        picked.max_element() < 0.45,
+        "at half the exposure: {picked}"
+    );
+
+    // Past both, there's nothing to pick, and the color stays.
+    let before = picked_color(&mut harness, on_mesh);
+    let past = screen_pos(&harness, Vec3::new(1.3, 0.0, 0.0));
+    assert!(harness.state().viewport.rect.contains(past));
+    assert_eq!(picked_color(&mut harness, past), before);
+    assert_eq!(
+        harness.state().toasts.status,
+        "Nothing there to pick a color from"
+    );
+    let app = harness.state();
+    assert_eq!(app.session.history().undo_name(), undo.as_deref());
+}
+
 /// A click selects what it sees, the nearer of a face and a splat: a
 /// mesh in front of the active splat layer gets the click, and its layer
 /// becomes active; beside it, the splats behind do.

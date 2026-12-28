@@ -14,6 +14,7 @@ pub mod grid;
 mod pick;
 mod placement;
 pub mod relight;
+pub mod sample;
 pub mod scene;
 mod selection;
 pub mod splat;

@@ -12,7 +12,7 @@ struct Frame {
     env_rotation: mat3x3<f32>,
     // xyz: camera position; w: 1 for an orthographic view.
     eye: vec4<f32>,
-    // xyz: the direction the camera looks.
+    // xyz: the direction the camera looks; w: 1 to draw every material unlit.
     forward: vec4<f32>,
     // xyz: unit direction towards the sun; w: 1 if there is a sun.
     sun_dir: vec4<f32>,

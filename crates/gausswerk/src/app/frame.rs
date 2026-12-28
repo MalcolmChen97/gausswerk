@@ -34,6 +34,7 @@ use gw_plugin_api::{
 use gw_render::SelectionRequest;
 use gw_session::framing;
 
+use super::sampling::Wanted;
 use super::selecting::masks_faces;
 use super::viewport_area::ViewportSlot;
 use super::{GausswerkApp, gpu_sync, toasts};
@@ -85,6 +86,7 @@ impl GausswerkApp {
         self.receive_histograms(ctx);
         self.receive_values(ctx);
         self.receive_pick(ctx.pixels_per_point());
+        self.receive_sample();
         // After the pick, which may start it.
         self.animate_focus(ctx);
     }
@@ -223,7 +225,10 @@ impl GausswerkApp {
         let mut previews = self.apply_actions(ctx);
         self.sync_gpu();
         self.sync_environment();
-        if self.selecting.pending.is_some() || self.picking.pending.is_some() {
+        if self.selecting.pending.is_some()
+            || self.picking.pending.is_some()
+            || self.sampling.is_busy()
+        {
             // Keep polling the GPU readback even if the mouse is still.
             ctx.request_repaint();
         }
@@ -248,6 +253,7 @@ impl GausswerkApp {
             // What's under the pointer is to be found among all the splats.
             self.send_splats(true);
         }
+        self.start_sample(ctx.pixels_per_point());
         self.paint_viewport(ctx, previews, tint_selected);
     }
 
@@ -362,6 +368,16 @@ impl GausswerkApp {
         match request {
             Request::Pick { at } => {
                 self.request_tool_pick(at, (asker, id), ctx.pixels_per_point());
+                None
+            }
+            Request::Color { at, radius, lit } => {
+                self.sampling.waiting.push_back(Wanted {
+                    at,
+                    radius,
+                    lit,
+                    asker,
+                    id,
+                });
                 None
             }
             Request::Hits(filter) => {

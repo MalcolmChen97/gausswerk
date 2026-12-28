@@ -50,6 +50,7 @@ impl GausswerkApp {
         }
         self.selecting.forget(&gone);
         self.picking.forget(&gone);
+        self.sampling.forget(&gone);
         self.readbacks.forget(&gone);
         self.jobs
             .waiting

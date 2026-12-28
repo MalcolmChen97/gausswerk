@@ -79,6 +79,45 @@ pub struct ShownScene<'a> {
     pub scene_frame: &'a SceneFrame,
 }
 
+impl ShownScene<'_> {
+    /// Draws the scene seen from `camera` into `target`, with the shadows
+    /// and sky light worked out last.
+    pub(crate) fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        camera: ViewCamera,
+        target: &mut ViewportTarget,
+    ) {
+        let (frame, scene_frame) = seen_from(self, camera);
+        let Self {
+            renderer,
+            splats,
+            scene,
+            ..
+        } = self;
+        scene.prepare(
+            device,
+            queue,
+            encoder,
+            &scene_frame,
+            renderer.occluder_layout(),
+        );
+        if let Some(splats) = splats.as_deref_mut() {
+            renderer.prepare(device, queue, encoder, splats, &frame);
+        }
+        target.start(device, [camera.width, camera.height]);
+        let draw = ViewportDraw {
+            renderer,
+            splats: splats.as_deref(),
+            scene,
+            grid: None,
+        };
+        draw.paint(encoder, target);
+    }
+}
+
 impl ViewRenders {
     /// Views of `cameras` drawn as `output`, up to `in_flight` read back at
     /// once. Fails if a camera is empty or larger than the device's
@@ -430,34 +469,10 @@ impl ViewRenders {
             unreachable!("only the scene as shown is drawn here");
         };
         let camera = self.cameras[view];
-        let (frame, scene_frame) = seen_from(scene, camera);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("shown view"),
         });
-        let ShownScene {
-            renderer,
-            splats,
-            scene,
-            ..
-        } = scene;
-        scene.prepare(
-            device,
-            queue,
-            &mut encoder,
-            &scene_frame,
-            renderer.occluder_layout(),
-        );
-        if let Some(splats) = splats.as_deref_mut() {
-            renderer.prepare(device, queue, &mut encoder, splats, &frame);
-        }
-        target.start(device, [camera.width, camera.height]);
-        let draw = ViewportDraw {
-            renderer,
-            splats: splats.as_deref(),
-            scene,
-            grid: None,
-        };
-        draw.paint(&mut encoder, target);
+        scene.draw(device, queue, &mut encoder, camera, target);
         let texture = target.texture().expect("started above");
         let texel = texel_bytes(self.format);
         let readback = &mut self.slots[slot].readback;
