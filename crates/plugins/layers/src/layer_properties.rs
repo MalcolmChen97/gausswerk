@@ -160,7 +160,6 @@ impl Panel for LightSection {
         let index = ctx.document().active_layer();
         let layer = &ctx.document().layers()[index];
         let default = Layer::new("");
-        ui.spacing_mut().item_spacing.x = 2.0;
         form::show(ui, |form| {
             // Right to left: the last one first.
             if !layer.is_mesh() {

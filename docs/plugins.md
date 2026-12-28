@@ -433,7 +433,9 @@ one. Only the first such section of the object shows its bar.
 
 `gw_plugin_kit::form` writes a panel as a list of widgets, which the kit lays out and draws as
 the built-in panels are, rather than with egui. Its calls read like egui's, and a sandboxed
-plugin's panel is drawn by the same code. The built-in panels are written with it:
+plugin's panel is drawn by the same code. Write panels, a section's row controls and tools' options
+with it, and use egui only for what it can't express. The built-in plugins do, which a test checks
+(`app/conventions/forms.rs`, with the exceptions and why):
 
 ```rust
 fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
@@ -486,7 +488,9 @@ fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
 - `form.histogram` has a range picked on it, and `form.footer` stays at the bottom while what's
   above it scrolls.
 
-What it has no widget for (a plot, a picture, a text of several lines) is drawn with egui, before or after `form::show` in the same `Panel::ui`.
+What it has no widget for (a plot, a picture, a text of several lines) is drawn with egui, before or
+after `form::show` in the same `Panel::ui`. Handles and what's drawn over the viewport are egui's
+painter and input too: they answer the pointer within the frame.
 
 ### Menu items
 

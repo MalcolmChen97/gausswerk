@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 mod diagrams;
 mod enums;
+mod forms;
 mod guide;
 mod sources;
 mod wit;

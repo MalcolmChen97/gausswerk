@@ -197,7 +197,10 @@ fn section_row(
                 icons::CARET_RIGHT
             };
             ui.label(egui::RichText::new(arrow).color(visuals.weak_text_color()));
-            let controls = ui.add_enabled_ui(held.is_none(), |ui| panel.row_ui(ui, ctx));
+            let controls = ui.add_enabled_ui(held.is_none(), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                panel.row_ui(ui, ctx);
+            });
             if let Some(why) = held {
                 controls.response.on_disabled_hover_text(why);
             }

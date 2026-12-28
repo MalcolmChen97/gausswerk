@@ -96,6 +96,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   where a test can't. Kept by hand is only what takes judgment: CHANGELOG.md, the WIT snapshot taken at a
   release. A change that would add a step to remember adds it to `sync.sh` or a build
   script instead.
+- Built-in plugins write their panels and options as data (`gw_plugin_kit::form`), not with egui,
+  which is for the viewport (drawing over it, handles, keys). A widget they need and `form` lacks is
+  added to it; a file that has to draw its own controls is listed with why (`app/conventions/forms.rs`).
 - Keep `gw-plugin-api` small: it holds only what a plugin can't do without the app (traits,
   registry, contexts, requests). Code two plugins share, or a plugin and the app, goes into
   `gw-plugin-kit`, which builds on the API's public items alone (the same test checks its

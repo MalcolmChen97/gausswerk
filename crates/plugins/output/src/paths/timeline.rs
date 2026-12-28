@@ -8,7 +8,8 @@ use gw_plugin_api::gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
 use gw_plugin_api::{EditorContext, icons};
 use gw_plugin_kit::widgets;
 
-use super::{KeyAction, PathSection, motion_menu};
+use super::bar::motion_menu;
+use super::{KeyAction, PathSection};
 use crate::draw::PATH;
 use crate::path;
 
