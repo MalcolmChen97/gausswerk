@@ -7,7 +7,7 @@ codebase to add one.
 1. **[Set up](#setting-up)** and run the app.
 2. **[Find your way](#finding-your-way)**: what to read for your change, and what to skip.
 3. **[Put it in the right place](#where-a-change-goes)**.
-4. **[Check it](#before-you-commit)** with `scripts/check.sh`, and commit.
+4. **[Check it](#before-you-commit)** and commit, then run `scripts/check.sh` before you push.
 
 [docs/architecture.md](docs/architecture.md) shows how the parts fit together, on one page. The
 rules in full are in [AGENTS.md](AGENTS.md), written for coding agents and as binding for
@@ -97,8 +97,8 @@ Some rules are easy to break without noticing:
 |---|---|
 | `scripts/fmt.sh` | To format the code and group its imports. |
 | `scripts/check.sh quick` | For each commit: formatting and clippy. |
-| `cargo test -p <crate>` | For each commit: the crates you changed. |
-| `scripts/check.sh` | Before you call it done: everything CI checks, and the GPU tests. |
+| `cargo test -p <crate>` | For each commit: the crates you changed. If many others build on one (gw-core, the plugin API or kit, gw-render), also the app: `-p gausswerk`. |
+| `scripts/check.sh` | Before you push, once for all your commits: everything CI checks, and the GPU tests. It takes some minutes. |
 | `scripts/sync.sh` | After changing dependencies or what a plugin says of itself: remakes the license notices, the list of features and the built-in items' ids. `cargo test` remakes the last two as well, failing once to say so. |
 
 CI has no GPU and skips the GPU tests, so run those yourself. Clippy also stops some calls, such

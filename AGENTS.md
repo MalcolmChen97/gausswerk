@@ -160,8 +160,8 @@ its copyright notice in a comment.
 ## Commands
 
 ```sh
-scripts/check.sh                  # all of CI's checks (Git Bash); run before calling a change done
-scripts/check.sh quick            # formatting and clippy on the workspace only (for gw-plugin-wasm, also run its clippy with --all-targets --features wcmp); --no-gpu skips the GPU tests
+scripts/check.sh                  # all of CI's checks (Git Bash), some minutes; run before pushing, not for each commit
+scripts/check.sh quick            # for each commit, with the tests of the crates it touches: formatting and clippy on the workspace only (for gw-plugin-wasm, also run its clippy with --all-targets --features wcmp); --no-gpu skips the GPU tests
 scripts/health.sh                 # the health check's measurements (docs/notes/health-check.md)
 git config core.hooksPath .githooks   # once per clone: formatting, and CHANGELOG.md for plugin/API commits ("Changelog: none (why)" if none)
 cargo run                         # native app
