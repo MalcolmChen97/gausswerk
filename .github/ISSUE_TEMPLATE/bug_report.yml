@@ -1,0 +1,65 @@
+name: Bug report
+description: Something doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Found a security problem? Please report it privately instead: see
+        [SECURITY.md](https://github.com/Mistale/gausswerk/blob/main/SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect instead? A screenshot helps if it's something you see.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      placeholder: |
+        1. Open a .ply of about 2 million splats
+        2. Select some with Box Select
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Help → About Gausswerk → Copy version. If you built it yourself, the commit too.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where do you run it?
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - In the browser
+        - gwcli, the command line
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Graphics card, and browser if you use one
+      placeholder: NVIDIA RTX 3060, Firefox 140
+  - type: textarea
+    id: messages
+    attributes:
+      label: Messages
+      description: >
+        Errors from Help → Messages, with their Details. If the app crashed, the text
+        of the crash message, or of the last-crash.txt it names. Check for file paths you'd rather not share.
+      render: text
+  - type: textarea
+    id: file
+    attributes:
+      label: The file
+      description: >
+        If it happens with one file only: its format, how many splats it has and what made it. Drag
+        a zip here if it's small and you can share it.

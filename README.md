@@ -140,6 +140,7 @@ flowchart TD
 | Add a feature to the app itself | [crates/gw-plugin-example](crates/gw-plugin-example), and [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Fix or improve something | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Report a bug, ask or suggest something | [Issues](https://github.com/Mistale/gausswerk/issues) |
+| Report a security problem | [SECURITY.md](SECURITY.md), privately |
 
 ## License
 
