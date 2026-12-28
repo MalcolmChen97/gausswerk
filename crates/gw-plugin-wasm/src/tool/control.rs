@@ -364,7 +364,7 @@ fn world_radius(camera: &Camera, at: Vec3, points: f32) -> Option<f32> {
     let right = to_camera.x_axis.truncate().normalize_or_zero();
     let step = at.distance(to_camera.w_axis.truncate()).max(1e-6) * 0.01;
     let per_unit = pixel(at)?.distance(pixel(at + right * step)?) / step;
-    (per_unit > 1e-9).then(|| points * camera.pixels_per_point / per_unit)
+    (per_unit > 1e-9).then_some(points * camera.pixels_per_point / per_unit)
 }
 
 impl tool_control::HostStrokeHits for State {

@@ -290,5 +290,5 @@ fn world_radius(ctx: &ToolContext<'_>, at: Vec3, points: f32) -> Option<f32> {
     let a = to_screen(&ctx.view(), rect, at)?;
     let b = to_screen(&ctx.view(), rect, at + right * step)?;
     let per_unit = a.distance(b) / step;
-    (per_unit > 1e-9).then(|| points / per_unit)
+    (per_unit > 1e-9).then_some(points / per_unit)
 }

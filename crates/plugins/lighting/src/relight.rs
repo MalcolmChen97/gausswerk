@@ -71,7 +71,7 @@ pub fn layer_reports(doc: &Document) -> Vec<Option<LayerReport>> {
         .iter()
         .zip(sums)
         .map(|(&count, (shiny, total))| {
-            (count > 0).then(|| LayerReport {
+            (count > 0).then_some(LayerReport {
                 view_dependent: if total > 0.0 { shiny / total } else { 0.0 },
             })
         })
