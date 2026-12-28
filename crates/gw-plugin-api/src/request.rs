@@ -82,6 +82,10 @@ impl StepKey {
         reason = "each call makes a new key, which a `Default` would hide"
     )]
     pub fn new() -> Self {
+        #[expect(
+            plugin_global_state,
+            reason = "a counter, so keys are unique across plugins"
+        )]
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
@@ -120,6 +124,10 @@ impl RequestId {
         reason = "each call makes a new id, which a `Default` would hide"
     )]
     pub fn new() -> Self {
+        #[expect(
+            plugin_global_state,
+            reason = "a counter, so ids are unique across plugins"
+        )]
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }

@@ -1,0 +1,26 @@
+[package]
+name = "gausswerk_lints"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Gausswerk's own lint rules, run by dylint"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Clippy as it was when synced with the nightly scripts/nightly.sh pins, whose compiler it's
+# written for: the merge that follows the commit moving clippy's rust-toolchain.toml to that
+# date. Bump the two together.
+clippy_utils = { git = "https://github.com/rust-lang/rust-clippy", rev = "57957ea010d3daeff2b66731048131e012b6ef60" }
+dylint_linting = "6.7"
+
+[dev-dependencies]
+dylint_testing = "6.7"
+
+[package.metadata.rust-analyzer]
+rustc_private = true
+
+# A workspace of its own: it builds on a nightly, with the compiler's own crates.
+[workspace]

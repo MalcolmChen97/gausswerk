@@ -1,0 +1,27 @@
+warning: `egui::Ui::separator` draws a plugin's own controls
+  --> $DIR/plugin_draws_own_controls.rs:16:8
+   |
+LL |     ui.separator();
+   |        ^^^^^^^^^
+   |
+   = help: write panels and options with `gw_plugin_kit::form`, so that all plugins' look and behave alike
+   = note: `#[warn(plugin_draws_own_controls)]` on by default
+
+warning: `egui::Ui::separator` draws a plugin's own controls
+  --> $DIR/plugin_draws_own_controls.rs:20:30
+   |
+LL |     uis.into_iter().for_each(Ui::separator);
+   |                              ^^^^^^^^^^^^^
+   |
+   = help: write panels and options with `gw_plugin_kit::form`, so that all plugins' look and behave alike
+
+warning: `egui::Ui::new` draws a plugin's own controls
+  --> $DIR/plugin_draws_own_controls.rs:24:5
+   |
+LL |     Ui::new(ctx);
+   |     ^^^^^^^
+   |
+   = help: write panels and options with `gw_plugin_kit::form`, so that all plugins' look and behave alike
+
+warning: 3 warnings emitted
+

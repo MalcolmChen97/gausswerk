@@ -2,7 +2,7 @@
 //! timeline (`timeline.rs`), which gets the room they leave.
 
 #![expect(
-    clippy::disallowed_methods,
+    plugin_draws_own_controls,
     reason = "the timeline is as wide as the controls on its line leave room for, which a form doesn't tell"
 )]
 

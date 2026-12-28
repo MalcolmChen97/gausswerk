@@ -3,8 +3,7 @@
 # `#[expect(clippy::disallowed_methods, reason = "..")]`, which fails once it no longer
 # makes the call.
 #
-# The built-in plugins are linted by `crates/plugins/clippy.toml`, which scripts/sync.sh
-# makes from this file.
+# A rule about more than a call's name is a lint in `lints/`.
 #
 # Tried and left out: `std::time::Instant::now`, which panics on the web. Tests and
 # timing logs call it in dozens of places, so each would need an `expect`.

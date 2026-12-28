@@ -5,7 +5,7 @@
 # here too.
 #
 #   scripts/check.sh            # all of CI's steps
-#   scripts/check.sh quick      # formatting and clippy on the workspace only
+#   scripts/check.sh quick      # formatting, clippy and Gausswerk's own lints on the workspace only
 #   scripts/check.sh --no-gpu   # GPU tests skip, as on CI (while training, say)
 #
 # Windows can run out of virtual memory on a full build (os error 1455):
@@ -35,8 +35,18 @@ step "Formatting" scripts/fmt.sh --check
 # Cargo's own warnings fail it too, which `-D warnings` leaves: a crate without
 # `[lints] workspace = true`, say.
 step "Clippy" env CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets -- -D warnings
+if command -v cargo-dylint >/dev/null && command -v dylint-link >/dev/null; then
+  dylint=true
+  step "Gausswerk's own lints" scripts/lints.sh
+else
+  dylint=false
+  echo; echo "== dylint not installed: skipping Gausswerk's own lints (scripts/lints.sh)"
+fi
 [ "$mode" = quick ] && { echo; echo "quick checks passed"; exit 0; }
 
+if $dylint; then
+  step "Tests, Gausswerk's own lints" scripts/lints.sh --test
+fi
 step "Clippy, the app with its optional features" \
   cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation -- -D warnings
 step "Clippy, the web build" \

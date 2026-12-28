@@ -1,0 +1,4 @@
+# Made by scripts/lints.sh from the nightly scripts/nightly.sh pins: change it there.
+[toolchain]
+channel = "nightly-2026-12-24"
+components = ["llvm-tools-preview", "rustc-dev"]

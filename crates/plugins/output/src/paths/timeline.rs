@@ -3,7 +3,7 @@
 //! around the pointer.
 
 #![expect(
-    clippy::disallowed_methods,
+    plugin_draws_own_controls,
     reason = "a timeline (keys dragged in time, zooming around the pointer) is no widget of a form's"
 )]
 

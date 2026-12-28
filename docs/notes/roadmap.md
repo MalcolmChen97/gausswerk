@@ -371,6 +371,11 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 
 ## Code health
 
+- More of the conventions as lints in `lints/`, where an exception is an `#[expect]` on the
+  spot rather than a line in a list: plugins reading environment variables, the length of
+  files (`LONG_FILES`), module docs, descriptions' full stops, all tests that search the
+  source's text (`app/conventions.rs`); and `clippy.toml`'s calls (threads, GPU devices), each
+  a lint of its own name, as an `#[expect(clippy::disallowed_methods)]` for one allows them all.
 - `clippy.toml`'s complexity thresholds hold the code where it stands; lower one once the
   functions over it are split (clippy with `CLIPPY_CONF_DIR` set to a folder holding a
   copy of it, lowered, lists them).

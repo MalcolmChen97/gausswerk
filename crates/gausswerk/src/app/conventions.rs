@@ -1,8 +1,9 @@
 //! The conventions in AGENTS.md that a test can check, so they don't rest
-//! on anyone's memory: which crates may depend on which, what plugins' code
-//! may keep, where shared code lives, and that the plugin guide covers the
+//! on anyone's memory: which crates may depend on which, where shared
+//! code lives, and that the plugin guide covers the
 //! API. They read the sources as text, which is enough for rules about
-//! names and quick enough to run with every `cargo test`.
+//! names and quick enough to run with every `cargo test`. A rule about one
+//! crate's code, above all about its types, is a lint in `lints/`.
 //!
 //! Each list of exceptions gives a reason for every entry: add one only
 //! with a reason, and take it off when the reason goes.
@@ -12,7 +13,6 @@ use std::path::{Path, PathBuf};
 
 mod diagrams;
 mod enums;
-mod forms;
 mod guide;
 mod sources;
 mod wit;
@@ -389,51 +389,6 @@ fn plugin_side() -> Vec<PathBuf> {
             .filter(|d| d.parent() == Some(&root.join("crates/plugins"))),
     );
     dirs
-}
-
-/// Plugins share state only through the document and the API: a global is
-/// one for every instance of a plugin (and for every test at once), and a
-/// downcast reaches past the API to the type behind a trait object.
-#[test]
-fn plugin_code_keeps_no_global_state() {
-    let banned = [
-        "static",
-        "thread_local!",
-        "OnceLock",
-        "OnceCell",
-        "LazyLock",
-        "lazy_static",
-        "TypeId",
-        "dyn Any",
-        "downcast",
-    ];
-    // Lines that may, by their start, each with why.
-    let allowed = [(
-        "static NEXT: std::sync::atomic::AtomicU64",
-        "`StepKey::new`'s counter, so keys are unique across plugins",
-    )];
-    for dir in plugin_side() {
-        for (file, code) in code_under(&dir.join("src")) {
-            for (n, line) in code.lines().enumerate() {
-                if allowed
-                    .iter()
-                    .any(|(start, _)| line.trim_start().starts_with(start))
-                {
-                    continue;
-                }
-                // `'static`, a lifetime, is fine.
-                let line = line.replace("'static", "");
-                if let Some(found) = banned.iter().find(|b| has_word(&line, b)) {
-                    panic!(
-                        "{}:{}: `{found}`: plugins keep their state in themselves, and \
-                         share it through the document and the API",
-                        file.display(),
-                        n + 1
-                    );
-                }
-            }
-        }
-    }
 }
 
 /// Settings reach plugins through the API (`save_settings`), files through

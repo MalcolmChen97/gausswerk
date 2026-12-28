@@ -34,8 +34,6 @@
 #   sources, as a tool more changes none of their components.
 # - `docs/features.md`, the list of features, made from what the built-in plugins say of
 #   themselves by a test of the app's (`src/app/feature_list.rs`). After the built-in sandboxed plugins, as they're in it.
-# - `crates/plugins/clippy.toml`, the root's with all that draws controls banned, made from
-#   egui's source and the kit's by a test of the app's (`src/app/conventions/forms.rs`).
 # - `crates/gausswerk/THIRD_PARTY_LICENSES.txt`, the dependencies' notices the
 #   app shows (cargo about, configured in `about.toml`), when cargo-about is
 #   installed.
@@ -246,12 +244,6 @@ plugins() {
   echo "sync: made crates/gausswerk/Cargo.toml's list of plugins"
 }
 
-lints() {
-  GW_SYNC=1 cargo test --quiet -p gausswerk --lib \
-    conventions::forms::plugins_clippy_toml_bans_drawing_controls >/dev/null
-  echo "sync: made crates/plugins/clippy.toml"
-}
-
 features() {
   GW_SYNC=1 cargo test --quiet -p gausswerk --lib \
     feature_list::features_md_is_made_from_the_plugins >/dev/null
@@ -301,6 +293,5 @@ else
   plugins
   ids
   features
-  lints
   licenses
 fi

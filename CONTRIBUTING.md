@@ -26,6 +26,9 @@ git config core.hooksPath .githooks             # checks each commit (once per c
 - **Web build:** needs [trunk](https://trunkrs.dev). `web.sh` installs the pinned nightly
   toolchain the first time: the app's threads need the standard library rebuilt.
 - **Sandboxed plugins' tests:** need `rustup target add wasm32-wasip2`, and skip without it.
+- **Gausswerk's own lints:** need `cargo install --locked cargo-dylint dylint-link`, and
+  `scripts/check.sh` skips them without it (CI doesn't). `scripts/lints.sh` runs them, and
+  installs the compiler's crates they're built on the first time.
 - **Windows:** if a build fails with "paging file too small" (os error 1455), use fewer jobs:
   `cargo build -j 4`. The scripts run in Git Bash.
 
@@ -78,7 +81,9 @@ flowchart LR
   `gw-render`. The app runs it when a plugin asks, as plugins don't get the device.
 
 Tests in `crates/gausswerk/src/app/conventions.rs` check these rules and others, and their
-messages say what to do instead.
+messages say what to do instead. Rules about the code itself are lints, in `lints/src/`, a file
+each that says what the rule asks and why. Where code has to break one, say so on the spot:
+`#[expect(plugin_global_state, reason = "..")]`.
 
 Some rules are easy to break without noticing:
 
@@ -96,7 +101,7 @@ Some rules are easy to break without noticing:
 | Run | When |
 |---|---|
 | `scripts/fmt.sh` | To format the code and group its imports. |
-| `scripts/check.sh quick` | For each commit: formatting and clippy. |
+| `scripts/check.sh quick` | For each commit: formatting, clippy and Gausswerk's own lints. |
 | `cargo test -p <crate>` | For each commit: the crates you changed. If many others build on one (gw-core, the plugin API or kit, gw-render), also the app: `-p gausswerk`. |
 | `scripts/check.sh` | Before you push, once for all your commits: everything CI checks, and the GPU tests. It takes some minutes. |
 | `scripts/sync.sh` | After changing dependencies or what a plugin says of itself: remakes the license notices, the list of features and the built-in items' ids. `cargo test` remakes the last two as well, failing once to say so. |

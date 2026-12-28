@@ -54,6 +54,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell, a library whose `Gausswerk` builder runs it with more plugins (native and wasm entries in `lib.rs`), and its program (`main.rs`). |
 | `gw-cli` | `gwcli`, the headless command line (info, convert, SH, transforms, commands and recipes, batches) on `gw-core`, `gw-io` and the headless plugins (the file formats, the Edit menu, Decimate, Select by Attributes). Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/`, `crates/ops/` and `crates/gpu/` are picked up by a glob). |
+| `lints` | Gausswerk's own lint rules, a module each, which dylint runs (`scripts/lints.sh`). A workspace of its own, on the pinned nightly and the compiler's crates. |
 
 ## Architecture rules
 
@@ -79,11 +80,14 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   needs one), never on another plugin or the app; the app names them only as optional
   dependencies, whose features its build script registers (`app/plugins.rs`). Tests in `app/conventions.rs` check this and its kin:
   the crates' dependencies, the libraries plugins link, the ops the app runs itself
-  (`APP_OPS`), no globals or downcasts in plugin code, no plugin item named by the app,
+  (`APP_OPS`), no plugin item named by the app,
   shared modules having two users, the plugin guide covering the API.
 - When a convention turns out broken and a check could have caught it, add the check
-  (a test in `app/conventions.rs`, a `clippy.toml` entry) along with the fix. Exceptions
-  in either say why, each. Lint levels for every crate go in the root `Cargo.toml`'s
+  along with the fix: a lint of Gausswerk's own in `lints/` for a rule about code (its doc says
+  what the rule asks and why, and an exception is an `#[expect(the_lint, reason = "..")]` where
+  it's needed), a `clippy.toml` entry for a call nothing should make, a test in
+  `app/conventions.rs` for what compares crates, manifests or docs. Exceptions say why, each.
+  Lint levels for every crate go in the root `Cargo.toml`'s
   `[workspace.lints]`, with why; each crate takes them with `[lints] workspace = true`
   (cargo warns of one that doesn't, which CI fails).
   A function over `clippy.toml`'s complexity thresholds says why in an `#[expect(.., reason = "..")]`:
@@ -98,9 +102,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   script instead.
 - Built-in plugins write their panels and options as data (`gw_plugin_kit::form`), not with egui,
   which is for the viewport (drawing over it, handles, keys). A widget they need and `form` lacks is
-  added to it. Clippy flags the rest (`crates/plugins/clippy.toml`, which `scripts/sync.sh` makes
-  from the root's): a file that has to draw its own controls says why in an
-  `#![expect(clippy::disallowed_methods, reason = "..")]`.
+  added to it. The lint `plugin_draws_own_controls` flags the rest: a file that has to draw its
+  own controls says why in an `#![expect(plugin_draws_own_controls, reason = "..")]`. Nor do
+  plugins keep globals or downcast (`plugin_global_state`).
 - Keep `gw-plugin-api` small: it holds only what a plugin can't do without the app (traits,
   registry, contexts, requests). Code two plugins share, or a plugin and the app, goes into
   `gw-plugin-kit`, which builds on the API's public items alone (the same test checks its
@@ -161,7 +165,7 @@ its copyright notice in a comment.
 
 ```sh
 scripts/check.sh                  # all of CI's checks (Git Bash), some minutes; run before pushing, not for each commit
-scripts/check.sh quick            # for each commit, with the tests of the crates it touches: formatting and clippy on the workspace only (for gw-plugin-wasm, also run its clippy with --all-targets --features wcmp); --no-gpu skips the GPU tests
+scripts/check.sh quick            # for each commit, with the tests of the crates it touches: formatting, clippy and Gausswerk's own lints on the workspace only (for gw-plugin-wasm, also run its clippy with --all-targets --features wcmp); --no-gpu skips the GPU tests
 scripts/health.sh                 # the health check's measurements (docs/notes/health-check.md)
 git config core.hooksPath .githooks   # once per clone: formatting, and CHANGELOG.md for plugin/API commits ("Changelog: none (why)" if none)
 cargo run                         # native app
@@ -169,9 +173,10 @@ cargo run -p gw-cli -- --help     # command line (gwcli)
 cargo build -j 4                  # limit parallel jobs if Windows runs out of virtual memory (os error 1455)
 cargo clippy --workspace          # clippy.toml forbids some calls, each with its reason
 cargo test --workspace            # plain `cargo test` leaves out gw-cli
+scripts/lints.sh                  # Gausswerk's own lints (`lints/`), with dylint; --test runs their tests
 scripts/fmt.sh                    # cargo fmt, plus imports grouped and merged (a pinned nightly rustfmt)
 cargo deny check                  # dependency licenses, advisories, sources
-scripts/sync.sh                   # remakes the generated files: the contract's names, its copies and test guests while it's unreleased, built-in sandboxed plugins (the pre-commit hook does too), the built-in items' ids (adds new ones only), docs/features.md, the plugins' clippy.toml, license notices
+scripts/sync.sh                   # remakes the generated files: the contract's names, its copies and test guests while it's unreleased, built-in sandboxed plugins (the pre-commit hook does too), the built-in items' ids (adds new ones only), docs/features.md, license notices
 crates/gausswerk/web.sh serve --open   # web app (on the nightly scripts/nightly.sh pins; Git Bash)
 crates/gausswerk/web.sh serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
 crates/gausswerk/web.sh cargo clippy -p gausswerk   # cargo for the web
@@ -182,7 +187,7 @@ git push origin main, then git tag vX.Y.Z && git push origin vX.Y.Z    # release
 
 Windows 11, VS Code. Rust stable (rustup), MSVC from VS 2022 Community, the
 `wasm32-wasip2` target installed, the nightly `scripts/nightly.sh` pins (installed on first
-use, by `fmt.sh` and `web.sh`), trunk 0.21.14 installed as a prebuilt binary in `~/.cargo/bin`. Heavy
+use, by `fmt.sh`, `web.sh` and `lints.sh`), cargo-dylint and dylint-link, trunk 0.21.14 installed as a prebuilt binary in `~/.cargo/bin`. Heavy
 parallel builds can run out of virtual memory ("paging file too small"); use fewer `-j` jobs.
 
 ## Testing
@@ -193,7 +198,7 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
   (`gw_gpu::testing::device()`, `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device
   while other test threads create or use theirs intermittently deadlocks on NVIDIA, even with
   creation behind a mutex. New GPU tests must use those helpers and never create a device.
-- CI (`.github/workflows/ci.yml`) runs fmt, `cargo deny`, clippy (`-D warnings`), the docs'
+- CI (`.github/workflows/ci.yml`) runs fmt, `cargo deny`, clippy (`-D warnings`), Gausswerk's own lints, the docs'
   links, the web build and the tests on Linux, without a GPU: GPU tests skip there, so run them locally.
   `scripts/check.sh` runs the same steps: a step added to one goes in the other.
   The repo pays for its minutes, so the author pushes sparingly: don't push unless asked.

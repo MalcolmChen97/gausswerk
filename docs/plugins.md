@@ -435,8 +435,8 @@ one. Only the first such section of the object shows its bar.
 `gw_plugin_kit::form` writes a panel as a list of widgets, which the kit lays out and draws as
 the built-in panels are, rather than with egui. Its calls read like egui's, and a sandboxed
 plugin's panel is drawn by the same code. Write panels, a section's row controls and tools' options
-with it, and use egui only for what it can't express. The built-in plugins do, which clippy checks
-(`crates/plugins/clippy.toml`):
+with it, and use egui only for what it can't express. The built-in plugins do, which a lint checks
+(`lints/src/plugin_draws_own_controls.rs`):
 
 ```rust
 fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

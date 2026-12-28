@@ -55,11 +55,14 @@ jobs:
         with:
           # Pull requests read main's cache but don't write their own over it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # What dylint runs the lints with, built once for each nightly.
+          cache-directories: ~/.dylint_drivers
           # Not `cache-on-failure`: a run that fails early would save the little it built,
           # and the ones after it find that cache and don't save a whole one over it.
       - uses: taiki-e/install-action@v2
-        # cargo-about pinned: another version may write the notices differently.
-        with: { tool: "cargo-deny,cargo-semver-checks,cargo-about@0.9.2" }
+        # cargo-about pinned: another version may write the notices differently. dylint too:
+        # one may not work with the pinned nightly.
+        with: { tool: "cargo-deny,cargo-semver-checks,cargo-about@0.9.2,cargo-dylint@6.7.0,dylint-link@6.7.0" }
       - name: Dependency licenses, bans and sources
         run: cargo deny check licenses bans sources
       # A new advisory against a dependency shows as a warning here rather than failing
@@ -75,6 +78,11 @@ jobs:
           # `[lints] workspace = true`, say.
           CARGO_BUILD_WARNINGS: deny
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # On the pinned nightly too, with the compiler's crates (the script installs them).
+      - name: Gausswerk's own lints
+        run: scripts/lints.sh
+      - name: Tests, Gausswerk's own lints
+        run: scripts/lints.sh --test
       - name: Clippy, the app with its optional features
         run: cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation -- -D warnings
       # On the pinned nightly, as it rebuilds std (the script installs what that needs).
