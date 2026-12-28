@@ -19,24 +19,6 @@ mod wit;
 
 use self::sources::*;
 
-/// Every crate takes the lint levels set once, with their reasons, in the
-/// root manifest's `[workspace.lints]`: a crate without `[lints] workspace
-/// = true` would quietly lint by clippy's defaults instead.
-#[test]
-fn crates_take_the_workspace_lints() {
-    let crates = crates();
-    assert!(crates.len() > 30, "only {} crates found", crates.len());
-    for (name, dir) in crates {
-        let manifest = std::fs::read_to_string(dir.join("Cargo.toml"))
-            .unwrap()
-            .replace("\r\n", "\n");
-        assert!(
-            manifest.contains("\n[lints]\nworkspace = true\n"),
-            "{name}'s Cargo.toml needs `[lints]` with `workspace = true`"
-        );
-    }
-}
-
 /// Whether the crate `name` links egui, itself or through another of ours:
 /// with its optional dependencies, which its default features are taken to
 /// turn on, unless it's taken without those (`bare`).

@@ -32,7 +32,9 @@ step() {
 }
 
 step "Formatting" scripts/fmt.sh --check
-step "Clippy" cargo clippy --workspace --all-targets -- -D warnings
+# Cargo's own warnings fail it too, which `-D warnings` leaves: a crate without
+# `[lints] workspace = true`, say.
+step "Clippy" env CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets -- -D warnings
 [ "$mode" = quick ] && { echo; echo "quick checks passed"; exit 0; }
 
 step "Clippy, the app with its optional features" \

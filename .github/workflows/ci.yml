@@ -70,6 +70,10 @@ jobs:
       - name: The plugin API since the last release
         run: scripts/semver.sh
       - name: Clippy
+        env:
+          # Cargo's own warnings too, which `-D warnings` leaves: a crate without
+          # `[lints] workspace = true`, say.
+          CARGO_BUILD_WARNINGS: deny
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy, the app with its optional features
         run: cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation -- -D warnings
