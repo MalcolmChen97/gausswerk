@@ -9,7 +9,7 @@
 - CI (`.github/workflows/ci.yml`, on pushes to main that change more than docs, and on pull
   requests): fmt, `cargo deny` (advisories only warn), clippy with `-D warnings` (the
   workspace, the app with its optional features, the web build), Gausswerk's own lints
-  (`scripts/lints.sh`) and their tests, the app without default
+  (`scripts/lints.sh`, on the desktop's build and the web's) and their tests, the app without default
   features, and the workspace's tests with `gausswerk/wasm-plugins` in one
   build. Linux only, to save a private repo's minutes; Windows-only tests (`fxc_tests`) run
   locally. The runner has no GPU, and `WGPU_BACKEND=metal` makes sure no software rasterizer

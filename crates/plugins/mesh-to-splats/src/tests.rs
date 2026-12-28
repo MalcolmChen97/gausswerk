@@ -25,7 +25,7 @@ use gw_render::{FrameParams, LayerParams, SplatRenderer};
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 #[expect(
-    clippy::disallowed_methods,
+    own_gpu_device,
     reason = "the plugin's only GPU tests, run one at a time (`gpu` below): no other device \
               is made beside this one"
 )]

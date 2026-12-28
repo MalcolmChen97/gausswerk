@@ -205,7 +205,7 @@ impl LayersPanel {
         let apply = apply.hint(match on {
             true => {
                 "Delete the splats this volume cuts away, and remove it; the layer's other \
-                 volumes stay"
+                 volumes stay."
             }
             false => "The volume is off: turn it on first.",
         });

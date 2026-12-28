@@ -88,6 +88,8 @@ jobs:
       # On the pinned nightly, as it rebuilds std (the script installs what that needs).
       - name: Clippy, the web build
         run: crates/gausswerk/web.sh cargo clippy -p gausswerk --features wasm-plugins,automation -- -D warnings
+      - name: Gausswerk's own lints, the web build
+        run: scripts/lints.sh --web
       - name: Clippy, sandboxed plugins on the web's engine (wcmp)
         run: cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
       - name: The app without its default features

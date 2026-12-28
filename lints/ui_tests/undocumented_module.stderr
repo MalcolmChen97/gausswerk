@@ -1,0 +1,19 @@
+warning: this file doesn't say what it's for
+  --> $DIR/undocumented_module.rs:3:1
+   |
+LL | /// Says so above its `mod`, which a reader of the file doesn't see.
+   | ^
+   |
+   = help: open it with a module doc (`//!`)
+   = note: `#[warn(undocumented_module)]` on by default
+
+warning: this file doesn't say what it's for
+  --> $DIR/auxiliary/undocumented.rs:1:1
+   |
+LL | pub struct Undocumented;
+   | ^
+   |
+   = help: open it with a module doc (`//!`)
+
+warning: 2 warnings emitted
+

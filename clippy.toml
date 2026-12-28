@@ -1,21 +1,3 @@
-# Calls the code must not make, each with the reason clippy shows where one is made.
-# A place that has to (native-only code, the one shared test device) says why in an
-# `#[expect(clippy::disallowed_methods, reason = "..")]`, which fails once it no longer
-# makes the call.
-#
-# A rule about more than a call's name is a lint in `lints/`.
-#
-# Tried and left out: `std::time::Instant::now`, which panics on the web. Tests and
-# timing logs call it in dozens of places, so each would need an `expect`.
-disallowed-methods = [
-    { path = "std::thread::spawn", reason = "the web has no threads: use gw_threads::spawn for background work, rayon for parallel loops" },
-    { path = "std::thread::scope", reason = "the web has no threads: write parallel loops with rayon" },
-    { path = "std::sync::mpsc::Receiver::recv_timeout", reason = "it reads std's clock, which panics on the web: wait on a gw_threads::queue's bell, or poll try_recv" },
-    { path = "transform_gizmo_egui::GizmoExt::interact", reason = "it puts a widget under the cursor every frame, which steals the viewport's drags: use gw_plugin_kit::gizmo::interact" },
-    { path = "egui::Ui::color_edit_button_rgb", reason = "it takes linear light, and the app's colors are display values: use gw_plugin_kit::form's color, or color_edit_button_srgb" },
-    { path = "wgpu::Adapter::request_device", reason = "tests share one device per test binary (NVIDIA deadlocks on devices created side by side): use gw_gpu::testing::device() or the app tests' shared_gpu()" },
-]
-
 # The complexity lints' thresholds (`[workspace.lints]` says which are on):
 # where the code stood when they were set, to be lowered as it's split.
 too-many-lines-threshold = 140

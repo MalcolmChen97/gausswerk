@@ -1,9 +1,9 @@
 //! The conventions in AGENTS.md that a test can check, so they don't rest
 //! on anyone's memory: which crates may depend on which, where shared
 //! code lives, and that the plugin guide covers the
-//! API. They read the sources as text, which is enough for rules about
-//! names and quick enough to run with every `cargo test`. A rule about one
-//! crate's code, above all about its types, is a lint in `lints/`.
+//! API. Each compares things a lint can't see at once: crates with each other, with their
+//! manifests, with the docs or with what the plugins register. They read the sources as text,
+//! which is enough for rules about names. A rule about one crate's code is a lint in `lints/`.
 //!
 //! Each list of exceptions gives a reason for every entry: add one only
 //! with a reason, and take it off when the reason goes.
@@ -52,80 +52,6 @@ fn gwcli_links_no_ui() {
              belongs in gw-plugin-headless"
         );
     }
-}
-
-/// Every module opens with what it's for, in a module doc (`//!`): the first
-/// thing a reader of the file meets (AGENTS.md, "Docs"). Test modules are
-/// left out, as their parents say what they test.
-#[test]
-fn modules_say_what_they_are_for() {
-    let files: Vec<_> = rust_files(&root().join("crates"))
-        .into_iter()
-        .filter(|f| !is_test_file(f))
-        .collect();
-    assert!(files.len() > 200, "only {} modules found", files.len());
-    let missing: Vec<_> = files
-        .iter()
-        .filter(|f| {
-            let text = std::fs::read_to_string(f).unwrap();
-            !text.lines().any(|l| l.starts_with("//!"))
-        })
-        .map(|f| f.display().to_string())
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "modules without a module doc (`//!`):\n{}",
-        missing.join("\n")
-    );
-}
-
-/// The longest a file may be, in lines before its test module: a reader
-/// takes in a whole file to change one thing in it. Held where the code
-/// stood when it was set and lowered as the files over it are split, as
-/// `clippy.toml`'s thresholds are.
-const MAX_FILE_LINES: usize = 1000;
-
-/// Files longer than [`MAX_FILE_LINES`], each with why.
-const LONG_FILES: &[(&str, &str)] = &[];
-
-/// Files stay within [`MAX_FILE_LINES`], but for [`LONG_FILES`], which
-/// are taken off the list once they're split.
-#[test]
-fn files_stay_short() {
-    let root = root();
-    let long: Vec<_> = rust_files(&root.join("crates"))
-        .into_iter()
-        .filter(|f| !is_test_file(f))
-        .filter_map(|f| {
-            let lines = code(&f).lines().count();
-            let name = f
-                .strip_prefix(&root)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
-            (lines > MAX_FILE_LINES).then_some((name, lines))
-        })
-        .collect();
-    let over: Vec<_> = long
-        .iter()
-        .filter(|(name, _)| !LONG_FILES.iter().any(|(f, _)| f == name))
-        .map(|(name, lines)| format!("{name}: {lines} lines"))
-        .collect();
-    assert!(
-        over.is_empty(),
-        "files over {MAX_FILE_LINES} lines before their test module (split them):\n{}",
-        over.join("\n")
-    );
-    let short: Vec<_> = LONG_FILES
-        .iter()
-        .filter(|(f, _)| !long.iter().any(|(name, _)| name == f))
-        .map(|(f, _)| *f)
-        .collect();
-    assert!(
-        short.is_empty(),
-        "files in LONG_FILES within {MAX_FILE_LINES} lines now (take them off):\n{}",
-        short.join("\n")
-    );
 }
 
 /// The app doesn't find plugins' tools, panels or menu items by name or id: a
@@ -200,10 +126,9 @@ const TEST_ONLY: &[&str] = &["gw-gpu*", "gw-render", "gw-session"];
 /// The built-in plugins keep to the seams a third party's plugin has:
 /// each depends on the plugin API, or its headless part (and, for files, gw-io, and for
 /// algorithms others run too, crates in `crates/ops/`) but on no other
-/// crate of the app and no other plugin, and the app reaches them only
-/// through the registry, naming them nowhere: build.rs writes
-/// [`super::plugins::registry`]'s list from the features on. Shared code goes in `gw-plugin-kit`
-/// (its `widgets`, say) instead, which itself builds on the plugin API
+/// crate of the app and no other plugin. (The lint `app_names_plugin_crate` is the other
+/// side of it: the app reaches plugins only through the registry.) Shared code goes in
+/// `gw-plugin-kit` (its `widgets`, say) instead, which itself builds on the plugin API
 /// alone, so it can't grow into a second API reaching into the app. The
 /// ops crates are headless: on gw-core (and other ops crates) alone, gw-io
 /// only for their examples. A feature's work on the GPU, in `crates/gpu/`,
@@ -265,33 +190,6 @@ fn builtin_plugins_keep_to_the_plugin_api() {
         6,
         "not all kinds of crate found: {checked:?}"
     );
-
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    // The registry, and these tests, which say the crates' prefix; and the
-    // tests that give the app the example plugin, as a program of its own
-    // does.
-    let named = [
-        "app/plugins.rs",
-        "app/conventions.rs",
-        "app/tests/third_party_plugins.rs",
-    ]
-    .map(|f| src.join(f));
-    // `gw_plugin_wasm` is the sandbox host, not a plugin.
-    let not_plugins = ["gw_plugin_api", "gw_plugin_kit", "gw_plugin_wasm"];
-    for file in rust_files(&src).into_iter().filter(|f| !named.contains(f)) {
-        let text = std::fs::read_to_string(&file).unwrap();
-        for (at, _) in text.match_indices("gw_plugin_") {
-            let name: String = text[at..]
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
-            assert!(
-                not_plugins.contains(&name.as_str()),
-                "{} names the plugin crate {name}: reach plugins through the registry",
-                file.display()
-            );
-        }
-    }
 }
 
 /// The ops crates the app runs itself, each with what for. An algorithm a
@@ -370,41 +268,6 @@ fn plugins_link_only_listed_libraries() {
                 dep.name,
                 file!()
             );
-        }
-    }
-}
-
-/// The plugin API, the kit and the built-in plugins as folders.
-fn plugin_side() -> Vec<PathBuf> {
-    let root = root();
-    let mut dirs = vec![
-        root.join("crates/gw-plugin-api"),
-        root.join("crates/gw-plugin-headless"),
-        root.join("crates/gw-plugin-kit"),
-    ];
-    dirs.extend(
-        crates()
-            .into_iter()
-            .map(|(_, d)| d)
-            .filter(|d| d.parent() == Some(&root.join("crates/plugins"))),
-    );
-    dirs
-}
-
-/// Settings reach plugins through the API (`save_settings`), files through
-/// formats and dialogs: environment variables are for tests on real scenes
-/// (`GAUSSWERK_TEST_*`) only.
-#[test]
-fn plugins_read_environment_variables_in_tests_only() {
-    for dir in plugin_side() {
-        for (file, code) in code_under(&dir.join("src")) {
-            if let Some(n) = code.lines().position(|l| l.contains("env::var")) {
-                panic!(
-                    "{}:{}: reads an environment variable outside its tests",
-                    file.display(),
-                    n + 1
-                );
-            }
         }
     }
 }
@@ -537,78 +400,5 @@ fn shared_modules_have_two_users() {
         "modules only one crate uses, outside tests (move each into that crate, \
          make it private if none uses it, or list it with why):\n{}",
         found.join("\n")
-    );
-}
-
-/// The string literal at the start of `text` (after spaces), as shown: line
-/// continuations joined, escapes kept. `None` when `text` doesn't start with
-/// one or the literal isn't all of the argument (`format!`, `concat`, a call).
-fn literal_argument(text: &str) -> Option<String> {
-    let rest = text.trim_start().strip_prefix('"')?;
-    let mut shown = String::new();
-    let mut chars = rest.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => {
-                let after = chars.as_str().trim_start();
-                return after.starts_with(')').then_some(shown);
-            }
-            '\\' => match chars.next()? {
-                '\n' => {
-                    let tail = chars.as_str().trim_start();
-                    chars = tail.chars();
-                }
-                escaped => {
-                    shown.push('\\');
-                    shown.push(escaped);
-                }
-            },
-            c => shown.push(c),
-        }
-    }
-    None
-}
-
-/// Descriptions end with a full stop (`docs/ux-grammar.md`, "Interaction
-/// grammar", rule 8): tooltips, the reasons something is disabled, and what
-/// a command, section or menu item is for. Names have none, so text of one
-/// or two words ("Menu", "Dismiss") is left alone. The text is read where
-/// it's written as one literal: `on_hover_text`, `on_disabled_hover_text`,
-/// and a plugin's `hint`, `description` or `disabled_hint` that returns one.
-#[test]
-fn descriptions_end_with_a_full_stop() {
-    const CALLS: [&str; 2] = [".on_hover_text(", ".on_disabled_hover_text("];
-    const RETURNS: [&str; 3] = [
-        "fn hint(&self) -> Option<&str> {",
-        "fn description(&self) -> Option<&str> {",
-        "fn disabled_hint(&self) -> Option<&str> {",
-    ];
-    let mut bad = Vec::new();
-    for (file, code) in code_under(&root().join("crates")) {
-        let mut found = Vec::new();
-        for call in CALLS {
-            for (at, _) in code.match_indices(call) {
-                found.push((at, literal_argument(&code[at + call.len()..])));
-            }
-        }
-        for head in RETURNS {
-            for (at, _) in code.match_indices(head) {
-                let body = code[at + head.len()..].trim_start();
-                found.push((at, body.strip_prefix("Some(").and_then(literal_argument)));
-            }
-        }
-        for (at, text) in found {
-            let Some(text) = text else { continue };
-            let is_name = text.split_whitespace().count() <= 2;
-            if !is_name && !text.ends_with(['.', '?', '!', ')', '…']) {
-                let line = code[..at].lines().count();
-                bad.push(format!("{}:{line}: {text}", file.display()));
-            }
-        }
-    }
-    assert!(
-        bad.is_empty(),
-        "descriptions without a full stop:\n{}",
-        bad.join("\n")
     );
 }

@@ -361,7 +361,7 @@ impl AlignTool {
         form.row(|form| {
             form.swatch(&self.subject, from_color32(SUBJECT)).hint(
                 "The subject, which Align moves: the selection, or the active layer if \
-                 nothing is selected",
+                 nothing is selected.",
             );
             form.swatch("Reference", from_color32(REFERENCE))
                 .hint("What the subject is aligned to: everything else.");
@@ -373,7 +373,7 @@ impl AlignTool {
         form.checkbox("Isolate", &mut self.isolate)
             .hint(
                 "While placing points, show only the side being clicked on: the subject layer, \
-                 or everything else",
+                 or everything else.",
             )
             .unless(not_a_layer);
         let scale = form

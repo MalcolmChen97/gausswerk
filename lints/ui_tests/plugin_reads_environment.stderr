@@ -1,0 +1,27 @@
+warning: a plugin's settings don't come from the environment
+  --> $DIR/plugin_reads_environment.rs:4:13
+   |
+LL |     let _ = std::env::var("SPLATS");
+   |             ^^^^^^^^^^^^^
+   |
+   = help: keep them in the plugin, saved with `save_settings`, and get files through formats and dialogs
+   = note: `#[warn(plugin_reads_environment)]` on by default
+
+warning: a plugin's settings don't come from the environment
+  --> $DIR/plugin_reads_environment.rs:5:13
+   |
+LL |     let _ = std::env::var_os("SPLATS").is_some();
+   |             ^^^^^^^^^^^^^^^^
+   |
+   = help: keep them in the plugin, saved with `save_settings`, and get files through formats and dialogs
+
+warning: a plugin's settings don't come from the environment
+  --> $DIR/plugin_reads_environment.rs:6:13
+   |
+LL |     let _ = std::env::vars();
+   |             ^^^^^^^^^^^^^^
+   |
+   = help: keep them in the plugin, saved with `save_settings`, and get files through formats and dialogs
+
+warning: 3 warnings emitted
+

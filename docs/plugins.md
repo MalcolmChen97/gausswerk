@@ -246,7 +246,7 @@ where there's none, by `scripts/sync.sh`; a built-in tool, panel or menu item ha
 description (a test checks).
 Names and titles have no full stop; what a tool, command or menu item does (its
 `description`), why it's greyed out, and every tooltip are sentences that end with one
-(`app/conventions.rs` checks the built-in plugins).
+(a lint checks the built-in plugins, `lints/src/description_without_full_stop.rs`).
 
 ### Tools
 

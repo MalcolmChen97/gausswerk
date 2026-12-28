@@ -51,6 +51,9 @@ step "Clippy, the app with its optional features" \
   cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation -- -D warnings
 step "Clippy, the web build" \
   crates/gausswerk/web.sh cargo clippy -p gausswerk --features wasm-plugins,automation -- -D warnings
+if $dylint; then
+  step "Gausswerk's own lints, the web build" scripts/lints.sh --web
+fi
 step "Clippy, sandboxed plugins on the web's engine (wcmp)" \
   cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
 step "The app without its default features" cargo check -p gausswerk --no-default-features

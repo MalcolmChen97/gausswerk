@@ -223,7 +223,7 @@ fn run_command(doc: &mut Document, step: &ReadyStep, quiet: bool) -> Result<Stri
 
 /// Runs `work`, showing its progress on the terminal (unless `quiet`, or
 /// stderr goes to a file) from a second thread.
-#[expect(clippy::disallowed_methods, reason = "gwcli runs only on the desktop")]
+#[expect(std_thread, reason = "gwcli runs only on the desktop")]
 fn with_progress<T>(label: &str, quiet: bool, work: impl FnOnce(&Progress) -> T) -> T {
     let progress = Progress::default();
     if quiet || !std::io::stderr().is_terminal() {

@@ -13,6 +13,8 @@ impl Ui {
     }
     pub fn input(&self) {}
     pub fn separator(&mut self) {}
+    pub fn color_edit_button_rgb(&mut self) {}
+    pub fn color_edit_button_srgb(&mut self) {}
 }
 
 impl Painter {

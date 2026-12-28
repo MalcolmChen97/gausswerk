@@ -1,0 +1,27 @@
+warning: the app names the plugin crate `gw_plugin_paint`
+  --> $DIR/app_names_plugin_crate.rs:11:5
+   |
+LL | use gw_plugin_paint::Paint;
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: reach plugins through the registry
+   = note: `#[warn(app_names_plugin_crate)]` on by default
+
+warning: the app names the plugin crate `gw_plugin_paint`
+  --> $DIR/app_names_plugin_crate.rs:14:5
+   |
+LL |     gw_plugin_paint::plugin();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: reach plugins through the registry
+
+warning: the app names the plugin crate `gw_plugin_paint`
+  --> $DIR/app_names_plugin_crate.rs:17:31
+   |
+LL | fn names_what_it_reexports(_: gw_plugin_paint::Reexported) {}
+   |                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: reach plugins through the registry
+
+warning: 3 warnings emitted
+

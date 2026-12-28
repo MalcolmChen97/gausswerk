@@ -15,6 +15,8 @@ json=--message-format=json-diagnostic-rendered-ansi
 CARGO_TARGET_DIR=target/rust-analyzer \
   cargo clippy --workspace --all-targets --keep-going "$json" || failed=1
 if [ -z "${GIT_PREFIX:-}" ] && command -v cargo-dylint >/dev/null && command -v dylint-link >/dev/null; then
-  cargo dylint --all -- --workspace --all-targets --keep-going "$json" || failed=1
+  # As scripts/lints.sh runs it, so that neither builds again what the other has.
+  cargo dylint --all -- --workspace --all-targets \
+    --features gausswerk/wasm-plugins,gausswerk/automation --keep-going "$json" || failed=1
 fi
 exit "$failed"

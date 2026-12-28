@@ -1,5 +1,7 @@
 // aux-build:egui.rs
 
+//! A plugin that draws controls of its own.
+
 extern crate egui;
 
 use egui::{Context, Painter, Ui};

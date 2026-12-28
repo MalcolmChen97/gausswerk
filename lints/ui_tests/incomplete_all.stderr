@@ -1,0 +1,19 @@
+warning: this `ALL` leaves out `One`, `Third`
+  --> $DIR/incomplete_all.rs:21:11
+   |
+LL |     const ALL: [Self; 1] = [Self::Other];
+   |           ^^^
+   |
+   = help: what goes through `ALL` would leave them out without a word: list them
+   = note: `#[warn(incomplete_all)]` on by default
+
+warning: this `ALL` leaves out `RIGHT`
+  --> $DIR/incomplete_all.rs:32:11
+   |
+LL |     const ALL: [Self; 1] = [Self::LEFT];
+   |           ^^^
+   |
+   = help: what goes through `ALL` would leave them out without a word: list them
+
+warning: 2 warnings emitted
+

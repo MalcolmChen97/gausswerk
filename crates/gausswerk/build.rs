@@ -77,9 +77,15 @@ fn plugins() {
     } else {
         "registry"
     };
+    // An expectation of nothing would be a warning of its own.
+    let expected = if crates.is_empty() {
+        ""
+    } else {
+        "#[expect(app_names_plugin_crate, reason = \"this is the list the registry is made from\")]\n"
+    };
     let code = format!(
         "// Written by build.rs from the features this build has on.\n\n\
-         fn register_crates({param}: &mut Registry) {{\n{crates}}}\n\n\
+         {expected}fn register_crates({param}: &mut Registry) {{\n{crates}}}\n\n\
          #[cfg(feature = \"wasm-plugins\")]\n\
          const SANDBOXED: &[BuiltIn] = &[\n{sandboxed}];\n"
     );

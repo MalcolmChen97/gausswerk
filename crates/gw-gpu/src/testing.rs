@@ -20,10 +20,7 @@ pub fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
     DEVICE.get_or_init(create_device).clone()
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "this is the test device the others share"
-)]
+#[expect(own_gpu_device, reason = "this is the test device the others share")]
 fn create_device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());

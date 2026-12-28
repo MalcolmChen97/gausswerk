@@ -59,8 +59,8 @@ repository = "https://github.com/Mistale/gausswerk"
 libraries = [{ path = "lints" }]
 
 # Lint levels for every crate, each with why: a crate takes them with
-# `[lints] workspace = true` (checked by `app/conventions.rs`). Calls clippy
-# should refuse are in `clippy.toml`, and rules of Gausswerk's own in `lints/`.
+# `[lints] workspace = true` (cargo warns of one that doesn't). Rules of
+# Gausswerk's own, calls the code must not make among them, are in `lints/`.
 [workspace.lints.rust]
 # An `#[expect]` of a lint in `lints/`, whose names only dylint knows. It denies
 # this, so scripts/lints.sh finds a misspelt lint, rustc's too.

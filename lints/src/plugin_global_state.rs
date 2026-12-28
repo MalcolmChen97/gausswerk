@@ -31,13 +31,7 @@ declare_lint_pass!(PluginGlobalState => [PLUGIN_GLOBAL_STATE]);
 
 pub fn register(store: &mut LintStore) {
     store.register_lints(&[PLUGIN_GLOBAL_STATE]);
-    let folders = [
-        "plugins",
-        "gw-plugin-api",
-        "gw-plugin-headless",
-        "gw-plugin-kit",
-    ];
-    if crate::in_folders(&folders) {
+    if crate::in_folders(&crate::PLUGIN_SIDE) {
         store.register_late_lint_pass(Box::new(|_| Box::new(PluginGlobalState)));
     }
 }

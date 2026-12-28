@@ -361,7 +361,7 @@ impl CapturePanel {
             .button("Compare depth")
             .hint(
                 "Render the splats' depth from some of the capture's views: how much of each view \
-                 they cover as surface, and how well that agrees with the depth priors",
+                 they cover as surface, and how well that agrees with the depth priors.",
             )
             .unless(why_not);
         if check.clicked() {
@@ -421,7 +421,7 @@ fn frame_line(form: &mut Form, capture: &CaptureRef, why_not: Option<&str>) -> O
             .button("Find")
             .hint(
                 "Turn, move and scale the capture to fit the layer's splats: for splats turned \
-                 (Y-up to Z-up), recentred or rescaled after training",
+                 (Y-up to Z-up), recentred or rescaled after training.",
             )
             .unless(why_not);
         if find.clicked() {

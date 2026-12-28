@@ -85,7 +85,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 - When a convention turns out broken and a check could have caught it, add the check
   along with the fix: a lint of Gausswerk's own in `lints/` for a rule about code (its doc says
   what the rule asks and why, and an exception is an `#[expect(the_lint, reason = "..")]` where
-  it's needed), a `clippy.toml` entry for a call nothing should make, a test in
+  it's needed; a call nothing should make is a lint in `lints/src/calls.rs`), a test in
   `app/conventions.rs` for what compares crates, manifests or docs. Exceptions say why, each.
   Lint levels for every crate go in the root `Cargo.toml`'s
   `[workspace.lints]`, with why; each crate takes them with `[lints] workspace = true`
@@ -171,9 +171,9 @@ git config core.hooksPath .githooks   # once per clone: formatting, and CHANGELO
 cargo run                         # native app
 cargo run -p gw-cli -- --help     # command line (gwcli)
 cargo build -j 4                  # limit parallel jobs if Windows runs out of virtual memory (os error 1455)
-cargo clippy --workspace          # clippy.toml forbids some calls, each with its reason
+cargo clippy --workspace          # its thresholds are in clippy.toml
 cargo test --workspace            # plain `cargo test` leaves out gw-cli
-scripts/lints.sh                  # Gausswerk's own lints (`lints/`), with dylint; --test runs their tests
+scripts/lints.sh                  # Gausswerk's own lints (`lints/`), with dylint; --web lints the web build, --test runs their tests
 scripts/fmt.sh                    # cargo fmt, plus imports grouped and merged (a pinned nightly rustfmt)
 cargo deny check                  # dependency licenses, advisories, sources
 scripts/sync.sh                   # remakes the generated files: the contract's names, its copies and test guests while it's unreleased, built-in sandboxed plugins (the pre-commit hook does too), the built-in items' ids (adds new ones only), docs/features.md, license notices

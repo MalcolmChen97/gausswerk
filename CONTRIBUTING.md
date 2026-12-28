@@ -110,8 +110,8 @@ Some rules are easy to break without noticing:
 | `scripts/check.sh` | Before you push, once for all your commits: everything CI checks, and the GPU tests. It takes some minutes. |
 | `scripts/sync.sh` | After changing dependencies or what a plugin says of itself: remakes the license notices, the list of features and the built-in items' ids. `cargo test` remakes the last two as well, failing once to say so. |
 
-CI has no GPU and skips the GPU tests, so run those yourself. Clippy also stops some calls, such
-as `std::thread::spawn`: `clippy.toml` gives each one's reason.
+CI has no GPU and skips the GPU tests, so run those yourself. Some calls, such as
+`std::thread::spawn`, are lints too: `lints/src/calls.rs` has them, with each one's reason.
 
 ## Tests
 

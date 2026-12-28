@@ -748,7 +748,7 @@ impl Loader {
         self.pending += 1;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
-        #[expect(clippy::disallowed_methods, reason = "desktop only")]
+        #[expect(std_thread, reason = "desktop only")]
         std::thread::spawn(move || {
             // A format that panics still ends the save (quitting waits for
             // it); the temporary file is removed either way.

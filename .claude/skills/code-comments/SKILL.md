@@ -12,8 +12,8 @@ breaks if it changes, or what was tried and doesn't work.
 
 ## What gets one
 
-- Every module opens with a module doc (`//!`) saying what it's for (`app/conventions.rs`
-  checks it; test modules are left out).
+- Every module opens with a module doc (`//!`) saying what it's for (the lint
+  `undocumented_module` checks it; test modules are left out).
 - Public items get a doc comment (`///`) unless the name and signature say it all. In
   `gw-plugin-api` and `gw-plugin-kit` every public item should have one: plugin authors
   read them in rustdoc and on hover.

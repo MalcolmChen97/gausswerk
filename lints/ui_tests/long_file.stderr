@@ -1,0 +1,11 @@
+warning: this file has 19 lines before its tests, over the 10 one may have
+  --> $DIR/long_file.rs:3:1
+   |
+LL | //! A file longer than it may be.
+   | ^
+   |
+   = help: split it into modules, in a folder beside it
+   = note: `#[warn(long_file)]` on by default
+
+warning: 1 warning emitted
+

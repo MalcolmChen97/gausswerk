@@ -564,10 +564,7 @@ mod tests {
         // The work takes them as they come; the sink, dropped before the
         // last view, stops its stream with an error.
         let progress = Progress::default();
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "a test, standing in for the app's worker thread"
-        )]
+        #[expect(std_thread, reason = "a test, standing in for the app's worker thread")]
         let worker = std::thread::spawn(move || work(progress.span(0.0, 1.0)).is_ok());
         while !sink.ready() {
             std::thread::yield_now();

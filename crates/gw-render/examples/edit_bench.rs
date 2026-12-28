@@ -419,7 +419,7 @@ unsafe impl GlobalAlloc for Counted {
 static ALLOCATOR: Counted = Counted;
 
 #[expect(
-    clippy::disallowed_methods,
+    own_gpu_device,
     reason = "a benchmark of its own, with no tests beside it"
 )]
 fn device() -> (wgpu::Device, wgpu::Queue) {

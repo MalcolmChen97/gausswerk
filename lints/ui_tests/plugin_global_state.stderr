@@ -1,5 +1,5 @@
 warning: a global is one for every instance of a plugin, and every test
-  --> $DIR/plugin_global_state.rs:12:1
+  --> $DIR/plugin_global_state.rs:14:1
    |
 LL | static COUNTER: AtomicU32 = AtomicU32::new(0);
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -8,7 +8,7 @@ LL | static COUNTER: AtomicU32 = AtomicU32::new(0);
    = note: `#[warn(plugin_global_state)]` on by default
 
 warning: a global is one for every instance of a plugin, and every test
-  --> $DIR/plugin_global_state.rs:13:1
+  --> $DIR/plugin_global_state.rs:15:1
    |
 LL | static CACHE: LazyLock<Vec<u32>> = LazyLock::new(Vec::new);
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -16,7 +16,7 @@ LL | static CACHE: LazyLock<Vec<u32>> = LazyLock::new(Vec::new);
    = help: keep state in the plugin itself, and share it through the document and the API
 
 warning: a global is one for every instance of a plugin, and every test
-  --> $DIR/plugin_global_state.rs:14:1
+  --> $DIR/plugin_global_state.rs:16:1
    |
 LL | static mut CHANGED: u32 = 0;
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -24,7 +24,7 @@ LL | static mut CHANGED: u32 = 0;
    = help: keep state in the plugin itself, and share it through the document and the API
 
 warning: a global is one for every instance of a plugin, and every test
-  --> $DIR/plugin_global_state.rs:15:1
+  --> $DIR/plugin_global_state.rs:17:1
    |
 LL | / thread_local! {
 LL | |     static LOCAL: Cell<u32> = const { Cell::new(0) };
@@ -34,7 +34,7 @@ LL | | }
    = help: keep state in the plugin itself, and share it through the document and the API
 
 warning: a global is one for every instance of a plugin, and every test
-  --> $DIR/plugin_global_state.rs:20:5
+  --> $DIR/plugin_global_state.rs:22:5
    |
 LL |     static NEXT: AtomicU32 = AtomicU32::new(0);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -42,7 +42,7 @@ LL |     static NEXT: AtomicU32 = AtomicU32::new(0);
    = help: keep state in the plugin itself, and share it through the document and the API
 
 warning: a downcast reaches past the plugin API
-  --> $DIR/plugin_global_state.rs:23:20
+  --> $DIR/plugin_global_state.rs:25:20
    |
 LL | fn downcasts(it: &(dyn Any + Send)) -> bool {
    |                    ^^^^^^^^^^^^^^
@@ -50,7 +50,7 @@ LL | fn downcasts(it: &(dyn Any + Send)) -> bool {
    = help: keep state in the plugin itself, and share it through the document and the API
 
 warning: a downcast reaches past the plugin API
-  --> $DIR/plugin_global_state.rs:24:5
+  --> $DIR/plugin_global_state.rs:26:5
    |
 LL |     it.downcast_ref::<Plugin>().is_some()
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^

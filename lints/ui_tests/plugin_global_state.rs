@@ -1,3 +1,5 @@
+//! A plugin with globals.
+
 use std::any::Any;
 use std::cell::Cell;
 use std::sync::atomic::AtomicU32;

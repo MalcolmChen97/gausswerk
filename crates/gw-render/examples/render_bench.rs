@@ -510,7 +510,7 @@ impl Timer {
 }
 
 #[expect(
-    clippy::disallowed_methods,
+    own_gpu_device,
     reason = "a benchmark of its own, with no tests beside it"
 )]
 fn device() -> (wgpu::Device, wgpu::Queue) {

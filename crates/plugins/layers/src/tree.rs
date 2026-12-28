@@ -84,7 +84,7 @@ impl LayersPanel {
         let scene = form
             .item("Scene", object == ActiveObject::Scene)
             .icon(icons::GLOBE_HEMISPHERE_WEST)
-            .hint("What every layer shares: the environment, the sun, relighting, exposure");
+            .hint("What every layer shares: the environment, the sun, relighting, exposure.");
         if scene.clicked() {
             ctx.set_active_object(ActiveObject::Scene);
         }
@@ -341,9 +341,9 @@ fn volume_row(
             .icon(volume_icon(v.cut))
             .dimmed(!v.enabled)
             .hint(if v.cut {
-                "Cuts away the layer's splats inside it"
+                "Cuts away the layer's splats inside it."
             } else {
-                "Keeps the layer's splats inside it (with several, inside any of them)"
+                "Keeps the layer's splats inside it (with several, inside any of them)."
             })
             .menu(|form| LayersPanel::volume_menu(form, ctx, crop, (layer, volume)));
         if row.clicked() {

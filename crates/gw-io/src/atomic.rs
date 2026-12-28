@@ -264,7 +264,7 @@ mod tests {
         let result = save.write(|out| {
             out.write_all(&[1; 1 << 20]).map_err(|e| e.to_string())?;
             // From another thread, in the app.
-            #[expect(clippy::disallowed_methods, reason = "a native test")]
+            #[expect(std_thread, reason = "a native test")]
             std::thread::scope(|s| {
                 s.spawn(|| canceller.cancel());
             });

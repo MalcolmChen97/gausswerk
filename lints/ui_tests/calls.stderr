@@ -1,0 +1,71 @@
+warning: the web has no threads of std's
+  --> $DIR/calls.rs:17:5
+   |
+LL |     std::thread::spawn(|| {});
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `gw_threads::spawn` for background work, rayon for parallel loops
+   = note: `#[warn(std_thread)]` on by default
+
+warning: the web has no threads of std's
+  --> $DIR/calls.rs:18:5
+   |
+LL |     std::thread::scope(|_| {});
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+   = help: write parallel loops with rayon
+
+warning: this reads std's clock, which panics on the web
+  --> $DIR/calls.rs:23:13
+   |
+LL |     let _ = from.recv_timeout(Duration::ZERO);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: wait on a `gw_threads::queue`'s bell, or poll `try_recv`
+   = note: `#[warn(std_recv_timeout)]` on by default
+
+warning: this puts a widget under the cursor every frame, which steals the viewport's drags
+  --> $DIR/calls.rs:28:5
+   |
+LL |     gizmo.interact();
+   |     ^^^^^^^^^^^^^^^^
+   |
+   = help: use `gw_plugin_kit::gizmo::interact`
+   = note: `#[warn(gizmo_steals_drags)]` on by default
+
+warning: this puts a widget under the cursor every frame, which steals the viewport's drags
+  --> $DIR/calls.rs:29:5
+   |
+LL |     GizmoExt::interact(gizmo);
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `gw_plugin_kit::gizmo::interact`
+
+warning: this takes linear light, and the app's colors are display values
+  --> $DIR/calls.rs:34:5
+   |
+LL |     ui.color_edit_button_rgb();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use `gw_plugin_kit::form`'s color, or `color_edit_button_srgb`
+   = note: `#[warn(linear_color_button)]` on by default
+
+warning: NVIDIA's driver deadlocks on devices created side by side, as tests would
+  --> $DIR/calls.rs:39:5
+   |
+LL |     adapter.request_device();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use the test binary's one device: `gw_gpu::testing::device()`, or the app tests' `shared_gpu()`
+   = note: `#[warn(own_gpu_device)]` on by default
+
+warning: NVIDIA's driver deadlocks on devices created side by side, as tests would
+  --> $DIR/calls.rs:46:5
+   |
+LL |     adapter.request_device();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: use the test binary's one device: `gw_gpu::testing::device()`, or the app tests' `shared_gpu()`
+
+warning: 8 warnings emitted
+

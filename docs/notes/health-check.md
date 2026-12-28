@@ -2,8 +2,8 @@
 
 A pass over the whole codebase after a run of features (before a release, say) for what
 CI's checks can't see: how the parts read together, for someone who has to change one of
-them. It isn't a review of one change, and it doesn't repeat what `scripts/check.sh` and
-`app/conventions.rs` already check.
+them. It isn't a review of one change, and it doesn't repeat what `scripts/check.sh`,
+`app/conventions.rs` and the lints in `lints/` already check.
 
 Fix what's small as you go, a commit per kind of finding. What isn't small goes into the
 roadmap, under its area or "Code health". When a finding breaks a rule a check could
@@ -16,7 +16,7 @@ enforce, add the check with the fix (AGENTS.md, "Architecture rules").
 - Functions within reach of `clippy.toml`'s thresholds (a lowered copy through
   `CLIPPY_CONF_DIR`): lower a threshold once few are over it.
 - The longest files outside tests: a contributor reads a whole file to change one thing in it.
-  `app/conventions.rs` holds them to `MAX_FILE_LINES`: lower it once few are near it.
+  The lint `long_file` holds them to its `MAX_LINES`: lower it once few are near it.
 - `GAUSSWERK_TEST_*` variables that `docs/notes/testing.md` doesn't list.
 - Comment lines added since the last release whose words may tell history
   (`scripts/history-words.sh`, which the pre-commit hook runs on each commit too).

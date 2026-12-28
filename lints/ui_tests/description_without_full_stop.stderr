@@ -1,0 +1,43 @@
+warning: this description doesn't end with a full stop
+  --> $DIR/description_without_full_stop.rs:26:14
+   |
+LL |         Some("Drag to paint the splats")
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: descriptions are sentences (`docs/ux-grammar.md`, "Interaction grammar")
+   = note: `#[warn(description_without_full_stop)]` on by default
+
+warning: this description doesn't end with a full stop
+  --> $DIR/description_without_full_stop.rs:30:26
+   |
+LL |             true => Some("Takes the paint off again"),
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: descriptions are sentences (`docs/ux-grammar.md`, "Interaction grammar")
+
+warning: this description doesn't end with a full stop
+  --> $DIR/description_without_full_stop.rs:47:28
+   |
+LL |     Response.on_hover_text("Paints the splats");
+   |                            ^^^^^^^^^^^^^^^^^^^
+   |
+   = help: descriptions are sentences (`docs/ux-grammar.md`, "Interaction grammar")
+
+warning: this description doesn't end with a full stop
+  --> $DIR/description_without_full_stop.rs:51:37
+   |
+LL |     Response.on_disabled_hover_text("Nothing is selected");
+   |                                     ^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: descriptions are sentences (`docs/ux-grammar.md`, "Interaction grammar")
+
+warning: this description doesn't end with a full stop
+  --> $DIR/description_without_full_stop.rs:52:36
+   |
+LL |     Response.on_hover_text(if on { "Hides the splats" } else { "Shows the splats." });
+   |                                    ^^^^^^^^^^^^^^^^^^
+   |
+   = help: descriptions are sentences (`docs/ux-grammar.md`, "Interaction grammar")
+
+warning: 5 warnings emitted
+
