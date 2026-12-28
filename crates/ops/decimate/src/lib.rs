@@ -41,10 +41,6 @@
 //! (overwritten with the merged one) and flags the others deleted, so undo is
 //! cheap and saving drops them, like any deletion.
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 mod fit;
 mod refine;
 

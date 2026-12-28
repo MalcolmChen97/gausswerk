@@ -18,10 +18,6 @@
 //! [`CollisionGrid::retain_tiles`]); [`CollisionGrid::build`] builds them all,
 //! for small scenes and tests.
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 mod source;
 mod walker;
 

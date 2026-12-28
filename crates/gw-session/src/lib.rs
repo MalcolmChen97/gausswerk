@@ -4,8 +4,6 @@
 //! The app holds one [`Session`] and draws around it. The session never says
 //! anything to the user: it returns what came of a call, for the app to word.
 
-#![warn(clippy::excessive_nesting)]
-
 use std::sync::Arc;
 
 use gw_core::faces::FaceCounts;

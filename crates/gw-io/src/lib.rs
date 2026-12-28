@@ -1,10 +1,6 @@
 //! Reading and writing files: splat formats, meshes, projects, COLMAP
 //! captures with their priors, pictures and videos. Saves are atomic.
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 pub mod atomic;
 pub mod capture;
 pub mod colmap;

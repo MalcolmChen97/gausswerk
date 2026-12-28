@@ -37,32 +37,6 @@ fn crates_take_the_workspace_lints() {
     }
 }
 
-/// The crates without UI turn on `clippy::excessive_nesting` at their
-/// roots: the workspace leaves it off, as in UI code it flags egui's nested
-/// closures (the root `Cargo.toml` says so), and a new crate would
-/// otherwise go without it.
-#[test]
-fn crates_without_ui_lint_nesting() {
-    let crates: BTreeMap<_, _> = crates().into_iter().collect();
-    let mut checked = 0;
-    for (name, dir) in &crates {
-        if links_egui(name, false, &crates) {
-            continue;
-        }
-        let roots = ["src/lib.rs", "src/main.rs"].map(|r| dir.join(r));
-        for root in roots.iter().filter(|r| r.exists()) {
-            let text = std::fs::read_to_string(root).unwrap();
-            assert!(
-                text.contains("#![warn(clippy::excessive_nesting)]"),
-                "{name} has no UI, so {} needs `#![warn(clippy::excessive_nesting)]`",
-                root.display()
-            );
-            checked += 1;
-        }
-    }
-    assert!(checked >= 8, "only {checked} crate roots without UI found");
-}
-
 /// Whether the crate `name` links egui, itself or through another of ours:
 /// with its optional dependencies, which its default features are taken to
 /// turn on, unless it's taken without those (`bare`).

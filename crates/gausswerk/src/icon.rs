@@ -114,6 +114,10 @@ pub(crate) fn draw(size: u32, detail: Detail) -> Vec<u8> {
     draw_on(size, detail, Backdrop::Square)
 }
 
+#[expect(
+    clippy::excessive_nesting,
+    reason = "loops over pixels, each one's samples and their channels"
+)]
 fn draw_on(size: u32, detail: Detail, backdrop: Backdrop) -> Vec<u8> {
     let n = (size * SUPERSAMPLE) as usize;
     let to_unit = 1.0 / n as f32;

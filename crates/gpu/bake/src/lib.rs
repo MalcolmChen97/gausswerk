@@ -7,10 +7,6 @@
 //! harmonics to what they see (`fit`). Both are jobs, stepped once a frame:
 //! nothing waits for the GPU, which the web can't.
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 mod fit;
 #[cfg(all(test, windows))]
 mod fxc_tests;

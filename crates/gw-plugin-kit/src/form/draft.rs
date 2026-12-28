@@ -107,6 +107,10 @@ mod tests {
 
     /// A drag of a slider's track that ends as `shown` says: with the pointer let
     /// go, or with the slider greyed out or gone. What each frame made of it.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "a drag in one place, down to what each frame of it draws"
+    )]
     fn dragged(ends: impl Fn(&mut Form, &mut f32)) -> Vec<Draft<f32>> {
         let ctx = egui::Context::default();
         let mut told = Vec::new();

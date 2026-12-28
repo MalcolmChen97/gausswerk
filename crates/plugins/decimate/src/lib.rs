@@ -3,10 +3,6 @@
 //! what's kept against views of the splats before merging ([`refine`], on
 //! the GPU, which the app runs: `SplatRefine`).
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 mod refine;
 
 use gw_core::maths::format_count;

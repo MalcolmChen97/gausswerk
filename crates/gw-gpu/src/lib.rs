@@ -6,10 +6,6 @@
 //! work of its own, a crate in `crates/gpu/`. The device is the app's: it
 //! hands it to them, and none makes one.
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 pub mod compute;
 pub mod radix_sort;
 pub mod readback;

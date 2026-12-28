@@ -85,8 +85,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   (a test in `app/conventions.rs`, a `clippy.toml` entry) along with the fix. Exceptions
   in either say why, each. Lint levels for every crate go in the root `Cargo.toml`'s
   `[workspace.lints]`, with why; each crate takes them with `[lints] workspace = true`.
-  The crates without UI also turn on `excessive_nesting` at their roots. A function over
-  `clippy.toml`'s complexity thresholds says why in an `#[expect(.., reason = "..")]`:
+  A function over `clippy.toml`'s complexity thresholds says why in an `#[expect(.., reason = "..")]`:
   lower a threshold once the functions over it are split.
 - Nothing made from other files is kept by hand. A list the code implies is worked out
   from it (a glob, a build script) rather than written beside it. A file a tool makes and

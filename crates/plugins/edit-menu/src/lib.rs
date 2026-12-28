@@ -4,10 +4,6 @@
 //! selection, on the active layer's (`Splats::All` and `Unselected` are
 //! its).
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 use gw_core::faces::FaceFlag;
 use gw_core::{Edit, Faces, SelectionMode, SplatState, Splats, StateChange};
 use gw_plugin_headless::{

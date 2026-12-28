@@ -80,10 +80,9 @@ fn_params_excessive_bools = "warn"
 # Every exception says why (AGENTS.md), in the attribute, where clippy
 # shows it.
 allow_attributes_without_reason = "warn"
-# Deep nesting: in UI code it flags egui's nested closures, so it's off
-# here (clippy.toml's threshold would turn it on everywhere) and the crates
-# without UI turn it on at their roots, which `conventions.rs` checks.
-excessive_nesting = "allow"
+# Deep nesting. egui's closures nest too: a function that lays out a window in
+# one place says so in its `#[expect]`.
+excessive_nesting = "warn"
 # A module with children is `foo.rs` beside its `foo/` folder, never
 # `foo/mod.rs`, so its file is named after it in an editor's tabs and search.
 mod_module_files = "warn"

@@ -5,10 +5,6 @@
 //! one mesh with vertex colors).
 //! Projects: `.gwproj`; glTF scenes, meshes and splats (written).
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 use std::sync::Arc;
 
 use glam::{Mat3, Mat4, Vec3};

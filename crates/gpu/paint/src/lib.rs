@@ -9,10 +9,6 @@
 //! hits ([`PaintPreviews::poll_finished_stroke`]), so that the tool's edit
 //! makes what the preview showed.
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 mod blend;
 #[cfg(all(test, windows))]
 mod fxc_tests;

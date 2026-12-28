@@ -7,10 +7,6 @@
 //! rather than on `gw-plugin-api`, so that `gwcli` can load it too. The app
 //! registers it like any other.
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 mod command;
 mod format;
 mod formats;

@@ -754,6 +754,10 @@ impl Instance {
 
     /// Asks for its panels' and tools' settings again if it changed since
     /// they were last asked for, and keeps those that have come.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "calls on the plugin's thread, each a closure in the one that makes it"
+    )]
     pub(crate) fn refresh_settings(&self) {
         let mut settings = self.settings.borrow_mut();
         settings.ask_for(self.changes.get(), || {

@@ -27,6 +27,10 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "a node's mesh and its materials are each numbered as they're met"
+    )]
     pub(crate) fn new(scene: &MeshScene) -> Self {
         let mut catalog = Self {
             nodes: Vec::with_capacity(scene.nodes.len()),

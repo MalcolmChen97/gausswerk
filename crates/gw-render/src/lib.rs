@@ -5,10 +5,6 @@
 //! calls [`SplatRenderer::prepare`] and [`SplatRenderer::paint`] into a
 //! [`ViewportTarget`], which it then draws onto the window.
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 mod attributes;
 pub mod camera;
 mod filter;

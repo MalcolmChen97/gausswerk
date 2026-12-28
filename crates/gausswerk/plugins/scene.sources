@@ -2,7 +2,7 @@
 33f7956f491f3812f6b181b249cb7ef660f11734 crates/gw-maths/src/color.rs
 b82187f325c2da4611a5196f5417b49bf012fe92 crates/gw-maths/src/covariance.rs
 899179dce95bb7bb0b69f1076d18866313fda533 crates/gw-maths/src/encoding.rs
-11d196d1b31ffebcfc1baba35e05a72cfce624dd crates/gw-maths/src/lib.rs
+95a9a50fc0d8e3560d3df54a233c17cc9a940771 crates/gw-maths/src/lib.rs
 5c85414e2cf510b00de2fbc787cec0db60944c48 crates/gw-maths/src/median.rs
 379504fb3795cf95ad4ea0182fe86128023d2a04 crates/gw-maths/src/plane.rs
 8fc58cbecc36b60e46a737e4f52b28d3e43a6ebf crates/gw-maths/src/primitive.rs

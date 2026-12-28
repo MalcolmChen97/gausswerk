@@ -18,10 +18,6 @@
 //! and a parallel loop the UI thread runs must not lock one either: its
 //! pieces run on workers at the same time.
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 // Built without them, the web app would start and fail at its first job.
 // (Stable Rust never sets the feature, whatever its flags.)
 #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]

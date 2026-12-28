@@ -83,6 +83,10 @@ impl GausswerkApp {
     /// While anything is selected: how much, and buttons for what's most
     /// often done with it next, floating at the bottom center of `rect`,
     /// clear of its corners' panels. Notes where it is for the toasts.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "egui's closures, laying the bar out in one place"
+    )]
     pub(super) fn selection_bar(&mut self, ctx: &egui::Context, rect: egui::Rect) {
         let (splats, faces) = self.selected();
         if splats + faces == 0 || self.walk.navigating {

@@ -8,10 +8,6 @@
 //! the sandboxed plugins' SDK (`gausswerk-plugin`, built for wasm32-wasip2),
 //! use this code rather than copies of it.
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 mod color;
 mod covariance;
 pub mod encoding;

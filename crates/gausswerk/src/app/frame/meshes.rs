@@ -291,6 +291,10 @@ impl MeshCaches {
     /// as its parts, and which of the document's faces each draw shows, if
     /// it shows them (to highlight them). A primitive with hidden faces
     /// draws the rest, if any are left.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "a layer's draws, and their parts, in the order they're drawn"
+    )]
     pub(crate) fn draws(
         &self,
         doc: &Document,

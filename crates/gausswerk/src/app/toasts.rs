@@ -214,6 +214,10 @@ impl Toasts {
     /// newest at the bottom, and counts their time down. `revision` is the
     /// document's now: a toast still offers to undo its edit if it's the
     /// one the document was left at. Returns the button clicked, if any.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "egui's closures, laying a toast out in one place"
+    )]
     pub(super) fn ui(
         &mut self,
         ctx: &egui::Context,
@@ -396,6 +400,10 @@ fn offer_ui(ui: &mut egui::Ui, toast: &Toast, revision: Option<u64>) -> Option<C
 impl GausswerkApp {
     /// Help → Messages: the warnings and errors said, newest first and with
     /// their details, to read again after their toasts are closed.
+    #[expect(
+        clippy::excessive_nesting,
+        reason = "egui's closures, laying the window out in one place"
+    )]
     pub(super) fn messages_window(&mut self, ctx: &egui::Context) {
         let mut open = self.windows.messages;
         let mut clear = false;

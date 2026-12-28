@@ -30,10 +30,6 @@
 //! it. The tests check the kernels' gradients against finite differences
 //! of the loss (`gpu/tests.rs`).
 
-// Deep nesting, which the workspace leaves off for egui's closures: on in
-// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
-#![warn(clippy::excessive_nesting)]
-
 mod camera;
 #[cfg(all(test, windows))]
 mod fxc_tests;
