@@ -79,8 +79,6 @@ Docs: `docs/plugins.md`.
   - Web: a worker ended in a call that hangs leaves its stack and the engine's data in the app's
     memory. wasm-bindgen's `__wbindgen_thread_destroy` takes a stack to free, so another thread
     could perhaps do it (not tried).
-  - The engine adds to every visitor's bundle: a second bundle fetched with the first
-    plugin would spare that, at the price of a JS bridge and a more involved trunk build.
   - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
   - Plugins in JavaScript or TypeScript carry a QuickJS engine each. If many come to be
     written, the app could ship one engine for all: `jco componentize --script-only` builds
@@ -89,9 +87,9 @@ Docs: `docs/plugins.md`.
     host to enforce, as the engine imports the whole contract.
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
   the document's dirty marks for the GPU, so it would keep a copy for plugins.
-- Edits merged into one undo step and one apply: a brush stroke's dabs, a row of changes
-  to one layer property.
-- See-through geometry is drawn over all splats (there's no splat depth to test it against).
+- See-through geometry (`ScenePainter`) is drawn over all splats, which have no depth to test it
+  against. See-through meshes go between the splats behind and in front of them
+  (`SceneRenderer::behind_glass`), which it could do too.
 - The lattice preview (`ctx.preview` of an `Edit::Deform`, its WGSL in `project.wgsl`) moves into the
   lattice plugin once a second feature previews a deformation (a bend, twist or warp
   tool), which shows which seam fits: a WGSL snippet `fn deform(i: u32, p: vec3<f32>) ->
