@@ -23,8 +23,8 @@
 //! shadows are as sharp a change of color as where an object stands on it,
 //! but the floor goes on flat across them, while the surface turns where
 //! the object stands: orientation and creases tell those apart where color
-//! doesn't. They're fitted to the neighbourhood (and colors averaged over
-//! it), as single splats' differences are mostly noise.
+//! doesn't. They're fitted to the neighbourhood (and colors are its median),
+//! as single splats' differences are mostly noise.
 //!
 //! Height, or how steeply a link climbs, isn't a cue: it charges as much for
 //! going down an object's own sides from a stroke on its top as for
@@ -39,6 +39,11 @@
 //!
 //! How much a splat's color is like either side's strokes isn't a cue: light
 //! and shadow vary it as much within the floor as between it and the object.
+//!
+//! A least cut between the strokes, with the same costs, parts a strap from
+//! the floor it lies flat on about as well, for many times the work. Neither
+//! finds a part that joins the object only where no camera saw it: the links
+//! to it lead over the floor, so it takes a stroke of its own.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -108,8 +113,10 @@ pub enum Side {
 #[derive(Clone, Copy, Default)]
 struct Features {
     center: Vec3,
-    /// Oklab, averaged with the touching splats': single splats' colors
-    /// vary too much for their differences to show where surfaces meet.
+    /// Oklab, the median of its own and the touching splats': single splats'
+    /// colors vary too much for their differences to show where surfaces
+    /// meet, and an average smears the edge over several links, which is
+    /// all there is to part a strap from the floor it lies flat on.
     lab: Vec3,
     /// The surface's normal around the splat, and how far its neighbours
     /// stray from that plane (0 flat to 1/3 scattered): fitted to the
@@ -165,10 +172,13 @@ impl Features {
 
     fn of(graph: &Graph, own: &[Own], i: usize) -> Self {
         let near = graph.neighbours(i);
-        let lab = near
-            .iter()
-            .fold(own[i].lab, |sum, &j| sum + own[j as usize].lab)
-            / (near.len() + 1) as f32;
+        let mut channel = Vec::with_capacity(near.len() + 1);
+        let lab = Vec3::from_array(std::array::from_fn(|k| {
+            channel.clear();
+            channel.push(own[i].lab[k]);
+            channel.extend(near.iter().map(|&j| own[j as usize].lab[k]));
+            median(&mut channel).unwrap_or_default()
+        }));
         let (normal, curvature, bend) = surface(graph, own, i);
         Self {
             center: own[i].center,
@@ -641,6 +651,50 @@ pub(crate) mod tests {
         let (on_box, on_floor) = (on(floor..doc.len()), on(0..floor));
         assert!(on_box > 0.95, "{on_box} of the box");
         assert!(on_floor < 0.01, "{on_floor} of the floor");
+    }
+
+    /// Something flat on the floor has only its color to part it: a stroke on
+    /// it takes it without the floor beside it, though the floor's stroke is
+    /// farther off.
+    #[test]
+    fn a_strap_flat_on_the_floor_splits_by_its_color() {
+        let floor = Vec3::new(0.5, 0.45, 0.4);
+        let (mut cloud, floor_count) = box_on_floor(floor, floor);
+        cloud.truncate(floor_count);
+        let on_strap = |p: Vec3| p.x.abs() < 0.13 && p.y.abs() < 0.52;
+        let (contrast, noise) = (0.1, 0.1);
+        let mut state = 1u32;
+        for i in 0..cloud.len() {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let vary = ((state >> 16) as f32 / 65_536.0 - 0.5) * 2.0 * noise;
+            let darker = if on_strap(cloud.positions[i].into()) {
+                contrast
+            } else {
+                0.0
+            };
+            let color = floor * (1.0 + vary) - Vec3::new(1.0, 0.8, 0.5) * darker;
+            cloud.sh_dc[i] = gw_core::encoding::rgb_to_sh_dc(color);
+        }
+        let doc = Document::new(cloud, "t");
+        let strokes = [
+            stroke(&doc, Side::Object, |_, p| on_strap(p) && p.y.abs() < 0.13),
+            stroke(&doc, Side::Surroundings, |_, p| {
+                p.x.abs().max(p.y.abs()) > 0.88
+            }),
+        ];
+        let (object, _) = at_once_and_added(&doc, &strokes, 1);
+        let (mut got, mut strap, mut wrong) = (0, 0, 0);
+        for (i, &p) in doc.splats().positions.iter().enumerate() {
+            let on = usize::from(bit(&object, i));
+            if on_strap(p.into()) {
+                strap += 1;
+                got += on;
+            } else {
+                wrong += on;
+            }
+        }
+        assert!(got * 100 > strap * 90, "{got} of the strap's {strap}");
+        assert!(wrong * 100 < strap * 5, "{wrong} of the floor's");
     }
 
     /// The object's side split from `strokes` all at once, and taking in

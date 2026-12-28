@@ -56,8 +56,9 @@ only.
 - **The web app keeps up with the pointer** where the GPU is slower than the screen: the picture
   follows it by two frames at most, where the browser let four or five queue up.
 - **Separate needs fewer strokes**: a short one on the object and one on its surroundings
-  usually take all of it, straps and undersides included. A stroke on a part with a clear edge
-  around it, such as a pocket, can take that part alone: another stroke adds the rest.
+  usually take most of it, undersides included. A stroke on a part with a clear edge around it,
+  such as a pocket, can take that part alone: another stroke adds the rest. A strap lying on the
+  floor may need a stroke of its own, which takes little of the floor beside it.
 - **Measure, Primitives, Scene and the View menu are sandboxed plugins** built into the app,
   written against the plugin contract as anyone's would be, so the default build includes the
   sandbox. Measure's Fit area, Axis legs and Units sit in the options bar only.

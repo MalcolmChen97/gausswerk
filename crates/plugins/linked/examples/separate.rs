@@ -124,6 +124,7 @@ fn cue<'a>(cues: &'a mut Cues, name: &str) -> &'a mut f32 {
 
 /// How much of the object its side has, and how much of the floor under it
 /// and of what's well away from it, both in percent of the object's splats.
+/// What lies flat on the floor, such as a strap, counts as neither.
 struct Score {
     got: f32,
     wrong: f32,

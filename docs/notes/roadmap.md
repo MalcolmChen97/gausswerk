@@ -124,11 +124,6 @@ Docs: `docs/plugins.md`.
 
 ### Linked selection
 
-- Separate: weights from the strokes by default (a cue whose values differ much between
-  the two sides' strokes, against how much they vary within each, counts more), with the
-  sliders overriding.
-- Separate: a graph cut (links costing as now, and each splat's likeness to each side's
-  strokes) where the shortest-path split leaks along a long weak edge.
 - Split Off Selected for splats too, in the selection bar, so what Separate or any other
   tool selects can go to a layer of its own.
 - Attributes from the neighbour graph in Select by Attributes: island size (floaters are
