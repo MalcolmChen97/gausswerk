@@ -29,6 +29,10 @@ git config core.hooksPath .githooks             # checks each commit (once per c
 - **Gausswerk's own lints:** need `cargo install --locked cargo-dylint dylint-link`, and
   `scripts/check.sh` skips them without it (CI doesn't). `scripts/lints.sh` runs them, and
   installs the compiler's crates they're built on the first time.
+- **In the editor:** VS Code shows clippy's findings when you save, and with dylint installed
+  those of Gausswerk's own lints (`scripts/editor-check.sh`, which `.vscode/settings.json` has
+  rust-analyzer run). RustRover runs only `cargo check` or clippy by itself: choose clippy in
+  Settings | Rust | External Linters, and run `scripts/lints.sh` for the rest.
 - **Windows:** if a build fails with "paging file too small" (os error 1455), use fewer jobs:
   `cargo build -j 4`. The scripts run in Git Bash.
 

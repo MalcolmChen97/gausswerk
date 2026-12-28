@@ -1,5 +1,12 @@
 {
-  "rust-analyzer.check.command": "clippy",
+  // Clippy, and Gausswerk's own lints where dylint is installed. Through a git alias, as
+  // git runs those in a shell it brings: `bash` on Windows can be WSL's, or missing.
+  "rust-analyzer.check.overrideCommand": [
+    "git",
+    "-c",
+    "alias.editor-check=!scripts/editor-check.sh",
+    "editor-check"
+  ],
   // Its own target dir (target/rust-analyzer): sharing target/ makes a build
   // wait while clippy runs on save, and its proc-macro server holds the
   // macros' DLLs open, so a build that relinks them fails (LNK1104).
