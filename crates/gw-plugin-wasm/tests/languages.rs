@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gw_plugin_api::egui::Modifiers;
 use gw_plugin_api::gw_core::{Document, Edit, SelectionMode, SplatCloud, SplatState, Splats};
@@ -57,9 +58,20 @@ impl Guest {
     }
 
     fn load(&self) -> WasmPlugin {
-        let host = PluginHost::new(Limits::default()).unwrap();
+        let host = PluginHost::new(limits()).unwrap();
         host.load(&self.path())
             .unwrap_or_else(|e| panic!("{} loads: {e:#}", self.name))
+    }
+}
+
+/// The app's limits, but with more time for calls than a stalled machine
+/// takes, as in the guest tests (`guest/main.rs`): what's tested here is what
+/// the calls answer.
+fn limits() -> Limits {
+    Limits {
+        time: Duration::from_secs(60),
+        view_time: Duration::from_secs(60),
+        ..Limits::default()
     }
 }
 
@@ -103,7 +115,7 @@ fn faint() -> Vec<u32> {
 #[test]
 fn they_load_with_their_manifests_and_only_read() {
     for guest in &GUESTS {
-        let host = PluginHost::new(Limits::default()).unwrap();
+        let host = PluginHost::new(limits()).unwrap();
         let prepared = host.prepare(&guest.path()).unwrap();
         let manifest = prepared.manifest();
         assert_eq!(manifest.id, guest.id);

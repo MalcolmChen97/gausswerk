@@ -104,12 +104,14 @@ fn file_at(path: &Path, text: &str) -> SourceFile {
     SourceFile::at(path).unwrap()
 }
 
-/// The app's limits, but with more time for views: these tests run a
-/// debug build of the host, many at once, where a first view can take
-/// longer than the app's 50 ms.
+/// The app's limits, but with more time for calls than a stalled machine
+/// takes: the limits count time by the clock, so a call of a millisecond goes
+/// over the app's 50 ms for a view if its thread has to wait for a processor,
+/// as it may with many tests at once. A test of a limit sets its own.
 fn limits() -> Limits {
     Limits {
-        view_time: Duration::from_secs(1),
+        time: Duration::from_secs(60),
+        view_time: Duration::from_secs(60),
         ..Limits::default()
     }
 }
