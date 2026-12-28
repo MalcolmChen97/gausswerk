@@ -8,11 +8,7 @@ fn main() {
     for path in std::env::args().skip(1) {
         let t = std::time::Instant::now();
         let data = std::fs::read(&path).expect("read file");
-        let dir = std::path::Path::new(&path)
-            .parent()
-            .map(std::path::Path::to_path_buf)
-            .unwrap_or_default();
-        let resolve = |rel: &str| std::fs::read(dir.join(rel)).ok();
+        let resolve = |name: &str| gw_io::read_named(path.as_ref(), name);
         let imported = match gw_io::read_file(&path, &data, &resolve) {
             Ok(gw_io::Content::Splats(i)) => i,
             Ok(gw_io::Content::Mesh(scene)) => {

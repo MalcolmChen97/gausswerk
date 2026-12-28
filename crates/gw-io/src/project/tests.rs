@@ -236,6 +236,29 @@ fn captures_are_read_again_from_their_folder() {
 }
 
 #[test]
+fn a_capture_on_another_computer_waits_for_the_user() {
+    let dir = std::env::temp_dir().join(format!("gw_project_network_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    crate::capture::tests::write_dataset(&dir);
+    let root = crate::named::tests::as_network_path(&dir);
+    assert!(std::path::Path::new(&root).is_dir(), "{root} opens");
+    let mut doc = document();
+    doc.layer_mut(0).lost_capture = Some(LostCapture {
+        root: root.clone(),
+        frame: gw_core::capture::Similarity::IDENTITY,
+    });
+    let read = round_trip(&Arc::new(doc));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let layer = &read.document.layers()[0];
+    assert!(layer.capture.is_none());
+    assert_eq!(layer.lost_capture.as_ref().expect("kept").root, root);
+    let [said] = &read.left_out[..] else {
+        panic!("{:?}", read.left_out);
+    };
+    assert!(said.contains("another computer"), "{said}");
+}
+
+#[test]
 fn a_crop_from_before_crops_had_several_volumes_reads() {
     let json = r#"{"shape": "sphere", "invert": true,
             "volume": {"translation": [1, 2, 3], "rotation": [0, 0, 0, 1], "scale": [2, 2, 2]}}"#;

@@ -41,7 +41,7 @@ fn formats() -> FileFormats {
 pub(crate) fn read(path: &Path) -> Result<Scene, String> {
     let in_file = |e: String| format!("{}: {e}", path.display());
     let file = SourceFile::at(path).map_err(in_file)?;
-    let beside = |file: &str| std::fs::read(path.with_file_name(file)).ok();
+    let beside = |name: &str| gw_io::read_named(path, name);
     let formats = formats();
     let scene = |kind: &str, document: Document| Scene {
         path: path.to_owned(),

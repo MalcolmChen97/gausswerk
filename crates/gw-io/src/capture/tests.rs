@@ -359,3 +359,16 @@ fn real_export() {
     );
     assert!(worst < 1e-6);
 }
+
+#[test]
+fn an_image_on_another_computer_has_no_prior() {
+    let dir = std::env::temp_dir().join(format!("gw_capture_network_{}", std::process::id()));
+    let depth = dir.join("depth");
+    std::fs::create_dir_all(&depth).unwrap();
+    std::fs::write(depth.join("a.png"), b"").unwrap();
+    let found = |image: &str| prior_file(&dir, &depth, image);
+    let network = crate::named::tests::as_network_path(&depth.join("a.jpg"));
+    assert_eq!(found("a.jpg").as_deref(), Some("depth/a.png"));
+    assert_eq!(found(&network), None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

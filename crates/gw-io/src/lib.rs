@@ -6,6 +6,7 @@ pub mod capture;
 pub mod colmap;
 pub mod ksplat;
 pub mod mesh;
+mod named;
 pub mod picture;
 pub mod ply;
 pub mod project;
@@ -21,6 +22,7 @@ use gw_core::SplatCloud;
 use gw_core::mesh::MeshScene;
 
 pub use self::mesh::{Resolver, is_environment, read_environment};
+pub use self::named::{is_network_path, read_named};
 use self::ply::PlyKind;
 pub use self::ply::{PlyError, read_splat_ply, write_splat_ply};
 

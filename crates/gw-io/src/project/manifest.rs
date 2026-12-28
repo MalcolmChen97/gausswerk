@@ -365,7 +365,9 @@ fn is_yes(b: &bool) -> bool {
 /// Re-reads the capture of the layer called `layer` from its folder and
 /// moves it into its saved frame. One that can't be read (moved, or on the
 /// web, which can't open a folder by its path) is lost rather than failing the
-/// project; that, and priors that don't read, goes in `left_out`.
+/// project; that, and priors that don't read, goes in `left_out`. So is one on
+/// another computer (see [`crate::is_network_path`]), until the user picks its
+/// folder.
 pub(super) fn read_capture(
     layer: &str,
     saved: LostCapture,
@@ -373,6 +375,14 @@ pub(super) fn read_capture(
 ) -> Result<CaptureRef, LostCapture> {
     // Not a warning at every opening: nothing there can be done about it.
     if cfg!(target_arch = "wasm32") {
+        return Err(saved);
+    }
+    if crate::is_network_path(&saved.root) {
+        left_out.push(format!(
+            "{layer}'s capture is on another computer, which a project doesn't connect to by \
+             itself: Find folder… in its Capture section opens it ({})",
+            saved.root
+        ));
         return Err(saved);
     }
     let root = std::path::Path::new(&saved.root);

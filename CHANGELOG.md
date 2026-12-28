@@ -249,6 +249,11 @@ What's new:
 
 ### Fixed
 
+- **Opening a file doesn't connect to other computers**: a texture, material library or photo that
+  a mesh or a capture names by a network path (`\\server\share\wood.png`) is looked for next to the
+  file only, as Windows would sign in to that server with your account. A project whose capture is
+  at such a path warns, and Find folder… in the layer's Capture section opens it; one on a mapped
+  drive (`Z:\`) opens as before.
 - The web app no longer goes blank when a big scene is shown and the window goes fullscreen or is
   resized: each size on the way left its images in the GPU's memory, until it was full.
 - **`gwcli` turns glTF splats as the app does**: a `.glb` it writes is Y-up, as glTF is, and one it

@@ -541,18 +541,7 @@ impl Loader {
         let whole = path.display().to_string();
         let crash_message = file_error("open", &whole, "the reader crashed");
         let read = move || {
-            let dir = path
-                .parent()
-                .map(std::path::Path::to_path_buf)
-                .unwrap_or_default();
-            // Referenced files: by their relative path, or else by name next
-            // to the file (exporters often write absolute paths of the
-            // machine they ran on).
-            let resolve = |rel: &str| {
-                std::fs::read(dir.join(rel))
-                    .or_else(|_| std::fs::read(dir.join(base_name(rel))))
-                    .ok()
-            };
+            let resolve = |name: &str| gw_io::read_named(&path, name);
             let result = match SourceFile::at(&path) {
                 Ok(file) => parse(&file, mode, &resolve, &formats),
                 Err(e) => FileResult::Loaded(Err(file_error("open", &whole, e))),

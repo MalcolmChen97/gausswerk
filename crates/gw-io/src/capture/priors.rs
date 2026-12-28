@@ -16,11 +16,15 @@ use gw_core::progress::{Cancelled, Span};
 use rayon::prelude::*;
 
 use super::{ANCHOR_POINTS, ANCHORS_FILE, CaptureError, NORMAL_VIEWS, SAMPLE_VIEWS, Unread};
-use crate::IoError;
+use crate::{IoError, is_network_path};
 
 /// The prior file for an image (`a/IMG_1.jpeg` → `<dir>/a/IMG_1.png`, or
-/// `<dir>/a/IMG_1.jpeg.png`), relative to `root` with `/` separators.
+/// `<dir>/a/IMG_1.jpeg.png`), relative to `root` with `/` separators. None for
+/// an image on another computer (see [`is_network_path`]).
 pub(super) fn prior_file(root: &Path, dir: &Path, image: &str) -> Option<String> {
+    if is_network_path(image) {
+        return None;
+    }
     let image = Path::new(image);
     let candidates = [
         image.with_extension("png"),
