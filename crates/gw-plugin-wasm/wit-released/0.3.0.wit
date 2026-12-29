@@ -120,7 +120,7 @@ interface types {
         layer(u32),
     }
 
-    // Per-splat WGSL run on the GPU (see docs/plugins.md, "Running a rule on
+    // Per-splat WGSL run on the GPU (see docs/plugins/gpu.md, "Running a rule on
     // the GPU"): `fn keep(i: u32) -> bool` for a filter, `fn color(i: u32) ->
     // vec4<f32>` for colors, `fn value(i: u32) -> f32` for values. Of the
     // app's it may use the helpers listed there: names starting with `gw_`
@@ -879,7 +879,7 @@ interface registry {
 }
 
 // What the plugin adds. Every plugin exports it. Who it is, its id and name
-// among it, is its manifest's to say (docs/plugins.md, "Manifest").
+// among it, is its manifest's to say (docs/plugins/sharing.md, "Manifest").
 interface about {
     use registry.{registrar};
 

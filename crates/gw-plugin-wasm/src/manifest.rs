@@ -1,5 +1,5 @@
 //! What a plugin says about itself, read without running it: a custom
-//! section named `gausswerk:manifest` holding JSON (see `docs/plugins.md`,
+//! section named `gausswerk:manifest` holding JSON (see `docs/plugins/sharing.md`,
 //! "Manifest"). Its id names the plugin across file names, updates and
 //! (later) catalogs; its reasons tell the user why it wants each right.
 //! The rights themselves still come from its imports (see `rights.rs`):

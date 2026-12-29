@@ -290,7 +290,7 @@ key-up
 splats
 meshes
 
-[right] A right a plugin's manifest gives its reason for (`rights`; docs/plugins.md, "Rights").
+[right] A right a plugin's manifest gives its reason for (`rights`; docs/plugins/sharing.md, "Rights").
 scene
 edit
 jobs

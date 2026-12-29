@@ -38,7 +38,7 @@
 //! `set_takes`). Every other method has a default that does nothing, so a
 //! plugin implements only what it uses. The component exports every
 //! interface of the `full-plugin` world, but imports only the functions
-//! it calls: what the app shows as its rights (see `docs/plugins.md`,
+//! it calls: what the app shows as its rights (see `docs/plugins/sharing.md`,
 //! "Rights").
 //!
 //! The functions a plugin calls into the app (reading the document it's
@@ -642,7 +642,7 @@ impl AppEvent {
 /// plugin. It says who the plugin is (an `id` such as `"you.trees"`, the
 /// same for every version: its settings and its data in projects are kept by
 /// it), its `version` and `name`, and optionally its `description`, `homepage` and why it wants each right (`rights`: right
-/// keys to reasons). See `docs/plugins.md`, "Manifest". Once per plugin,
+/// keys to reasons). See `docs/plugins/sharing.md`, "Manifest". Once per plugin,
 /// at the top level of its crate; a plugin without one isn't loaded:
 ///
 /// ```ignore

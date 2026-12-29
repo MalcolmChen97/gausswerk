@@ -1,6 +1,6 @@
 //! The app, as a library: [`Gausswerk`] runs it, with plugins of your own
 //! beside the built-in ones, so a plugin can live in a repository of its own
-//! with a small program that runs the app with it (docs/plugins.md, "In a
+//! with a small program that runs the app with it (docs/plugins/compiled-in.md, "In a
 //! repository of your own"; `examples/with_plugin.rs` is one).
 //! `src/main.rs` runs it as it is.
 //!

@@ -49,7 +49,7 @@ writeFileSync(out, withManifest(component, "gausswerk.json"));
 console.log(`built ${join(process.cwd(), out)}`);
 
 /** `component` with the manifest in `path` as the custom section the app reads
- * before running it, `gausswerk:manifest` (docs/plugins.md, "Manifest"). */
+ * before running it, `gausswerk:manifest` (docs/plugins/sharing.md, "Manifest"). */
 function withManifest(component, path) {
   const manifest = JSON.stringify(JSON.parse(readFileSync(path, "utf8")));
   // A custom section: id 0, its size, then its name and contents.

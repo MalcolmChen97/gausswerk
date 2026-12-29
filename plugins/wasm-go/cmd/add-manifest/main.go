@@ -1,6 +1,6 @@
 // Command add-manifest puts a plugin's manifest (gausswerk.json) into its
 // component as the custom section the app reads before running it,
-// `gausswerk:manifest` (docs/plugins.md, "Manifest"). Rust plugins add it
+// `gausswerk:manifest` (docs/plugins/sharing.md, "Manifest"). Rust plugins add it
 // with an attribute; Go has none, so cmd/build runs this after building.
 //
 //	go run ./cmd/add-manifest plugin.wasm gausswerk.json

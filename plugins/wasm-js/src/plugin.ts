@@ -1,6 +1,6 @@
 // The TypeScript example: a sandboxed Gausswerk plugin built into a WebAssembly
 // component with componentize-qjs, which puts the QuickJS engine in it
-// (build.mjs; see docs/plugins.md, "Other languages"). It adds Edit → Select
+// (build.mjs; see docs/plugins/languages.md, "Other languages"). It adds Edit → Select
 // Faint Splats (TypeScript) and the Faint Splats (TypeScript) panel.
 //
 // Each interface the WIT world exports (wit/world.wit) is an exported object

@@ -1,6 +1,6 @@
 // Command build builds the Go example into gw_wasm_go.wasm, with its manifest:
 // copy that into a plugins folder (docs/plugins.md, "Sandboxed plugins"). Needs
-// componentize-go 0.5 on the PATH (docs/plugins.md, "Other languages").
+// componentize-go 0.5 on the PATH (docs/plugins/languages.md, "Other languages").
 //
 //	go run ./cmd/build
 package main

@@ -1,5 +1,5 @@
 //! The app with a plugin from outside it: what the `main.rs` of a plugin's own
-//! repository looks like (docs/plugins.md, "In a repository of your own"),
+//! repository looks like (docs/plugins/compiled-in.md, "In a repository of your own"),
 //! here with the example plugin.
 //!
 //! cargo run -p gausswerk --example with_plugin

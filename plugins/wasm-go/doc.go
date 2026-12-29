@@ -1,5 +1,5 @@
 // The Go example: a sandboxed Gausswerk plugin written in Go and built into a
-// WebAssembly component with componentize-go (cmd/build; see docs/plugins.md,
+// WebAssembly component with componentize-go (cmd/build; see docs/plugins/languages.md,
 // "Other languages"). It adds Edit → Select Faint Splats (Go) and
 // the Faint Splats (Go) panel.
 //

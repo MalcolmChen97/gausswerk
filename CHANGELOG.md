@@ -173,7 +173,7 @@ What's new:
 
 - **Panels written as data**: with the kit's `form::show`, a panel is a list of widgets that the
   kit lays out and draws as the built-in ones, sandboxed plugins' too. `form.draft` says when a
-  value the user drags or types is to be shown and when it's an edit (docs/plugins.md, "Panels
+  value the user drags or types is to be shown and when it's an edit (docs/plugins/forms.md, "Panels
   written as data").
 - **Commands**: `registry.register_command` adds a `Command`, an operation with typed parameters
   that draws nothing. The app makes a menu item or a panel of it, and recipes and `gwcli` run it.
@@ -181,10 +181,10 @@ What's new:
   output), which `gw-plugin-api` re-exports. A plugin of these alone can be a `HeadlessPlugin`.
 - **A plugin can live in a repository of its own, without a fork**: the app is a library
   too, and `gausswerk::Gausswerk::default().plugin(my_plugin::plugin()).run()` runs it with
-  yours, on the desktop and the web (docs/plugins.md, "In a repository of your own"). `cargo run -p
+  yours, on the desktop and the web (docs/plugins/compiled-in.md, "In a repository of your own"). `cargo run -p
   gausswerk --example with_plugin` runs the example so.
 - **Tests without the app**: with `gw-session` as a dev-dependency, `Session::run` lends panels,
-  tools and menu items their context and makes the edits they ask for (docs/plugins.md, "Testing").
+  tools and menu items their context and makes the edits they ask for (docs/plugins/testing.md, "Testing").
 - **Files and folders to read**, on the web too: `Request::OpenFiles` and `Request::OpenFolder` are
   answered with a `PickedFiles`.
 - **The color seen**: `Request::Color` is answered with the average color in a circle of the viewport,
@@ -248,7 +248,7 @@ What's new:
 - **Formats** can be found by content, read files beside their own, and say what they left out.
   Textures' offset, scale and turn reach those that read and write meshes.
 - **Easier to start**: `plugins/starter` is a plugin at its least, to copy, with a test that runs on
-  the computer it's built on; `plugins/wasm-js` is one in TypeScript (docs/plugins.md, "Other
+  the computer it's built on; `plugins/wasm-js` is one in TypeScript (docs/plugins/languages.md, "Other
   languages"); and the SDK's `maths` has what the native plugins share.
 
 ### Fixed

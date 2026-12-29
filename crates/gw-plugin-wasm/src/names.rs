@@ -348,7 +348,7 @@ fn made_sets() -> Vec<Set> {
         ),
         (
             "right",
-            "A right a plugin's manifest gives its reason for (`rights`; docs/plugins.md, \"Rights\").",
+            "A right a plugin's manifest gives its reason for (`rights`; docs/plugins/sharing.md, \"Rights\").",
             plain(strs(
                 &crate::rights::Right::ALL.map(crate::rights::Right::key),
             )),
