@@ -212,6 +212,11 @@ impl GausswerkApp {
             // For the next frame to tell the plugins.
             ctx.request_repaint();
         }
+        // After everything that edits.
+        #[cfg(target_arch = "wasm32")]
+        crate::leaving::would_lose(
+            self.session.has_unsaved_changes() || !self.loader.saves().is_empty(),
+        );
     }
 
     /// Applies what tools and panels asked for this frame, then queues the

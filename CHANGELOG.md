@@ -33,6 +33,8 @@ do. New since 0.8.0:
   and locked splats and faces are gray.
 - **Paint can pick colors with lighting**: Ctrl + click takes the color as it is on screen, with Pick
   colors with lighting on under More options.
+- **The web app asks before unsaved changes are lost** when its tab is closed or reloaded, or goes to
+  another page, and while a file is being saved.
 - View → Walk Mode has right-drag walk on the ground rather than fly.
 - Preferences → Panel opacity: how much of the scene shows through the Floating theme's panels.
 

@@ -15,6 +15,8 @@ mod frames_in_flight;
 // The web app's window icon is the favicon (`assets/icon.ico`); both
 // show the logo on the welcome screen.
 mod icon;
+#[cfg(target_arch = "wasm32")]
+mod leaving;
 mod lighting;
 mod loader;
 #[cfg(target_arch = "wasm32")]
@@ -235,6 +237,7 @@ fn start(registry: Registry) -> Result<(), Box<dyn std::error::Error>> {
     gw_threads::start();
     pointer_lock::install();
     wheel_momentum::install();
+    leaving::install();
 
     wasm_bindgen_futures::spawn_local(async {
         let canvas = web_sys::window()

@@ -242,7 +242,8 @@ impl GausswerkApp {
 
     /// Natively, quitting with unsaved changes asks first, and quitting
     /// while a file is being written waits for it; once the user has
-    /// answered, or the files are written, the window closes.
+    /// answered, or the files are written, the window closes. (On the web
+    /// the browser asks: `leaving.rs`.)
     pub(super) fn check_close(&mut self, ctx: &egui::Context) {
         if self.project.close_confirmed {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
