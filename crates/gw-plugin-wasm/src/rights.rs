@@ -29,7 +29,8 @@ pub enum Right {
     /// it (undoable): `editing`.
     Edit,
     /// Run work in the background with no time limit: `job-control`'s
-    /// `start-job`, and a command's run (`registry`'s `add-command`).
+    /// `start-job`, and a command's run (`registry`'s `add-command`, in a
+    /// plugin that exports `commands`).
     Jobs,
     /// Read the files next to a file it opens: `files`' `resolve`.
     Files,
@@ -106,7 +107,7 @@ impl Right {
                 | "given-target"
                 | "given-views",
             ) => None,
-            ("job-control", _) | ("registry", "[method]registrar.add-command") => {
+            ("job-control", _) | ("registry", ADD_COMMAND) => {
                 // A command's run is a job.
                 Some(Right::Jobs)
             }
@@ -165,6 +166,9 @@ pub const INTERFACES: [&str; 15] = [
     "requests",
 ];
 
+/// `registry`'s function that adds a command.
+const ADD_COMMAND: &str = "[method]registrar.add-command";
+
 /// The package every one of the host's own interfaces is in.
 pub(crate) const PACKAGE: &str = "gausswerk:plugin/";
 
@@ -174,13 +178,21 @@ pub(crate) const PACKAGE: &str = "gausswerk:plugin/";
 /// `[method]resolver.resolve`). Always [`Right::Scene`], and one for each
 /// function that adds one. Other packages' imports (the WASI the host
 /// stubs, which grants nothing but stderr) add none.
-pub(crate) fn rights_of<I, N, F, S>(imports: I) -> BTreeSet<Right>
+///
+/// `add-command` adds its right only with `commands` among the `exports`, as
+/// it fails without: the TypeScript compiler imports every method of a
+/// resource, so each plugin made with it has `add-command`.
+pub(crate) fn rights_of<I, N, F, S>(imports: I, exports: &[String]) -> BTreeSet<Right>
 where
     I: IntoIterator<Item = (N, F)>,
     N: AsRef<str>,
     F: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
+    let runs_commands = exports.iter().any(|name| {
+        let interface = name.strip_prefix(PACKAGE);
+        interface.is_some_and(|i| i == "commands" || i.starts_with("commands@"))
+    });
     let mut rights = BTreeSet::from([Right::Scene]);
     for (name, functions) in imports {
         let Some(interface) = name.as_ref().strip_prefix(PACKAGE) else {
@@ -188,7 +200,11 @@ where
         };
         let interface = interface.split_once('@').map_or(interface, |(i, _)| i);
         for function in functions {
-            rights.extend(Right::of_function(interface, function.as_ref()));
+            let function = function.as_ref();
+            if function == ADD_COMMAND && !runs_commands {
+                continue;
+            }
+            rights.extend(Right::of_function(interface, function));
         }
     }
     rights
@@ -200,7 +216,7 @@ mod tests {
 
     /// The rights of a component importing `functions` from `interface`.
     fn rights(interface: &str, functions: &[&str]) -> BTreeSet<Right> {
-        rights_of([(interface, functions.to_vec())])
+        rights_of([(interface, functions.to_vec())], &[])
     }
 
     fn with(right: Right) -> BTreeSet<Right> {
@@ -220,9 +236,9 @@ mod tests {
             ("wasi:cli/stderr@0.3.0", vec!["get-stderr"]),
             ("wasi:filesystem/preopens@0.3.0", vec!["get-directories"]),
         ];
-        assert_eq!(rights_of(imports), BTreeSet::from(SCENE));
+        assert_eq!(rights_of(imports, &[]), BTreeSet::from(SCENE));
         assert_eq!(
-            rights_of::<_, &str, Vec<&str>, &str>([]),
+            rights_of::<_, &str, Vec<&str>, &str>([], &[]),
             BTreeSet::from(SCENE)
         );
     }
@@ -233,9 +249,18 @@ mod tests {
         assert_eq!(rights(editing, &["add-layer"]), with(Right::Edit));
         let jobs = "gausswerk:plugin/job-control@0.3.0";
         assert_eq!(rights(jobs, &["start-job"]), with(Right::Jobs));
+        // A command, where the plugin can have one.
         let registry = "gausswerk:plugin/registry@0.3.0";
-        let command = ["[method]registrar.add-command"];
-        assert_eq!(rights(registry, &command), with(Right::Jobs));
+        let with_exports = |exports: &[&str]| {
+            let exports: Vec<_> = exports.iter().map(|&e| e.to_owned()).collect();
+            rights_of([(registry, [ADD_COMMAND])], &exports)
+        };
+        let commands = "gausswerk:plugin/commands@0.3.0";
+        assert_eq!(with_exports(&[commands]), with(Right::Jobs));
+        assert_eq!(
+            with_exports(&["gausswerk:plugin/menus@0.3.0"]),
+            BTreeSet::from(SCENE)
+        );
         let files = "gausswerk:plugin/files@0.3.0";
         assert_eq!(
             rights(files, &["[method]resolver.resolve"]),

@@ -296,7 +296,7 @@ impl PluginHost {
             .ok_or_else(|| {
                 crate::engine::format_err!("it has no manifest (`{section}`), which says who it is")
             })?;
-        let rights = crate::rights::rights_of(imports);
+        let rights = crate::rights::rights_of(imports, &exports);
         // Linked first, then started: the linked component also says which
         // exports it has, so the optional ones can be looked for.
         #[cfg(not(wcmp))]

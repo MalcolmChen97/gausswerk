@@ -1616,7 +1616,7 @@ calls:
 |---|---|
 | any of `host`, `selecting`, `tool-control`, `app-control` and `requests` (but the file dialogs, below) | Read the open scene, select splats, color them in the view, show notices, pick tools, panels, the active layer and camera views, and put text on the clipboard (every plugin has this one) |
 | any of `editing` | Change the scene: select, delete, hide, lock, move, paint, bend or recolor splats, add, change and remove layers, and keep data in it |
-| `job-control`'s `start-job` (and the `job` it returns), `registry`'s `add-command` | Run work in the background, without a time limit, on a copy of the splats |
+| `job-control`'s `start-job` (and the `job` it returns), `registry`'s `add-command` in a plugin that exports `commands` | Run work in the background, without a time limit, on a copy of the splats |
 | `files`' `resolve` | Read the files next to a file opened with its formats |
 | `requests`' `ask-files`, `ask-folder` and `ask-save` | Ask for files and folders to read, and where to save files: only what the user picks |
 | `splat-io`'s and `mesh-io`'s | Nothing more: a format only gets the file the user opens or saves with it |
