@@ -97,6 +97,15 @@ one reload.
 
 </details>
 
+<details>
+<summary><b>Web:</b> slow on a Windows laptop with two GPUs</summary>
+
+Chrome runs on the slower, integrated GPU there, whichever one the app asks for. In Windows'
+Settings → System → Display → Graphics, add Chrome and set it to High performance, then close it
+completely and open it again.
+
+</details>
+
 ## First steps
 
 1. Drop a scan on the window, or choose Open a File…. No scan at hand? Try
