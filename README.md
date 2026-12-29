@@ -45,6 +45,10 @@ Every edit can be undone. [docs/features.md](docs/features.md) has each tool and
 There's nothing to install: unpack the archive and run the app. It needs a GPU with Vulkan,
 DirectX 12 or Metal. The desktop packages also hold `gwcli`, the command line.
 
+From 0.9.0 on, each package is signed as built from this repository by its release workflow, which
+GitHub's [command line](https://cli.github.com) checks:
+`gh attestation verify <package> --repo Mistale/gausswerk`.
+
 <details>
 <summary><b>macOS:</b> opening it the first time</summary>
 
