@@ -43,7 +43,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | clipboard | Nothing known | |
 | paint | Faces painted with a soft edge (a weight per vertex); Blend and Stamp: a stroke's hits while it lasts (`SelectionStep::live`), their previews, and the cells those used (`StrokeResult::BlendCells`, `StampCells`) | design |
 | align | Nothing known | |
-| level | The surface fit on meshes | design |
+| level | Nothing known | |
 | lattice | Nothing known | |
 | layers | Picking a mesh layer's nodes | additive |
 | linked | The neighbour graph without threads (see "Heavy CPU work") | slow |

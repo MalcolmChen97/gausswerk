@@ -220,7 +220,8 @@ What's new:
   - Materials, measurements, clouds of splats, jobs and files are resources with methods, rather than
     records and lists; calls return nothing but an error.
   - Sets named by strings (roles, icons, keys, settings, ...) are listed in `wit/names.txt`, with a
-    constant each in the SDK's `names`. `splat-set`'s `all` and `unselected` are the active layer's.
+    constant each in the SDK's `names`. A setting's value may be text or a vector too, though none is
+    so far. `splat-set`'s `all` and `unselected` are the active layer's.
 - **Panels can do what the built-in ones do, and look like them**: labels in a column, ↺ on changed
   values, sections of the active object with switches on their row, commands on the rail and in the
   selection bar, histograms with a range, lists and trees with menus and dragging, X, Y and Z on a

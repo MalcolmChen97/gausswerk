@@ -122,7 +122,10 @@ interface types {
 
     // Per-splat WGSL run on the GPU (see docs/plugins.md, "Running a rule on
     // the GPU"): `fn keep(i: u32) -> bool` for a filter, `fn color(i: u32) ->
-    // vec4<f32>` for colors, `fn value(i: u32) -> f32` for values. The host
+    // vec4<f32>` for colors, `fn value(i: u32) -> f32` for values. Of the
+    // app's it may use the helpers listed there: names starting with `gw_`
+    // or `splat_` are the app's, and a source with one that isn't a helper,
+    // or that binds buffers, doesn't compile. The host
     // copies it when it's handed over, so one shader can be handed over
     // again with other params.
     resource shader {
@@ -266,6 +269,11 @@ interface host {
         color(tuple<f32, f32, f32>),
         // One of a setting's choices, by name.
         choice(string),
+        // Any text. No setting is one, nor a vector: a variant can't gain a
+        // case, so these are here for those that may be added.
+        text(string),
+        // A direction, an offset or a size.
+        vector(vector),
     }
 
     // Points of what's selected, picked at random: where it is and what it looks

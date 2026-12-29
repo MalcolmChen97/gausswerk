@@ -223,6 +223,8 @@ fn kind(value: &SettingValue) -> &'static str {
         SettingValue::Number(_) => "number",
         SettingValue::Color(_) => "color",
         SettingValue::Choice(_) => "choice",
+        SettingValue::Text(_) => "text",
+        SettingValue::Vector(_) => "vector",
     }
 }
 
@@ -255,6 +257,7 @@ mod tests {
             SettingValue::Number(v) => SettingValue::Number(v * 0.5 + 0.25),
             SettingValue::Color((r, g, b)) => SettingValue::Color((b, g, r)),
             SettingValue::Choice(_) => SettingValue::Choice("aces".into()),
+            other => panic!("no lighting setting is a {}", kind(&other)),
         };
         for (name, _) in listed(("resource document", "setting")) {
             let value = set_to(&name);
@@ -295,6 +298,12 @@ mod tests {
             error,
             "lighting.tone-mapping takes one of pbr-neutral, aces, none"
         );
+        let text = SettingValue::Text("aces".into());
+        let error = refused(&mut lighting, "lighting.tone-mapping", text);
+        assert!(error.starts_with("lighting.tone-mapping takes one of"));
+        let vector = SettingValue::Vector((1.0, 1.0, 1.0));
+        let error = refused(&mut lighting, "lighting.sun-color", vector);
+        assert!(error.starts_with("lighting.sun-color takes a color"));
         let error = refused(&mut lighting, "lighting.fog", SettingValue::Flag(true));
         assert_eq!(error, "no setting lighting.fog");
         assert!(get(&lighting, "view.rings").is_none());
