@@ -761,9 +761,26 @@ impl PlyKind {
 }
 
 /// Writes a standard binary 3DGS PLY file (the layout the reference trainer
-/// writes, readable by every splat tool). Keeps `filter_3D` if present.
-pub fn write_splat_ply(cloud: &SplatCloud, out: &mut impl std::io::Write) -> std::io::Result<()> {
-    write_splat_ply_rows(cloud, 0..cloud.len(), cloud.sh_rest_count(), &[], out)
+/// writes, readable by every splat tool). Keeps `filter_3D` if present, and
+/// says `antialiased` in a `SplatRenderMode: mip` comment.
+pub fn write_splat_ply(
+    cloud: &SplatCloud,
+    antialiased: bool,
+    out: &mut impl std::io::Write,
+) -> std::io::Result<()> {
+    let sh_rest_count = cloud.sh_rest_count();
+    write_rows(cloud, 0..cloud.len(), sh_rest_count, &[], antialiased, out)
+}
+
+/// The first lines of a splat PLY's header. `antialiased` is written as
+/// splat-transform and Brush say it, which [`is_mip_comment`] reads.
+fn header_start(antialiased: bool) -> String {
+    let mut header =
+        String::from("ply\nformat binary_little_endian 1.0\ncomment Written by Gausswerk\n");
+    if antialiased {
+        header += "comment SplatRenderMode: mip\n";
+    }
+    header
 }
 
 /// An extra per-splat vertex property, written as a float after the
@@ -781,10 +798,20 @@ pub fn write_splat_ply_rows(
     extras: &[PlyExtra],
     out: &mut impl std::io::Write,
 ) -> std::io::Result<()> {
-    let mut header = format!(
-        "ply\nformat binary_little_endian 1.0\ncomment Written by Gausswerk\nelement vertex {}\n",
-        rows.len()
-    );
+    write_rows(cloud, rows, sh_rest_count, extras, false, out)
+}
+
+/// [`write_splat_ply_rows`], with whether to say the splats are `antialiased`.
+fn write_rows(
+    cloud: &SplatCloud,
+    rows: impl ExactSizeIterator<Item = usize>,
+    sh_rest_count: usize,
+    extras: &[PlyExtra],
+    antialiased: bool,
+    out: &mut impl std::io::Write,
+) -> std::io::Result<()> {
+    let mut header = header_start(antialiased);
+    header += &format!("element vertex {}\n", rows.len());
     let mut names: Vec<String> = [
         "x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2",
     ]

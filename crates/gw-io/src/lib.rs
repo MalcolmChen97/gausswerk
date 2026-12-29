@@ -350,7 +350,7 @@ fn read_scene_file(name: &str, data: &[u8], resolve: Resolver) -> Option<Result<
 }
 
 /// Writes `cloud` in `format`, if it [`Format::can_write`]. `antialiased` is
-/// recorded where the format can store it (SPZ, SOG, compressed PLY).
+/// recorded where the format can store it (PLY, compressed or not, SPZ, SOG).
 pub fn write(
     format: Format,
     cloud: &SplatCloud,
@@ -358,7 +358,7 @@ pub fn write(
     out: &mut impl std::io::Write,
 ) -> Result<(), IoError> {
     match format {
-        Format::Ply => write_splat_ply(cloud, out)?,
+        Format::Ply => write_splat_ply(cloud, antialiased, out)?,
         Format::Spz => spz::write_spz(cloud, antialiased, out)?,
         Format::Splat => splat::write_splat(cloud, out)?,
         Format::Sog => sog::write_sog(cloud, antialiased, out)?,
@@ -398,6 +398,29 @@ mod tests {
         assert_eq!(b.scales, cloud.scales);
         assert_eq!(b.sh_rest, cloud.sh_rest);
         assert_eq!(b.filter_3d, cloud.filter_3d);
+    }
+
+    #[test]
+    fn files_say_whether_the_scene_is_antialiased() {
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        cloud.positions.push([1.0, 2.0, 3.0]);
+        cloud.scales.push([-1.0, -2.0, -3.0]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(0.25);
+        cloud.sh_dc.push([0.1, 0.2, 0.3]);
+        for (format, name) in [
+            (Format::Ply, "x.ply"),
+            (Format::CompressedPly, "x.compressed.ply"),
+            (Format::Spz, "x.spz"),
+            (Format::Sog, "x.sog"),
+        ] {
+            for antialiased in [false, true] {
+                let mut bytes = Vec::new();
+                write(format, &cloud, antialiased, &mut bytes).unwrap();
+                let back = read_any(name, &bytes).unwrap();
+                assert_eq!(back.antialiased, antialiased, "{name}");
+            }
+        }
     }
 
     #[test]

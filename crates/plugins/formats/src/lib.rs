@@ -450,7 +450,7 @@ mod tests {
         splats.opacities.push(0.0);
         splats.sh_dc.push([0.0; 3]);
         let mut bytes = Vec::new();
-        gw_io::write_splat_ply(&splats, &mut bytes).unwrap();
+        gw_io::write_splat_ply(&splats, false, &mut bytes).unwrap();
         assert_eq!(read(&formats, "s.ply", &bytes), None);
         let obj = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
         assert_eq!(read(&formats, "m.OBJ", obj), Some(1));

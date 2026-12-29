@@ -14,7 +14,7 @@ use std::io::BufRead;
 use gw_core::encoding::{SH_C0, logit, sigmoid};
 use gw_core::{SplatCloud, apply_filter_3d, convert_sh_rest};
 
-use super::{Element, Format, Header, PlyError, Property, ScalarType, skip_element};
+use super::{Element, Format, Header, PlyError, Property, ScalarType, header_start, skip_element};
 
 /// Splats per chunk.
 const CHUNK: usize = 256;
@@ -451,8 +451,7 @@ fn written_sh_count(cloud: &SplatCloud) -> usize {
 
 /// Writes `cloud` as a compressed PLY, in Morton order (so each chunk's
 /// splats are close together and its bounds tight). `antialiased` is
-/// written as splat-transform and Brush say it, in a `SplatRenderMode: mip`
-/// comment. Mip-Splatting's 3D filter, which the format has no room for, is
+/// written in a `SplatRenderMode: mip` comment. Mip-Splatting's 3D filter, which the format has no room for, is
 /// baked into the scales and opacities; SH past the third band is dropped.
 pub fn write_compressed_ply(
     cloud: &SplatCloud,
@@ -461,11 +460,7 @@ pub fn write_compressed_ply(
 ) -> std::io::Result<()> {
     let n = cloud.len();
     let sh_count = written_sh_count(cloud);
-    let mut header =
-        String::from("ply\nformat binary_little_endian 1.0\ncomment Written by Gausswerk\n");
-    if antialiased {
-        header += "comment SplatRenderMode: mip\n";
-    }
+    let mut header = header_start(antialiased);
     header += &format!("element chunk {}\n", n.div_ceil(CHUNK));
     for name in BOUNDS.iter().chain(&COLOR_BOUNDS) {
         header += &format!("property float {name}\n");

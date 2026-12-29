@@ -262,6 +262,8 @@ What's new:
   resized: each size on the way left its images in the GPU's memory, until it was full.
 - **`gwcli` turns glTF splats as the app does**: a `.glb` it writes is Y-up, as glTF is, and one it
   reads is stood upright. A `--up` step that made up for it is to be left out.
+- **Splats saved as PLY keep the Mip-Splatting filter on**: the file says when it was, as SPZ, SOG and
+  compressed PLY do, so opening it, or converting it with `gwcli`, turns the filter on again.
 - A project save that ends after another scene was opened no longer makes the project's file
   the new scene's, which File → Save Project would then have written over it.
 - Changing the settings of Select by Attributes or Select Similar after an undo and a redo
