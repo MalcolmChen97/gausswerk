@@ -8,281 +8,149 @@ only.
 
 ## Unreleased
 
+## 0.9.0 (2026-12-29)
+
+The first public release. [The README](https://github.com/Mistale/gausswerk#readme) says how to open
+the app the first time on Windows and macOS, and
+[the list of features](https://github.com/Mistale/gausswerk/blob/v0.9.0/docs/features.md) what it can
+do. New since 0.8.0:
+
 ### Added
 
-- **Commands and recipes, in the app and in `gwcli`**: Decimate, Select by Attributes and the
-  Edit menu's items run by id with their settings, as
-  `gwcli run --command "decimate percent=25 refine=false"`, or several from a file:
-  `gwcli run --recipe`, and **Run Recipe…** in the File menu, each command an undo step.
-  `gwcli commands` lists them. They take the place of gwcli's `--decimate` and `--color-detail`:
-  `--decimate 1M` is `--command "decimate keep=count count=1M refine=false"`, with
-  `all_layers=true` to decimate more than the active layer.
-- **Trackpad gestures**: two fingers orbit, with Shift they pan and with Ctrl they zoom, and
-  a pinch zooms. macOS and Wayland say when a scroll is a trackpad's; on Windows, X11 and the
-  web, choose Trackpad under Scroll with in Preferences. A pinch needs no setting, but doesn't
-  arrive on Linux. Ctrl + wheel zooms too, as the wheel alone does.
-- **Warnings, and details**: a notice can warn (amber) that something went on but not all as
-  asked, and stays until it's closed. Opening a file warns of textures, material libraries and
-  glTF extensions it goes without, and captures' depth and normal maps that don't read are named.
-  Which files, their folder and the system's error code are under Details, in Help → Messages too.
-- **A project keeps a capture whose folder moved**: opening it warns that the folder isn't
-  there, saving it keeps where it was, and the layer's Capture section has Find folder… to
-  attach it again as it sat. Projects saved in the web app keep their captures too.
-- **What's selected and active is easier to see**: the selection's color is the theme's accent,
-  or one of your own (Preferences → Selection color); a layer that becomes active is outlined for
-  a moment, with its name, when more than one shows; and locked splats and faces show gray and
-  darker rather than blue.
+- **Commands and recipes**: Decimate, Select by Attributes and the Edit menu's items run with their
+  settings from the command line, as
+  `gwcli run scan.ply --command "decimate percent=25 refine=false" -o small.ply`, or several from a
+  file, with `--recipe` or the app's File → Run Recipe…. `gwcli commands` lists them. They take the
+  place of gwcli's `--decimate` and `--color-detail`.
+- **Trackpad gestures**: two fingers orbit, with Shift they pan and with Ctrl they zoom, and a pinch
+  zooms (not on Linux). On Windows, X11 and the web, choose Trackpad under Scroll with in
+  Preferences first.
+- **Warnings**: opening a file says which textures, material libraries, glTF extensions, and depth
+  and normal maps it goes without. Which files and why is under Details, and in Help → Messages.
+- **A capture whose folder moved** stays with its project: Find folder… in the layer's Capture
+  section attaches it again. Projects saved in the web app keep their captures too.
+- **What's selected and active is easier to see**: the selection has the theme's accent color, or one
+  of your own (Preferences → Selection color), a layer that becomes active is outlined for a moment,
+  and locked splats and faces are gray.
+- **Paint can pick colors with lighting**: Ctrl + click takes the color as it is on screen, with Pick
+  colors with lighting on under More options.
+- View → Walk Mode has right-drag walk on the ground rather than fly.
 - Preferences → Panel opacity: how much of the scene shows through the Floating theme's panels.
-- View → Walk Mode has right-drag walk on the ground rather than fly, as Tab does while
-  right-dragging.
-- **Paint can pick colors with lighting**: with Pick colors with lighting under More options,
-  Ctrl + click takes the color as it is on screen; without it, the surface's own.
 
 ### Changed
 
-- **Paint stays on the surface**: its Depth starts at Surface, so a stroke on a wall leaves what's
-  behind it alone, and is its own, apart from the selection tools', which start at Off. Off paints
-  through, for foliage or a selected object.
-- **Paint picks up any color you see**: Ctrl + click takes the average color under the brush from
-  splats and meshes in every layer, textures and locked splats included, where it saw the active layer's alone.
-  It says so when there's nothing there.
 - **Big scenes are faster, and keep their color.** Moving, turning and painting many splats, and
-  undoing it, takes a fraction of the time, and an edit made while a job or a sandboxed plugin
-  reads the scene no longer copies all of it. The web app opens a scene of 12 million splats some three times
-  faster, in little more than half the memory, and a big scene fills in as it reaches the GPU rather
-  than holding up the interface until it's all there. View-dependent color past what one GPU buffer holds (22
-  million splats at SH degree 3 on many cards) is kept in several, where its degree was lowered.
-- **The web app keeps up with the pointer** where the GPU is slower than the screen: the picture
-  follows it by two frames at most, where the browser let four or five queue up.
-- **Separate needs fewer strokes**: a short one on the object and one on its surroundings
-  usually take most of it, undersides included. A stroke on a part with a clear edge around it,
-  such as a pocket, can take that part alone: another stroke adds the rest. A strap lying on the
-  floor may need a stroke of its own, which takes little of the floor beside it.
-- **Measure, Primitives, Scene and the View menu are sandboxed plugins** built into the app,
-  written against the plugin contract as anyone's would be, so the default build includes the
-  sandbox. Measure's Fit area, Axis legs and Units sit in the options bar only.
-- **Paint's options bar is shorter**: it shows what the picked brush uses, so the color is Paint's and
-  Tint's, and Aligned is Stamp's; Paint Selection comes with a selection. Color is Change color under
-  More options, beside Change opacity, to turn off for painting opacity alone.
-- **Help → Plugins** has two tabs, Installed and Built-in, a search field, and a card per plugin:
-  an On switch, Remove…, its rights and what it adds, and Reload, which starts it again from its
-  file, so a rebuild can be tried without a restart. Allowing, updating or removing a plugin takes
-  effect at once rather than at the next start.
-- **One web build, with threads**: the single-threaded one in the web zip's `single-thread/` is
-  gone. The page has to be served over https (or from localhost), as WebGPU asks for anyway.
-  Sandboxed plugins run on workers of their own there, so they no longer hold up the page, and a
-  call that hangs is stopped. Building it takes `cargo xtask web` rather than `trunk` alone.
-- **Settings are with what they're about**: captured light is each layer's, in its Light section,
-  so scans taken in different light can be relit side by side; the up axis is the scene's, in a
-  section of its own, undone and saved with the project; and the scene's units no longer need
-  Measure. Older projects open with theirs.
-- **Commands**: Bake Lighting is one of its own, under Color, and bakes the active layer; Splats to
-  Mesh and Mesh to Splats are **Mesh from Splats** and **Splats from Mesh**, by what they make; and
-  Decimate can work on all shown layers, under Advanced, and keeps its settings between sessions.
-- **The Edit menu**: Hide Unselected, Unhide All and Unlock All work in the active layer, as the
-  other commands do; a command that can't run is greyed out, or says in its tooltip what it needs;
-  and Crop comes last.
+  undoing it, takes a fraction of the time. The web app opens a scene of 12 million splats some three
+  times faster, in little more than half the memory. Scenes too big for one GPU buffer keep all their
+  view-dependent color.
+- **The web app keeps up with the pointer** where the GPU is slower than the screen.
+- **Paint stays on the surface**: a stroke on a wall leaves what's behind it alone, unless its Depth is
+  Off. Ctrl + click takes the average color under the brush, from every layer and from textures. The
+  options bar shows only what the picked brush uses.
+- **Separate needs fewer strokes**: a short one on the object and one on its surroundings usually take
+  most of it.
+- **Help → Plugins** has a card per plugin, with a switch, its rights and what it adds, and a search
+  field. Allowing, updating or removing a plugin takes effect at once.
+- **Settings are with what they're about**: captured light is each layer's, so scans taken in
+  different light can be relit side by side, and the up axis is the scene's, saved with the project.
+  Older projects open with theirs.
+- **Commands**: Splats to Mesh and Mesh to Splats are now Mesh from Splats and Splats from Mesh, by
+  what they make. Bake Lighting is a command of its own, under Color. Decimate can work on all shown
+  layers.
+- **The Edit menu**: Hide Unselected, Unhide All and Unlock All work in the active layer, as the other
+  commands do, and a command that can't run says what it needs.
 - Every tool, command and menu item has a tooltip saying what it does.
-- The tools' and panels' own settings (brush sizes, a command's values) and the recent commands
-  start at their defaults once: they're kept under ids, so a later rename won't lose them.
-- The app's Cargo features for plugins are the plugin crates' names: `gw-plugin-crop` rather
-  than `plugin-crop`, and so on.
-
-### Plugin API
-
-What breaks plugins, by subject, with what to change:
-
-- **Breaking: plugins and what they add have ids**, which stay the same when a name changes.
-  - Give your `Plugin` an `id` (`author.plugin`). `set_tool`, `active_tool`, `show_panel` and
-    `AppEvent::ToolChanged` go by it and the item's: `"gausswerk.select/box-select"` rather than
-    `"Box Select"`. Settings saved by name are dropped.
-  - Name the crate `gw-plugin-<name>`, with a `pub fn plugin() -> impl Plugin` at its root, and make
-    it an optional dependency of `crates/gausswerk`: the build script registers it.
-- **Breaking: a tool, panel or menu item says what it is in one `about()`**: a `ToolAbout::new(id,
-  name)`, `PanelAbout::new(id, name)` or `MenuAbout::new(id, name, menu)` with `..`, in place of a
-  method each.
-  - Move each method's value into the field of the same name, but for a panel's `title` (`name`), a
-    panel's and menu item's `hint` (`description`) and `disabled_hint` (`why_disabled`).
-    `description` and `why_disabled` are `&str`, empty for none. `Tool::hint` is
-    `Tool::instructions`.
-  - `order` places an item among the others, a section in its group too (it was `Section::order`);
-    the order of registration doesn't.
-  - A section's `Panel::row` returns a `SectionRow`, in place of `summary`, `edited` and `can_reset`.
-- **Breaking: a splat cloud's arrays are columns** (`Column<T>`, and `Rows<f32>` for `sh_rest`),
-  stored in blocks that clones share until they're written to, so a copy costs next to nothing.
-  - Indexing, `push`, `extend`, `iter` and `len` are as they were, and `vec.into()` makes one. For a
-    slice, go over `runs_in(a..b)` or copy with `copy_of(a..b)`; for all of it, `runs()`, `par_runs()`
-    or `to_vec()`.
-  - Higher SH is `sh_rest.row(i)` and `row_mut(i)`, `sh_rest_count()` is a method, and
-    `Rows::from_vec(n, values)` makes them.
-  - `slices_mut` is `columns_mut`, and what `Document::edit_splats` returns has `sh_rest.row_mut(i)`
-    for `sh_rest_of(i)`. Writing a splat far from those the edit named panics in debug builds.
-- **Breaking: every preview is an edit, shown with `ctx.preview(edit)`**, then made with `ctx.edit`.
-  - `preview_transform(delta)` is `preview` of `ctx.target().moved(delta)`, `preview_lattice` of
-    `Edit::Deform`, `preview_lighting` of `Edit::SetLighting`, and `preview_layer` of an
-    `Edit::ChangeLayer` per part it changes. A mesh layer drawn as another scene is
-    `ctx.draw_mesh_as(layer, scene)`.
-  - `ToolAction`'s kinds follow, and `ctx.layer_preview` returns a `Layer`.
-- **Breaking: edits and what's told of them.**
-  - `Splats::All` and `Unselected`, and `Faces::All` and `Unselected`, are the active layer's in every
-    edit: name a layer (`Splats::Layer`, `Faces::Layer`) to change another one's.
-  - `Named` has the field `joins`: build one with `Named::new`. An edit that joins another shares its undo
-    step. `SelectionKey` is `StepKey`.
-  - A tool gets what the GPU read back of its stroke in one `Tool::receive(StrokeResult)`, in place of
-    `receive_hits`, `receive_live_hits`, `receive_blend_cells` and `receive_stamp_cells`.
-  - Only a `FrameHook` hears `on_events`, not tools, panels or menu items: note what you need in state
-    they share. A step replaced is told as `AppEvent::Replaced`, not `Undone`.
-  - `MenuItem::save_settings` and `load_settings` are gone: keep them in a panel or tool.
-- **Breaking: the scene's and layers' settings.** Captured light is `Layer::captured_light`, set with
-  `LayerChange::CapturedLight`, no longer in `LightingSettings`. The up axis is the document's:
-  `Document::set_up_axis`, `Snapshot::up_axis` and `DocumentParts::up_axis` rather than
-  `SceneCamera::up`; `SceneCamera::eye` takes it, and `up_axis().to_y_up().inverse()` is what
-  `SceneCamera::up_frame` was. `TransformTarget` has a field `soft`, `SoftField::new` takes the
-  selection's layer, and `LayerChange` has a kind `LostCapture`.
-- **Breaking: notices can have details, and jobs warn.** `JobError::Failed`, `JobOutcome::Failed` and
-  `ToolAction::Notify` hold a `Message`: read its `text`, or make one with `.into()` or
-  `Message::new(..).with_details(..)`. `Notice` has a kind `Warning`, and `JobOutput` a `warning`.
-- **Breaking: plugins' shaders see the helpers and nothing else of the app's.** `splat_layer(i)` is gone:
-  its layer's matrix is `splat_transform(i)`. Names starting with `gw_` or `splat_` are the app's, and a
-  shader can't bind buffers; any other name is the plugin's, whatever the renderer calls its own.
-- **Breaking: file formats** read a `SourceFile`, which needn't be in memory whole.
-  - `sniff` and `read` take a `&SourceFile` rather than a `&[u8]`: `file.bytes()?` is what `data` was,
-    `file.starts_with(magic)` does for most `sniff`s, and `file.open()?` reads a part at a time.
-    `read_shared` and `read_from` are gone: the file's path is `file.path()`.
-  - `format_for` and `reader_for` take one too, for the name and data. `SourceFile::at(path)` is a file
-    on the disk, `SourceFile::from_bytes(name, bytes)` one in memory.
-  - `SplatFormat::read` takes a `resolve`, as `MeshFormat::read` does, for files beside the one read.
-  - The kit's `FileFormats::of(registry)` is `registry.file_formats()`, and `Reader` is `FileFormat`.
-  - A format says what it left out of a file in `left_out`: build a `MeshFile` and a `Scene` with `..`
-    from their `new`.
-- **Breaking: `gw_core` and the kit have fewer public items.**
-  - Private to `gw_core`: `attributes::{Evaluator, format_significant, hsv, top_eigenvalues}`,
-    `color::linear_to_srgb`, `layer::bake_color`, `mesh::smooth_normals`, `paint::layer_looks`,
-    `sh_bands::highest_band`, `soft::selection_points`, `capture::depth::unpack_normal` and some
-    constants: copy what you used. `paint::average_face_color` is gone: ask for `Request::Color`. For `scene_setup::set_length`, put an `Edit::MoveScene` and an
-    `Edit::SetUnits` in an `Edit::Batch`.
-  - `Shape::triangles` takes no material: `primitive::to_mesh(shape.triangles(detail), material)`
-    makes the mesh. `Plane::moved(scene_move)` is `scene_move.plane(plane)`.
-  - The kit's `widgets::splat_style_ui`, `variation_ui`, `advanced`, `mesh_layer` and `xyz_buttons` are
-    `form.splat_style`, `form.slider`, `form.collapsing("Advanced", false, ..)`,
-    `active_mesh_layer(ctx)` with a `form.note`, and `form.xyz_buttons`, in a `form::show`. So are
-    `widgets::value_field` and `more_options`, for a tool's options: `form.number_within` and
-    `form.more_options`. `PlanePicker::radius_ui(ui)` is `fit_area(form)`.
-
-What's new:
-
-- **Panels written as data**: with the kit's `form::show`, a panel is a list of widgets that the
-  kit lays out and draws as the built-in ones, sandboxed plugins' too. `form.draft` says when a
-  value the user drags or types is to be shown and when it's an edit (docs/plugins/forms.md, "Panels
-  written as data").
-- **Commands**: `registry.register_command` adds a `Command`, an operation with typed parameters
-  that draws nothing. The app makes a menu item or a panel of it, and recipes and `gwcli` run it.
-- **`gw-plugin-headless`** has the part of the API that needs no window (formats, commands, a job's
-  output), which `gw-plugin-api` re-exports. A plugin of these alone can be a `HeadlessPlugin`.
-- **A plugin can live in a repository of its own, without a fork**: the app is a library
-  too, and `gausswerk::Gausswerk::default().plugin(my_plugin::plugin()).run()` runs it with
-  yours, on the desktop and the web (docs/plugins/compiled-in.md, "In a repository of your own"). `cargo run -p
-  gausswerk --example with_plugin` runs the example so.
-- **Tests without the app**: with `gw-session` as a dev-dependency, `Session::run` lends panels,
-  tools and menu items their context and makes the edits they ask for (docs/plugins/testing.md, "Testing").
-- **Files and folders to read**, on the web too: `Request::OpenFiles` and `Request::OpenFolder` are
-  answered with a `PickedFiles`.
-- **The color seen**: `Request::Color` is answered with the average color in a circle of the viewport,
-  of any layer, as lit on screen or the surfaces' own.
-- **Results made again**: `ctx.replace_edit(key, named)` undoes the last edit made with `key` first, and an
-  attribute or shader filter's preview ends by itself once it isn't asked for.
-- **What items say of themselves**: `help`, a few sentences beside the tooltip's `description`, from
-  which `docs/features.md` is made; `Panel::run_state` and `Tool::run_state`, for an action worked
-  out without a job; `MenuItem::why_not`, and `MenuItem::refresh` at the start of every frame.
-- **Splats as they're drawn**: `SplatCloud::gaussian(i)` gives a splat's rotation, scale and opacity
-  with Mip-Splatting's 3D filter applied, and its `axes()`. In a shader, ask `splat_color(i)` only of
-  the splat its function is called for: another one's can be black in a big scene.
-- **Colors**: `selection_color()` is what selected things are drawn in, and `ctx.tint_faces` covers
-  faces in a color for a frame.
-- `Registry::unregister(key)` takes a plugin out again, `Edit::check()` tells whether an edit's
-  values are in range, `Edit::SetUpAxis` sets the up axis, and `Menu`, `SectionGroup`, `Notice` and
-  `AppliesTo` have an `ALL`.
-- **Shared maths and helpers**: `gw-maths` (`gw_core::maths`) has planes, shapes, `median` and more for both
-  kinds of plugins, and `gw_core::bounds` boxes around points; the kit has `plane::fit_surface` on a
-  `&Snapshot`, `dropping::DropPlace`, `overlay::segment_to_screen`, `files::file_error`,
-  `widgets::reset_button`, `to_color32` and `from_color32`, and `line_with_reset`, a `value_line` for a widget that
-  names itself.
-
-### Sandboxed plugins
-
-- **Breaking: the plugin contract is version 0.3**, which can grow without breaking plugins built
-  for it. Those built for 0.2 no longer load: rebuild them against the new `wit/gausswerk.wit` and
-  `gausswerk-plugin` 0.3, going by `plugins/starter` and docs/plugins.md. What changed the most:
-  - A plugin has a manifest (`gausswerk.json`) with its `id`, `version` and `name`. Its settings and
-    data are kept by the id; those saved under the old keys aren't read.
-  - It adds its items with `about.register`, each `add-` returning a handle that sets it up. Panels
-    build their widgets with a lent `ui`, tools hear `input` and draw with a lent `painter`.
-  - Materials, measurements, clouds of splats, jobs and files are resources with methods, rather than
-    records and lists; calls return nothing but an error.
-  - Sets named by strings (roles, icons, keys, settings, ...) are listed in `wit/names.txt`, with a
-    constant each in the SDK's `names`. A setting's value may be text or a vector too, though none is
-    so far. `splat-set`'s `all` and `unselected` are the active layer's.
-- **Panels can do what the built-in ones do, and look like them**: labels in a column, ↺ on changed
-  values, sections of the active object with switches on their row, commands on the rail and in the
-  selection bar, histograms with a range, lists and trees with menus and dragging, X, Y and Z on a
-  line, icons, footers, and images and plots that hear the pointer. A drag keeps up with the pointer
-  however slow the plugin.
-- **Commands with parameters** (`registrar.add-command`, run by the `commands` export): the app draws
-  their panel or menu item, checks and keeps their values, and recipes run them by id, as it
-  does with the built-in ones. `gwcli` doesn't load sandboxed plugins. What says the main action of a
-  panel or tool made a command is the `actions` export.
-- **Tools too**: gizmos that snap, strokes that stop at the surface or take what's behind, handles
-  in the scene and labels that follow it, the shared options they show, their own undo, Escape and
-  Apply, a pen's pressure, and work that ends in one action, as a command.
-- **Menu items** have keys, groups, submenus, check marks and a place in the selection bar, change
-  after they're registered, and can answer copy, cut and paste.
-- **Edits**: previews of an edit before it's made (`editing.open-preview`), results made again in one
-  undo step (`editing.replace-step`), layers' crops and settings by name, mesh layers, their nodes
-  and faces, and the scene's up axis.
-- **Plugins act on what happens**: `events.on-event` can edit, start jobs, ask the GPU and ask the
-  app. What answers an edit joins its undo step, and no plugin is told of it.
-- **What they can ask the app for**: files, folders and places to save (a right of its own,
-  `dialogs`), pictures and depths of the splats from cameras of their own (`requests.ask-views`), the
-  color seen at a point (`requests.ask-color`), the surface around a pick, a sample of the selection, the camera, and the view's and tools' settings
-  by name.
-- **Formats** can be found by content, read files beside their own, and say what they left out.
-  Textures' offset, scale and turn reach those that read and write meshes.
-- **Easier to start**: `plugins/starter` is a plugin at its least, to copy, with a test that runs on
-  the computer it's built on; `plugins/wasm-js` is one in TypeScript (docs/plugins/languages.md, "Other
-  languages"); and the SDK's `maths` has what the native plugins share.
+- **Hosting the web app takes https** (or localhost): there's one build, with threads.
+- The tools' and panels' own settings, such as brush sizes, start at their defaults once.
 
 ### Fixed
 
-- **Opening a file doesn't connect to other computers**: a texture, material library or photo that
-  a mesh or a capture names by a network path (`\\server\share\wood.png`) is looked for next to the
-  file only, as Windows would sign in to that server with your account. A project whose capture is
-  at such a path warns, and Find folder… in the layer's Capture section opens it; one on a mapped
-  drive (`Z:\`) opens as before.
-- The web app no longer goes blank when a big scene is shown and the window goes fullscreen or is
-  resized: each size on the way left its images in the GPU's memory, until it was full.
-- **`gwcli` turns glTF splats as the app does**: a `.glb` it writes is Y-up, as glTF is, and one it
-  reads is stood upright. A `--up` step that made up for it is to be left out.
-- **Splats saved as PLY keep the Mip-Splatting filter on**: the file says when it was, as SPZ, SOG and
-  compressed PLY do, so opening it, or converting it with `gwcli`, turns the filter on again.
-- A project save that ends after another scene was opened no longer makes the project's file
-  the new scene's, which File → Save Project would then have written over it.
-- Changing the settings of Select by Attributes or Select Similar after an undo and a redo
-  replaces their selection rather than selecting on top of it.
-- Soft selection moves only the splats and mesh vertices of the selection's layer, not those
-  of every layer near it.
-- Paint's and Select by Attributes' swatches show the color as it is, where they were too light and
-  a color picked there came out darker.
-- Applying a crop says how many splats it deleted, where it always said 0.
-- Filling holes and walking on the ground see splats as they're drawn where the file has
-  Mip-Splatting's 3D filter, and a splat whose rotation in the file is all zeros turns with a
-  selection and can't spoil a fill, a mesh or a decimation.
-- **Sandboxed plugins**: an edit or a selection by a mask takes in all of it, where it could leave out
-  up to 31 splats; a text field keeps what's being typed in it, however slow the plugin; a panel no
-  longer opens by itself when its plugin is installed or the page loads; `editing.merge-splats` and
-  `set-layer-transform` fail in the call for values they can't take; and cancelling a `step` gives back
-  the room its edits took.
-- A sandboxed plugin is no longer switched off when its panel takes more than 50 ms to answer, as
-  any may on a busy computer: a panel has 5 seconds, as the plugin's other calls do.
+- **Opening a file doesn't connect to other computers**: a texture, material library or photo named by
+  a network path (`\\server\share\wood.png`) is looked for next to the file only, as Windows would
+  sign in to that server with your account. For a capture at such a path, use Find folder….
+- A project save that ends after another scene was opened no longer makes the project's file the new
+  scene's, which File → Save Project would then have written over it.
+- The web app no longer goes blank when it's resized or goes fullscreen with a big scene open.
+- `gwcli` turns glTF splats as the app does, Y-up in the file: leave out a `--up` step that made up
+  for it.
+- PLY files say when the Mip-Splatting filter was on, so it's on again when they're opened.
+- Filling holes and walking go by splats as they're drawn where the file has Mip-Splatting's 3D
+  filter, and a splat with a rotation of all zeros can't spoil a fill, a mesh or a decimation.
+- Soft selection moves only the selection's layer, not every layer near it.
+- Select by Attributes and Select Similar, changed after an undo and a redo, replace their selection
+  rather than add to it.
+- Paint's and Select by Attributes' swatches show the color as it is, where they were too light and a
+  color picked there came out darker.
+- Applying a crop says how many splats it deleted.
+
+### Plugin API
+
+Plugins compiled into the app for 0.8.0 need changes.
+[The plugin guide](https://github.com/Mistale/gausswerk/blob/v0.9.0/docs/plugins.md) has everything as
+it is now; what changed:
+
+- **Breaking: plugins and what they add have ids**, which stay when a name changes. A `Plugin` has an
+  `id` (`author.plugin`), and `set_tool`, `active_tool`, `show_panel` and `AppEvent::ToolChanged` go
+  by ids. The crate is named `gw-plugin-<name>`, as is the app's Cargo feature for it, and has a
+  `plugin()` at its root.
+- **Breaking: a tool, panel or menu item describes itself in one `about()`** (`ToolAbout`,
+  `PanelAbout`, `MenuAbout`), in place of a method for each thing.
+- **Breaking: a splat cloud's arrays are `Column`s**, in blocks that clones share, so a copy costs next
+  to nothing. They index and iterate as before, but hand out no slice of everything: go over
+  `runs()`, or copy with `to_vec()`. Higher SH is `Rows`, a row per splat.
+- **Breaking: every preview is an edit**, shown with `ctx.preview(edit)` and made with `ctx.edit`. It
+  replaces `preview_transform`, `preview_lattice`, `preview_lighting` and `preview_layer`.
+- **Breaking: edits and events.** `Splats::All` and `Unselected`, and `Faces`' too, are the active
+  layer's in every edit. A tool gets what the GPU read back of its stroke in one
+  `Tool::receive`. Only a `FrameHook` hears `on_events`, where a step replaced is
+  `AppEvent::Replaced`. `SelectionKey` is `StepKey`.
+- **Breaking: scene and layer settings.** Captured light is `Layer::captured_light`, and the up axis is
+  the document's (`Document::set_up_axis`).
+- **Breaking: notices and failed jobs hold a `Message`**, which can have details, and a notice can be a
+  `Warning`.
+- **Breaking: plugins' shaders see only the documented helpers.** `splat_layer(i)` is gone: use
+  `splat_transform(i)`.
+- **Breaking: file formats read a `SourceFile`**, a part at a time if they like, rather than a
+  `&[u8]`, and say what they left out of a file.
+- **Breaking: `gw_core` and the kit have fewer public items**, and several of the kit's widgets are
+  methods of a `form`.
+
+What's new:
+
+- **Panels written as data**: with the kit's `form::show`, a panel is a list of widgets, which the kit
+  lays out as the built-in ones.
+- **Commands** (`registry.register_command`): operations with typed parameters. The app makes a menu
+  item or a panel of each, and recipes and `gwcli` run them.
+- **A plugin can live in a repository of its own, without a fork**: the app is a library too, which
+  `Gausswerk::default().plugin(my_plugin::plugin()).run()` runs with yours.
+- **Tests without the app**, on a `gw_session::Session`.
+- **`gw-plugin-headless`** has the part of the API that needs no window, for plugins of formats and
+  commands alone.
+- Requests for files and folders the user picks (`Request::OpenFiles`, `OpenFolder`) and for the
+  color seen at a point (`Request::Color`), and results made again in one undo step
+  (`ctx.replace_edit`).
+
+### Sandboxed plugins
+
+- **Breaking: the plugin contract is version 0.3**, which can grow without breaking plugins built for
+  it. Those built for 0.2 no longer load: rebuild them against the new `wit/gausswerk.wit` and
+  `gausswerk-plugin` 0.3, going by `plugins/starter` and the plugin guide.
+- **They can do most of what the built-in features do**: panels with the same widgets, sections of the
+  active object, commands with parameters, tools with gizmos and handles, menu items with keys, file
+  formats, previews, jobs, and work on the GPU. Measure, Primitives, Scene and the View menu are
+  sandboxed plugins themselves.
+- **New to ask the app for**: files, folders and places to save, views of the splats from cameras of
+  their own, the color seen at a point, and the view's and tools' settings. They can also answer an
+  edit with one of their own.
+- **Every plugin has a manifest** (`gausswerk.json`) with its `id`, `version` and `name`. Its settings
+  and data are kept by the id; those saved before aren't read.
+- **On the web they run on workers of their own**: a slow one doesn't hold up the page, and a call that
+  hangs is stopped.
+- **Easier to start**: `plugins/starter` is a small plugin to copy, with a test, and
+  `plugins/wasm-js` one in TypeScript.
+- Fixed: an edit or a selection by a mask takes in all of it, where it could leave out up to 31
+  splats; a text field keeps what's being typed however slow the plugin; and a panel has 5 seconds to
+  answer, where a plugin was switched off after 50 ms.
 
 ## 0.8.0 (2026-12-18)
 

@@ -1,8 +1,8 @@
 # Design note: what sandboxed plugins can't do yet
 
 What stops each built-in plugin from being written as a sandboxed one against contract
-0.3.0, which isn't released: until it is, its shapes can change. How sandboxed plugins work is in `gw-plugin-wasm`'s crate
-docs.
+0.3.0, whose shapes stay as they are: within 0.3 it only grows. How sandboxed plugins work is in
+`gw-plugin-wasm`'s crate docs.
 
 They're a main way for others to extend the app, whose users then needn't build or download
 another one, so the contract isn't kept to formats or other simple kinds: each gap here is
