@@ -39,6 +39,10 @@ The scan above, before and after cleaning it up:
 |---|---|
 | ![The backpack behind floating debris, with a smeared background](docs/images/before.webp) | ![The same view with only the backpack and the boards around it](docs/images/after.webp) |
 
+Another way to do it, in half a minute: separate the bag from the deck, and delete the rest.
+
+[![Video: the backpack selected with the Separate tool, on YouTube](docs/images/video.webp)](https://youtu.be/GtXH_byb0iA)
+
 Every edit can be undone. [docs/features.md](docs/features.md) has each tool and command.
 The docs here follow `main`, which can be ahead of the latest release. To read a release's own,
 pick its tag in GitHub's branch menu.
