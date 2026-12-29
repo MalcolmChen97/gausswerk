@@ -3,6 +3,7 @@
 A modular toolbox for viewing, cleaning up and editing Gaussian splats, with ordinary
 meshes alongside them. Runs on Windows, macOS (Apple silicon) and Linux, and in the browser.
 
+**[Try it in the browser](https://mistale.github.io/gausswerk/)** ·
 **[Download the latest release](https://github.com/Mistale/gausswerk/releases/latest)** ·
 [Features](docs/features.md) · [Write a plugin](docs/plugins.md) · [Contribute](CONTRIBUTING.md)
 
@@ -48,6 +49,10 @@ The docs here follow `main`, which can be ahead of the latest release. To read a
 pick its tag in GitHub's branch menu.
 
 ## Download
+
+To try it without a download, open **[the web app](https://mistale.github.io/gausswerk/)** in a browser
+with WebGPU, such as Chrome or Edge. Your files stay on your computer: nothing is uploaded. For big
+scans, take the desktop app, as a browser gives a page 4 GB of memory at most.
 
 | | [Latest release](https://github.com/Mistale/gausswerk/releases/latest) |
 |---|---|

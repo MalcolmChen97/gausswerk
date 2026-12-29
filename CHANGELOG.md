@@ -10,10 +10,10 @@ only.
 
 ## 0.9.0 (2026-12-29)
 
-The first public release. [The README](https://github.com/Mistale/gausswerk#readme) says how to open
-the app the first time on Windows and macOS, and
-[the list of features](https://github.com/Mistale/gausswerk/blob/v0.9.0/docs/features.md) what it can
-do. New since 0.8.0:
+The first public release. [Try it in the browser](https://mistale.github.io/gausswerk/), or download it
+below: [the README](https://github.com/Mistale/gausswerk#readme) says how to open it the first time on
+Windows and macOS. [The list of features](https://github.com/Mistale/gausswerk/blob/v0.9.0/docs/features.md)
+says what it can do. New since 0.8.0:
 
 ### Added
 
