@@ -1,7 +1,9 @@
 # Builds Windows, macOS, Linux and web packages when a `v*` tag is pushed, and attaches them
 # to a GitHub release for that tag, with that version's section of CHANGELOG.md as its notes.
-# To release: set the version in the root Cargo.toml, write its CHANGELOG.md section, commit,
-# then `git tag v0.3.0 && git push origin main v0.3.0`.
+# To release: set the version in the root Cargo.toml, write its CHANGELOG.md section, commit and
+# `git push origin main`. Once CI has passed on that commit, which this workflow doesn't wait for,
+# `git tag v0.3.0 && git push origin v0.3.0`. pages.yml then puts the web package on GitHub Pages.
+# If the sandboxed plugins' contract changed, crates/gw-plugin-wasm/tests/compat.rs has its steps.
 # A macOS runner's minutes cost ten times a Linux one's in a private repository.
 name: Release
 on:

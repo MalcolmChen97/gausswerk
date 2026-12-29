@@ -25,7 +25,7 @@ breaks if it changes, or what was tried and doesn't work.
   - a contract that isn't obvious: edge cases, what a return value means, side effects;
   - another place that must change with this one.
 - A Rust feature the reader may not know (a lifetime, a trait object, a borrow-checker
-  workaround), briefly: the author is learning Rust through this project.
+  workaround), briefly: not everyone who reads this code knows Rust well.
 
 ## What doesn't
 
