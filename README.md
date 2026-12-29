@@ -6,6 +6,8 @@ meshes alongside them. Runs on Windows, macOS (Apple silicon) and Linux, and in 
 **[Download the latest release](https://github.com/Mistale/gausswerk/releases/latest)** ·
 [Features](docs/features.md) · [Write a plugin](docs/plugins.md) · [Contribute](CONTRIBUTING.md)
 
+![Gausswerk with a scan of a backpack on a wooden deck: the debris around the deck is selected, ready to delete](docs/images/app.webp)
+
 > Gausswerk is at 0.x and changing quickly. Files and projects from one release open in
 > the next, but the plugin API may change between minor releases (each change is listed in
 > [CHANGELOG.md](CHANGELOG.md)).
@@ -30,6 +32,12 @@ flowchart LR
 - **[Render](docs/features.md#output)** images, and videos along a camera path.
 - **[Open and save](docs/features.md#file-formats)** PLY, SPZ, SOG, `.splat`, glTF and more.
 - **[Extend it](#extend-it)** with plugins, which Help → Plugins installs.
+
+The scan above, before and after cleaning it up:
+
+| Before | After |
+|---|---|
+| ![The backpack behind floating debris, with a smeared background](docs/images/before.webp) | ![The same view with only the backpack and the boards around it](docs/images/after.webp) |
 
 Every edit can be undone. [docs/features.md](docs/features.md) has each tool and command.
 
