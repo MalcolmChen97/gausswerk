@@ -278,7 +278,7 @@ What's new:
 - A sandboxed plugin is no longer switched off when its panel takes more than 50 ms to answer, as
   any may on a busy computer: a panel has 5 seconds, as the plugin's other calls do.
 
-## 0.8.0
+## 0.8.0 (2026-12-18)
 
 ### Added
 
@@ -513,7 +513,7 @@ What's new:
   for name every call that allows them (`answered`, and a tool's `key`, `picked` and
   `gizmo-moved`).
 
-## 0.7.0
+## 0.7.0 (2026-12-07)
 
 ### Added
 
@@ -881,7 +881,7 @@ What's new:
   are the Transform plugin's own, as no other plugin shows them. A plugin that used them
   keeps a copy of `crates/plugins/transform/src/trs.rs`.
 
-## 0.6.0
+## 0.6.0 (2026-12-02)
 
 ### Added
 
@@ -1070,7 +1070,7 @@ What's new:
   plugin that runs on the web needs no change; one that doesn't should drop what it
   uses of those.
 
-## 0.5.0
+## 0.5.0 (2026-11-27)
 
 ### Added
 
@@ -1227,7 +1227,7 @@ What's new:
   `cameras_closer` in, keeping out of a `Surface` of a mesh or of points such as splat
   centers.
 
-## 0.4.0
+## 0.4.0 (2026-11-23)
 
 ### Added
 
@@ -1303,7 +1303,7 @@ What's new:
 - **`gw_plugin_kit::widgets::active_mesh_layer`** gives a panel that works on mesh
   layers the active one, or shows a hint saying what to make active and why.
 
-## 0.3.1
+## 0.3.1 (2026-11-20)
 
 ### Changed
 
@@ -1330,7 +1330,7 @@ What's new:
   (RUSTSEC-2026-0566 to -0573, and -0587), among them ways a plugin could crash the app.
   Plugins get no file access, so the Windows filesystem escape (-0587) didn't apply.
 
-## 0.3.0
+## 0.3.0 (2026-11-16)
 
 ### Added
 
@@ -1524,7 +1524,7 @@ What's new:
   when its toast appeared (seen with Select Brightest 10%, in the Edit menu of the example
   sandboxed plugin `plugins/wasm-example`, which isn't part of the app).
 
-## 0.2.0
+## 0.2.0 (2026-11-01)
 
 ### Added
 
@@ -1566,6 +1566,6 @@ What's new:
 - The example plugin's Thin Out and Height Filter are dialogs and Notes a section of
   Properties, showing which kind of panel to use when (see `docs/plugins.md`).
 
-## 0.1.0
+## 0.1.0 (2026-10-30)
 
 First release.
