@@ -893,7 +893,11 @@ The source may use these helpers, for splat `i` (`crates/gw-render/src/filter.wg
 | `splat_opacity(i)` | the opacity as seen (after the sigmoid and the layer's opacity) |
 | `splat_covariance(i)` | the shape in the world, a `mat3x3<f32>` |
 | `splat_selected(i)` | whether it's selected |
-| `splat_layer_index(i)` / `splat_layer(i)` | its layer: the index, or its GPU record |
+| `splat_layer_index(i)` / `splat_transform(i)` | its layer: the index, or its space to the world's, a `mat4x4<f32>` |
+
+The helpers are all a shader sees of the app. Names starting with `gw_` or `splat_` are the app's: a
+shader with one that isn't a helper doesn't compile, nor does one that binds buffers. Any other name
+is yours, but don't redefine WGSL's own functions (`mix`, `saturate`), which the app's part uses too.
 
 Each distinct source is compiled once, so put what changes in `params`. A filter that
 doesn't compile selects nothing, and a notice shows the error with its line number.

@@ -12,7 +12,7 @@
 //! [`FilterPipelines::take_error`]; values get the reason instead of an
 //! answer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use gw_core::{ShaderColors, ShaderFilter, ShaderValues};
@@ -373,19 +373,162 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The helpers a plugin's shader is written with (`filter.wgsl` describes
+/// them): the only names of the app's it may use.
+const HELPERS: [&str; 10] = [
+    "param",
+    "splat_color",
+    "splat_count",
+    "splat_covariance",
+    "splat_layer_index",
+    "splat_local_position",
+    "splat_opacity",
+    "splat_position",
+    "splat_selected",
+    "splat_transform",
+];
+
 /// The whole shader of a filter: its source first, so naga's line numbers
 /// are the filter's own.
 pub(crate) fn assemble(kind: Kind, source: &str) -> String {
-    format!("{}\n{}", with_prelude(source), kind.entry_source())
+    let app = [
+        include_str!("project.wgsl"),
+        include_str!("filter.wgsl"),
+        kind.entry_source(),
+    ];
+    format!("{source}\n{}", with_internal_names(&app.join("\n")))
 }
 
 /// The plugin's source and the helpers, without an entry point calling it.
 fn with_prelude(source: &str) -> String {
-    format!(
-        "{source}\n{}\n{}",
-        include_str!("project.wgsl"),
-        include_str!("filter.wgsl")
-    )
+    let app = [include_str!("project.wgsl"), include_str!("filter.wgsl")];
+    format!("{source}\n{}", with_internal_names(&app.join("\n")))
+}
+
+/// The app's part of a shader, with `gw_` before each name it declares but
+/// the [`HELPERS`]. A plugin's source is in the same module: a function added
+/// to `project.wgsl` would otherwise break the plugins that have one of its
+/// name.
+fn with_internal_names(app: &str) -> String {
+    let words = words(app);
+    let declared: HashSet<&str> = words
+        .windows(2)
+        .filter(|pair| pair[1].depth == 0 && DECLARES.contains(&pair[0].text))
+        .map(|pair| pair[1].text)
+        .filter(|name| !name.starts_with("gw_") && !HELPERS.contains(name))
+        .collect();
+    let mut out = String::with_capacity(app.len() * 11 / 10);
+    let mut copied = 0;
+    for word in &words {
+        if word.before != Some('.') && declared.contains(word.text) {
+            out += &app[copied..word.start];
+            out += "gw_";
+            copied = word.start;
+        }
+    }
+    out + &app[copied..]
+}
+
+/// The keywords a module-scope name follows. A `var`'s follows its address
+/// space: the app's are written with their `gw_`.
+const DECLARES: [&str; 5] = ["fn", "struct", "const", "override", "alias"];
+
+/// A name, keyword or number of a WGSL source.
+struct Word<'a> {
+    text: &'a str,
+    /// Where it starts, in bytes.
+    start: usize,
+    line: usize,
+    /// How many braces it's inside.
+    depth: usize,
+    /// The character before it that isn't a space: `.` before a member.
+    before: Option<char>,
+}
+
+/// The words of `source`, leaving out its comments.
+fn words(source: &str) -> Vec<Word<'_>> {
+    let mut words = Vec::new();
+    let (mut at, mut line, mut depth, mut before) = (0, 1, 0usize, None);
+    while let Some(c) = source[at..].chars().next() {
+        let rest = &source[at..];
+        // WGSL's block comments nest.
+        let length = if rest.starts_with("//") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if rest.starts_with("/*") {
+            block_comment(rest)
+        } else if c.is_alphanumeric() || c == '_' {
+            let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_');
+            let text = &rest[..end.unwrap_or(rest.len())];
+            words.push(Word {
+                text,
+                start: at,
+                line,
+                depth,
+                before,
+            });
+            before = Some(c);
+            text.len()
+        } else {
+            match c {
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            if !c.is_whitespace() {
+                before = Some(c);
+            }
+            c.len_utf8()
+        };
+        line += rest[..length].matches('\n').count();
+        at += length;
+    }
+    words
+}
+
+/// How long the block comment `source` starts with is, the comments inside
+/// it included.
+fn block_comment(source: &str) -> usize {
+    let (mut at, mut open) = (0, 0usize);
+    while at < source.len() {
+        let rest = &source[at..];
+        if rest.starts_with("/*") {
+            open += 1;
+            at += 2;
+        } else if rest.starts_with("*/") {
+            open -= 1;
+            at += 2;
+            if open == 0 {
+                return at;
+            }
+        } else {
+            at += rest.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    source.len()
+}
+
+/// Refuses a plugin's source that uses more of the app's than the
+/// [`HELPERS`]: the renderer's own names and buffers, which change with it, or
+/// a name that a later helper may have.
+fn check_names(source: &str) -> Result<(), String> {
+    for word in words(source) {
+        let (name, line) = (word.text, word.line);
+        if word.before == Some('@') && ["group", "binding"].contains(&name) {
+            return Err(format!(
+                "Line {line}: a plugin's shader can't bind buffers (`@{name}`)."
+            ));
+        }
+        if word.before == Some('.') || HELPERS.contains(&name) {
+            continue;
+        }
+        if name.starts_with("gw_") || name.starts_with("splat_") {
+            return Err(format!(
+                "Line {line}: `{name}` isn't one of the helpers, and names starting with \
+                 `gw_` or `splat_` are the app's."
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Checks a filter's shader with naga: it parses, validates and defines
@@ -415,6 +558,7 @@ fn check_kind(kind: Kind, source: &str) -> Result<(), String> {
     if !source.contains(&format!("fn {name}")) {
         return Err(missing());
     }
+    check_names(source)?;
     let parse = |wgsl: &str| naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl));
     // The signature first, without the entry point: with it, a wrong one
     // fails where the entry point calls it, which says less.
@@ -617,6 +761,66 @@ mod tests {
         assert!(missing.contains("fn keep"), "{missing}");
         let wrong = super::check("fn keep(i: f32) -> bool { return true; }").unwrap_err();
         assert!(wrong.contains("fn keep(i: u32) -> bool"), "{wrong}");
+    }
+
+    #[test]
+    fn a_shader_may_have_any_name_but_the_app_s() {
+        // The renderer's names, in every way a shader can have one.
+        let own = "struct LayerGpu { upper3: f32 }
+            const MIN_OPACITY = 0.5;
+            fn state_flags(place_splat: f32) -> LayerGpu { return LayerGpu(place_splat); }
+            fn keep(i: u32) -> bool {
+                let layer_shows = state_flags(splat_transform(i)[3].x);
+                return layer_shows.upper3 > MIN_OPACITY;
+            }";
+        assert_eq!(super::check(own), Ok(()));
+    }
+
+    #[test]
+    fn a_shader_reaches_only_the_helpers() {
+        let refused = |body: &str| {
+            let source = format!("// gw_layers\nfn keep(i: u32) -> bool {{\n{body}\n}}");
+            super::check(&source).unwrap_err()
+        };
+        let error = refused("return gw_centers[i].w > 0.5;");
+        assert!(error.starts_with("Line 3: `gw_centers`"), "{error}");
+        let error = refused("/* gw_ /* */ gw_ */ let splat_size = 1.0; return true;");
+        assert!(error.starts_with("Line 3: `splat_size`"), "{error}");
+        // The renderer's own functions, by the names they have elsewhere.
+        let error = refused("return layer_relit(i);");
+        assert!(error.contains("layer_relit"), "{error}");
+        let bound = "@group(0) @binding(2) var<storage, read> covs: array<f32>;
+            fn keep(i: u32) -> bool { return covs[i] > 0.0; }";
+        let error = super::check(bound).unwrap_err();
+        assert!(error.contains("can't bind buffers"), "{error}");
+    }
+
+    /// What the app adds to a plugin's shader declares the helpers and names
+    /// starting with `gw_`, whatever is added to the files it's made of.
+    #[test]
+    fn the_app_s_names_are_the_helpers_or_internal() {
+        for kind in [super::Kind::Keep, super::Kind::Value, super::Kind::Color] {
+            let name = kind.function();
+            let plugin = format!("{} {{ return {name}(i); }}", kind.signature());
+            let source = super::assemble(kind, &plugin);
+            let words = super::words(&source);
+            let mut helpers = std::collections::BTreeSet::new();
+            for pair in words.windows(2).filter(|pair| pair[1].depth == 0) {
+                // What a `var` is named follows its address space and access.
+                let var = ["uniform", "read", "read_write"].contains(&pair[0].text);
+                let declared = pair[1].text;
+                if !(var && pair[1].before == Some('>')) && !super::DECLARES.contains(&pair[0].text)
+                {
+                    continue;
+                }
+                if super::HELPERS.contains(&declared) {
+                    helpers.insert(declared);
+                } else if declared != name {
+                    assert!(declared.starts_with("gw_"), "{declared}");
+                }
+            }
+            assert!(helpers.iter().eq(super::HELPERS.iter()), "{helpers:?}");
+        }
     }
 
     #[test]

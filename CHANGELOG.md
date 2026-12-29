@@ -142,6 +142,9 @@ What breaks plugins, by subject, with what to change:
 - **Breaking: notices can have details, and jobs warn.** `JobError::Failed`, `JobOutcome::Failed` and
   `ToolAction::Notify` hold a `Message`: read its `text`, or make one with `.into()` or
   `Message::new(..).with_details(..)`. `Notice` has a kind `Warning`, and `JobOutput` a `warning`.
+- **Breaking: plugins' shaders see the helpers and nothing else of the app's.** `splat_layer(i)` is gone:
+  its layer's matrix is `splat_transform(i)`. Names starting with `gw_` or `splat_` are the app's, and a
+  shader can't bind buffers; any other name is the plugin's, whatever the renderer calls its own.
 - **Breaking: file formats** read a `SourceFile`, which needn't be in memory whole.
   - `sniff` and `read` take a `&SourceFile` rather than a `&[u8]`: `file.bytes()?` is what `data` was,
     `file.starts_with(magic)` does for most `sniff`s, and `file.open()?` reads a part at a time.
