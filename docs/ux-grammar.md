@@ -56,12 +56,13 @@ adjusted in its sections, saved with the project and undone like anything else.
 - **With handles.** A tool with a command panel: the command's handles show in the viewport,
   where the pointer places and drags them, and the change is previewed there before it's
   applied.
-- **Live.** The result follows the settings as they change (selecting by rules): there's no main
-  button, since every change runs it again, in place of its last result. The panel holds the settings and
-  says what they've made ("12 480 selected"); `Close  Esc` leaves it, keeping the result.
-  The settings say what was asked for, and stay as they are when the result is undone or changed
-  another way; what they've made is read from the document, so it's always true. A control that
-  goes back with undo shows a value the document holds, as a section's do.
+- **Live.** The result follows the settings as they change (selecting by rules). There's no main
+  button, since every change runs it again, in place of its last result. The panel says what the
+  settings have made ("12 480 selected"), and `Close  Esc` leaves it, keeping the result.
+
+A live command's **settings** say what was asked for, and stay as they are when the result is undone.
+**What they've made** is read from the document, so it's always true. A control that goes back with
+undo shows a value the document holds, as a section's do.
 
 All three open the same way, show in the same panel and end with the same key.
 
@@ -79,10 +80,11 @@ section, which makes the Scene active.
 ### Handles of the active object
 
 An object can have handles in the viewport, shown while it's active. Handles change an object's
-shape or direction; moving, turning and scaling it as a whole is the transform tools'. An active
-object without handles is outlined, with its name, so it can be found in the viewport. A layer's
-outline shows only for a moment, when the layer becomes active while others show: one layer is
-nearly always active, and a box that stayed would be round the scene all the time.
+shape or direction; moving, turning and scaling it as a whole is the transform tools'.
+
+An active object without handles is outlined, with its name, so it can be found in the viewport. A
+layer's outline shows only for a moment, when the layer becomes active while others show: one layer
+is nearly always active, and a box that stayed would be round the scene all the time.
 
 - Handles work with any tool: a drag that starts on a handle moves the handle, anything else goes
   to the tool. Settings that are positions or directions are changed by pointing at them, without
@@ -172,18 +174,21 @@ or on the Scene.
 2. **A fixed order.** Sections declare a group and an order within it, and the shell sorts them:
    placement first, then appearance, then information. A third-party section lands in its group,
    not last.
-3. **A closed row can be read.** The title; a dot when the section isn't at its defaults (under the
-   pointer ↺: a click resets the whole section, one undo step); on/off
-   settings as icon toggles on the row, each with a badge while it isn't at its default (never a
-   choice between modes, which goes inside as words); and at most a summary that is a plain fact, a word or a number ("8 cameras", "None"). A
-   summary never describes settings in prose or says what changed.
+3. **A closed row can be read.** It has, besides its title:
+   - a dot, when the section isn't at its defaults. Under the pointer it's ↺, and a click resets the
+     whole section, as one undo step;
+   - on/off settings, as icon toggles, each with a badge while it isn't at its default. A choice
+     between modes goes inside, as words;
+   - at most a summary: a plain fact, a word or a number ("8 cameras", "None"). It never describes
+     settings in prose or says what changed.
 4. **Two levels inside.** The common settings show; the rest is under an "Advanced" fold that the
    shell draws the same way everywhere.
-5. **A value is a line.** Its label in a column the section's lines share, the value as wide as
-   the rest, and at the end, while it isn't at its default, ↺: its tooltip says the default, and
-   a click resets the value as one undo step. A reset has no button of its own ("Reset color"):
-   ↺ and the row's dot are the resets. In a narrow column, a slider and X, Y and Z fields go under
-   their label; what still doesn't fit is cut at the column's edge, never drawn past it.
+5. **A value is a line.** Its label is in a column the section's lines share, and the value is as wide
+   as the rest.
+   - While it isn't at its default, ↺ is at the end: its tooltip says the default, and a click resets
+     the value, as one undo step. ↺ and the row's dot are the only resets: there's no "Reset color".
+   - In a narrow column, a slider and X, Y and Z fields go under their label. What still doesn't fit is
+     cut at the column's edge, never drawn past it.
 6. **One open at a time.** Opening a section closes the other. The open section is remembered per
    kind of object.
 
@@ -216,11 +221,13 @@ The shell draws all but the settings.
    button are disabled while it runs; Close becomes Cancel, which cancels the job and sets the
    panel up again, with nothing changed. A command without a job goes straight on.
 4. **Applied.** The panel folds to its header, which reads the result: it's said there rather
-   than in a toast. Changing a setting brings Update (Enter), which replaces the result with one
-   made with the settings as they are now, leaving one step in the history. Cancelling an Update
-   keeps the result it was replacing. When the result stops being the history's last step (another
-   edit, an undo), the panel is set up again. Running again on top of the result is opening the
-   command again.
+   than in a toast.
+   - Changing a setting brings **Update** (Enter), which replaces the result with one made with the
+     settings as they are now, leaving one step in the history. Cancelling an Update keeps the
+     result it was replacing.
+   - When the result stops being the history's last step (another edit, an undo), the panel is set up
+     again.
+   - To run again on top of the result, the user opens the command again.
 
 A command whose result is outside the scene (a saved file) has no Applied state: when its run
 ends the panel is set up again, ready to run once more, and a Done toast says what it made.
@@ -246,11 +253,11 @@ Two promises: **no work is lost, and nothing changes behind the user's back.**
 3. **A command with handles holds the scene while its preview shows.** Nothing else changes the
    scene until it's applied or cancelled: the edits elsewhere are disabled or wait, saying why.
    The active object's handles don't show meanwhile.
-4. **Jobs lock the scene while they run.** A job shows its progress in one place: the open
-   command's in its panel's header; any other in the top bar, or while the panels are hidden in a
-   tray at the viewport's lower left. Navigation, the view and picking in the outliner keep
-   working; a key or click that would change the scene makes the instructions, which say editing
-   is paused, flash.
+4. **Jobs lock the scene while they run.** Navigation, the view and picking in the outliner keep
+   working. A key or click that would change the scene makes the instructions, which say editing is
+   paused, flash.
+   - A job shows its progress in one place: the open command's in its panel's header, any other in the
+     top bar (or, while the panels are hidden, in a tray at the viewport's lower left).
 5. **Sections change data directly**, each change one undo step (a drag is one step). Whenever
    edits are held back, they're disabled, saying why, and handles show but don't move.
 6. **The view can always change.**
@@ -298,16 +305,20 @@ error codes in the headline: they go under Details. Numbers in the monospace fac
 5. **The app suggests the next step.** The selection bar offers the commands that fit the
    selection. The palette lists the recently used first.
 6. **Fixed zones with a fixed meaning.**
-7. **Color and shape mean one thing each.** Filled: the active tool. Accent outline and tint: the
-   open command. Red: destructive or failed. A dot on a row: not at its defaults; ↺ at a value's end: not at its default. The selection's
-   color, in the viewport: what's selected or active (the theme's, or the user's own). The preview has
-   a look of its own. None of these is decoration.
-8. **Words are short; icons carry the rest.** An option is a recognisable icon or a word or two,
-   never a sentence and never on two lines. Options to pick one of sit side by side on one
-   track, so they read as one control. Every icon has a tooltip, one card, that starts with
-   its name and key and then says what it does. Values are shown as values, never described in
-   prose. Names and labels have no full stop; descriptions (what something does, why it's
-   disabled) are sentences that end with one.
+7. **Color and shape mean one thing each.** None of these is decoration:
+   - filled: the active tool;
+   - accent outline and tint: the open command;
+   - red: destructive or failed;
+   - a dot on a row: not at its defaults; ↺ at a value's end: not at its default;
+   - the selection's color, in the viewport: what's selected or active (the theme's, or the user's own);
+   - a look of its own: the preview.
+8. **Words are short; icons carry the rest.**
+   - An option is a recognisable icon or a word or two, never a sentence and never on two lines.
+   - Options to pick one of sit side by side on one track, so they read as one control.
+   - Every icon has a tooltip, one card, that starts with its name and key and then says what it does.
+   - Values are shown as values, never described in prose.
+   - Names and labels have no full stop. Descriptions (what something does, why it's disabled) are
+     sentences that end with one.
 
 ## Screen zones
 
@@ -320,20 +331,12 @@ The shell places each contribution by its kind and role; no plugin picks its own
   divider the user can drag.
 - **Viewport:** the rest floats over it, each piece in a place of its own:
   - *Top left,* the tools rail.
-  - *Top, right of the tools rail,* the options bar: the active tool's options on one line, as
-    icons and short values, as wide as they are. Only what applies shows: an option of one of
-    the tool's modes only in that mode, after those the modes share, which so keep their place;
-    a button for the selection only while there's one. What's rarely changed is in the popup at
-    its end. Nothing else lives there; a command with handles has its options in its panel.
+  - *Top, right of the tools rail,* [the options bar](#the-options-bar).
   - *Top right,* the view bar: the view toggles used most, all in the View menu too, with the
     view cube under it.
   - *Lower left,* the commands rail, and beside it the open command's panel, bottom-aligned.
   - *Lower right,* the instructions.
-  - *Bottom center:* the selection bar while there's a selection, with toasts above it; while
-    nothing is selected, the active object's bar if it has one (a camera path's timeline). It stays
-    on the bottom edge, as near the center as fits beside the command panel; only in a window
-    too narrow for that does it go above the panel, lined up with it. It doesn't dodge the
-    instructions: where they meet it covers them.
+  - *Bottom center,* [the selection bar](#the-selection-bar), with toasts above it.
 
 Until a scene is open, the viewport holds the welcome screen, and around it shows only what works
 without a scene: the top bar's menus and search. The rails, the options bar, the view bar, the
@@ -342,6 +345,25 @@ then brings the column.
 
 Panels are rounded surfaces over the viewport. Numbers (counts, values, results, shortcuts) use
 the monospace face.
+
+### The options bar
+
+The active tool's options, on one line, as icons and short values, as wide as they are. Nothing else
+lives there: a command with handles has its options in its panel.
+
+- **Only what applies shows:** a button for the selection only while there's one, and an option of one
+  of the tool's modes only in that mode. Those come after the ones the modes share, which so keep
+  their place.
+- **What's rarely changed** is in the popup at its end.
+
+### The selection bar
+
+It shows while there's a selection. While nothing is selected, the active object's bar is in its
+place, if it has one (a camera path's timeline).
+
+- **It stays on the bottom edge,** as near the center as fits beside the command panel. Only in a
+  window too narrow for that does it go above the panel, lined up with it.
+- **It doesn't dodge the instructions:** where they meet, it covers them.
 
 ### The instructions
 
@@ -382,11 +404,12 @@ buttons wide:
 - **The commands rail,** at the bottom, holds the commands, those with handles included. The open
   command's button has the accent outline, and its panel opens beside the rail.
 
-Each rail's place says where its result shows: options at the top, a panel at the bottom. A tool
-and a command are often in use at once, so keeping them on separate rails keeps the filled button
-and the outlined one from reading as the same kind of state. Each rail has a small caption, and a
-button's tooltip gives its role, its name, key and what it does. A button never changes size with its state
-or the pointer.
+**Why two?** Each rail's place says where its result shows: options at the top, a panel at the bottom.
+And a tool and a command are often in use at once, so separate rails keep the filled button and the
+outlined one from reading as the same kind of state.
+
+Each rail has a small caption, and a button's tooltip gives its role, its name, key and what it does.
+A button never changes size with its state or the pointer.
 
 When the window is too short for both, the commands rail folds into one button whose flyout holds
 the same grid; the tools rail never folds.
