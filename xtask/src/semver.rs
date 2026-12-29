@@ -1,11 +1,12 @@
 //! Compares what plugins build against with the last release's: the plugin API and the crates
 //! in [`LIBRARIES`], and the versions of the others' crates the API re-exports (egui, glam,
 //! ...), whose types plugins' code uses. While at 0.x a minor release may break plugins
-//! (docs/plugins.md, "Across releases"), but CHANGELOG.md must say so: a breaking change passes
-//! only with a "**Breaking: ...**" line under "Unreleased".
+//! (docs/plugins/compiled-in.md, "Across releases"), but CHANGELOG.md must say so: a breaking change passes
+//! only with a "**Breaking: ...**" line above that release's section: under "Unreleased", or
+//! under the version being prepared.
 //!
-//! It can't tell which breaking line goes with which change, so once Unreleased has one, a
-//! second breaking change passes too: its report still prints, so read it.
+//! It can't tell which breaking line goes with which change, so once there is one, a second
+//! breaking change passes too: its report still prints, so read it.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -74,8 +75,8 @@ pub(crate) fn run(shell: &Shell) -> Result {
         return Ok(());
     }
     let changelog = fs::read_to_string(shell.root().join("CHANGELOG.md"))?;
-    if unreleased(&changelog).any(|line| line.contains("**Breaking")) {
-        println!("(breaking changes since {tag}, which CHANGELOG.md's Unreleased notes)");
+    if since(&changelog, &tag).any(|line| line.contains("**Breaking")) {
+        println!("(breaking changes since {tag}, which CHANGELOG.md notes)");
         return Ok(());
     }
     Err(format!(
@@ -140,13 +141,14 @@ fn is_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '_')
 }
 
-/// The lines of the changelog's "Unreleased" section.
-fn unreleased(changelog: &str) -> impl Iterator<Item = &str> {
+/// The changelog's lines above the section of the release `tag`: "Unreleased", and a version not
+/// tagged yet.
+fn since<'a>(changelog: &'a str, tag: &str) -> impl Iterator<Item = &'a str> {
+    let release = format!("## {} ", tag.trim_start_matches('v'));
     changelog
         .lines()
-        .skip_while(|line| !line.starts_with("## Unreleased"))
-        .skip(1)
-        .take_while(|line| !line.starts_with("## "))
+        .skip_while(|line| !line.starts_with("## "))
+        .take_while(move |line| !line.starts_with(&release))
 }
 
 #[cfg(test)]
@@ -173,8 +175,9 @@ mod tests {
     }
 
     #[test]
-    fn unreleased_ends_at_the_last_release() {
-        let changelog = "# Changelog\n## Unreleased\nnew\n### Added\n## 0.8.0\nold\n";
-        assert!(unreleased(changelog).eq(["new", "### Added"]));
+    fn a_version_being_prepared_is_since_the_last_release() {
+        let changelog = "# Changelog\n## Unreleased\n## 0.9.0 (2026-12-29)\nnew\n\
+                         ## 0.8.0 (2026-12-18)\nold\n";
+        assert!(since(changelog, "v0.8.0").eq(["## Unreleased", "## 0.9.0 (2026-12-29)", "new"]));
     }
 }

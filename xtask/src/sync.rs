@@ -348,14 +348,16 @@ fn check_guests(shell: &Shell) -> Result {
     Ok(())
 }
 
-/// Whether files of `sources` changed since the kept build `fixture` was committed.
+/// Whether files of `sources` changed since the kept build `fixture` was committed, in more than
+/// lines of comments (`//`, and ` *` inside TypeScript's), which a build doesn't hold.
 fn changed_since(shell: &Shell, fixture: &str, sources: &[&str]) -> Result<bool> {
     let built = shell.git(&["log", "-1", "--format=%H", "--", fixture])?;
     let built = match built.trim_end() {
         "" => "HEAD",
         commit => commit,
     };
-    let diff = [&["diff", "--quiet", built, "--"], sources].concat();
+    let comments = "-I^[[:space:]]*(//|\\*)";
+    let diff = [&["diff", "--quiet", comments, built, "--"], sources].concat();
     let new = [&["ls-files", "-o", "--exclude-standard", "--"], sources].concat();
     Ok(!succeeds(&mut shell.command("git", &diff)) || !shell.git(&new)?.is_empty())
 }
