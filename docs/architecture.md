@@ -113,7 +113,7 @@ flowchart LR
 
 Both reach the app through the same API. Write a sandboxed one for others to install, and a compiled-in one
 for what becomes a part of the app:
-[Compiled in or sandboxed](plugins.md#compiled-in-or-sandboxed) compares them.
+[Compiled in or sandboxed](plugins.md#which-kind) compares them.
 
 ## Further reading
 

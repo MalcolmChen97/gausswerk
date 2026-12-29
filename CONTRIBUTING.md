@@ -52,15 +52,37 @@ Three things hold everywhere:
 
 Then read what your change needs, and leave the rest:
 
-| You're changing | Read first | You can ignore |
-|---|---|---|
-| A tool, panel or menu item | `crates/gw-plugin-example`: `src/probe_tool.rs` (a tool), `src/notes_panel.rs` (a panel), `src/halve_menu_item.rs` (a menu item). Then `docs/ux-grammar.md`, and a built-in: `crates/plugins/select` (tools), `crates/plugins/crop` (a menu item and a section) | The app (`crates/gausswerk`), the renderer, sandboxed plugins |
-| A file format | `crates/gw-io/src/ksplat.rs` (a reader), `crates/gw-io/src/lib.rs` (the list), `crates/plugins/formats` (for `gwcli` too) | Undo, the UI, the renderer |
-| A kind of edit | "Editing the document" in `docs/plugins.md`: a `Batch` of those there may do. Then `crates/gw-core/src/edit.rs`. Sandboxed plugins get it too, or a reason why not (a test asks) | The app, the renderer |
-| How splats or meshes look | The module docs of `crates/gw-render/src/lib.rs` and `scene.rs`, and the top of `splat.wgsl` | Plugins of both kinds, but for the panel with its setting |
-| The window, its panels, shortcuts | `crates/gausswerk/src/app/frame.rs` (what a frame does, in order), `docs/ux-grammar.md` | The renderer, sandboxed plugins |
-| What's selected or active, saved or not | `crates/gw-session/src/lib.rs` | The app, but for what it says to the user (`app/editing.rs`) |
-| What sandboxed plugins can do | "Sandboxed plugins" in `docs/plugins.md`, `crates/gw-plugin-wasm/wit/gausswerk.wit`, `docs/design/sandboxed-plugin-gaps.md` | The renderer, the other plugins |
+### A tool, panel or menu item
+
+1. The example, `crates/gw-plugin-example/src`: `probe_tool.rs` (a tool), `notes_panel.rs` (a panel) and
+   `halve_menu_item.rs` (a menu item).
+2. [The plugin guide](docs/plugins/compiled-in.md) and [the UX grammar](docs/ux-grammar.md).
+3. A built-in one: `crates/plugins/select` (tools), or `crates/plugins/crop` (a menu item and a section).
+
+You can ignore the app, the renderer and sandboxed plugins.
+
+### A file format
+
+1. `crates/gw-io/src/ksplat.rs`, a reader, and the list in `crates/gw-io/src/lib.rs`.
+2. `crates/plugins/formats`, which gives it to `gwcli` as well.
+
+You can ignore undo, the interface and the renderer.
+
+### A kind of edit
+
+1. [Editing the document](docs/plugins/editing.md): a `Batch` of the edits there are may do.
+2. `crates/gw-core/src/edit.rs`.
+
+Sandboxed plugins should get it too, or a reason why not: a test asks.
+
+### Something else
+
+| You're changing | Read first |
+|---|---|
+| How splats or meshes look | The module docs of `crates/gw-render/src/lib.rs` and `scene.rs`, and the top of `splat.wgsl` |
+| The window, its panels, shortcuts | `crates/gausswerk/src/app/frame.rs` (what a frame does, in order), and [the UX grammar](docs/ux-grammar.md) |
+| What's selected or active, saved or not | `crates/gw-session/src/lib.rs`. What the app says to the user is in `app/editing.rs` |
+| What sandboxed plugins can do | [Sandboxed plugins](docs/plugins.md#sandboxed-plugins), `crates/gw-plugin-wasm/wit/gausswerk.wit`, and [the gaps](docs/design/sandboxed-plugin-gaps.md) |
 
 `crates/gw-plugin-wasm` and `crates/gw-render` are among the largest crates, and most
 features need neither.
@@ -81,7 +103,7 @@ flowchart LR
 ```
 
 - **A plugin crate** is named `gw-plugin-<name>` and wired up in a few lines: see
-  [The shape of a plugin](docs/plugins.md#the-shape-of-a-plugin).
+  [The shape of a plugin](docs/plugins/compiled-in.md#the-shape-of-a-plugin).
 - **It depends on `gw-plugin-api` and `gw-plugin-kit` only** (plus `gw-io` or `ops/*` crates if
   it needs them), never on another plugin or the app.
 - **An `ops/*` crate** is named `gw-op-<name>` and builds on `gw-core` alone.
@@ -99,7 +121,7 @@ Some rules are easy to break without noticing:
 - **The web is a target.** Write parallel loops with rayon, never `std::thread`, and never share
   a `Mutex` between the UI thread and a job. AGENTS.md, "Gotchas", has the rest.
 - **The plugin API has to be able to grow** without breaking plugins:
-  [Across releases](docs/plugins.md#across-releases) says how. A change that breaks them anyway
+  [Across releases](docs/plugins/compiled-in.md#across-releases) says how. A change that breaks them anyway
   needs a `**Breaking: ...**` line in `CHANGELOG.md`.
 - **The sandboxed plugins' contract** (`gw-plugin-wasm/wit/gausswerk.wit`) only grows within its
   minor version, and every change bumps its patch version.
@@ -122,7 +144,7 @@ CI has no GPU and skips the GPU tests, so run those yourself. Some calls, such a
 | You're testing | How |
 |---|---|
 | An algorithm | A unit test next to the code, on a `Document` or a cloud. |
-| A tool, panel or menu item | On a `gw_session::Session`, with no window or GPU: [Testing](docs/plugins.md#testing) in the plugin guide. |
+| A tool, panel or menu item | On a `gw_session::Session`, with no window or GPU: [Testing](docs/plugins/testing.md) in the plugin guide. |
 | The whole app | With `egui_kittest`, in `crates/gausswerk/src/app/tests/`, behind your plugin's feature. |
 | A file reader | Also in `crates/gw-io/tests/malformed_files.rs`: broken files are refused, not a crash. |
 

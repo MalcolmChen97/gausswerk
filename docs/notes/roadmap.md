@@ -59,7 +59,7 @@ Open work, roughly by area. Move items out as they land.
 
 ## Plugin API
 
-Docs: `docs/plugins.md`.
+Docs: `docs/plugins/`.
 
 - Sandboxed plugins, what's left:
   - The gaps between what they and compiled-in plugins can do
@@ -371,6 +371,6 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
   functions over it are split (clippy with `CLIPPY_CONF_DIR` set to a folder holding a
   copy of it, lowered, lists them).
 
-- `docs/plugins.md` names many of `plugins/wasm-example`'s files, which nothing checks.
+- `docs/plugins/` names many of `plugins/wasm-example`'s files, which nothing checks.
 - Kept by hand still, against AGENTS.md's rule: the shaders `fxc_tests` lists (a glob over
   `gw-render`'s `.wgsl` files could find them).

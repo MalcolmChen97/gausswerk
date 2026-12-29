@@ -18,7 +18,7 @@ the app is meant to contain them. These are vulnerabilities:
 - a plugin that reads or writes files other than those the user picked or opened with it (and,
   with the right to, those in the opened file's folder), reaches the network, or gets at the app's
   memory beyond what the app hands it;
-- one that does something its [rights](docs/plugins.md#rights), as shown to the user, don't
+- one that does something its [rights](docs/plugins/sharing.md#rights), as shown to the user, don't
   say, or runs before the user has allowed it;
 - one that takes the app down with it, or gets around the time and memory limits the app sets it.
 

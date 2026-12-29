@@ -54,14 +54,20 @@ const APPS: [(&str, &str, &str); 24] = [
     ("OverlayContext", "with_selection_color", LENDS),
 ];
 
-/// `docs/plugins.md` mentions (in code) every method of the traits plugins
+/// The plugin guide (`docs/plugins.md` and the pages in `docs/plugins/`)
+/// mentions (in code) every method of the traits plugins
 /// implement and of the contexts they're handed, and every kind of the enums
 /// they build or are handed (`ENUMS`), so a new one gets said what it's for
 /// where plugin authors look. Rustdoc says the rest.
 #[test]
 fn the_plugin_guide_covers_the_api() {
     let root = root();
-    let guide = std::fs::read_to_string(root.join("docs/plugins.md")).unwrap();
+    let mut pages = files_with(&root.join("docs/plugins"), &["md"]);
+    pages.push(root.join("docs/plugins.md"));
+    let guide: String = pages
+        .iter()
+        .map(|page| std::fs::read_to_string(page).unwrap())
+        .collect();
     // The guide's code: its code blocks and spans.
     let mut code_text = String::new();
     let mut fenced = false;
@@ -153,6 +159,7 @@ fn the_plugin_guide_covers_the_api() {
     }
     assert!(
         missing.is_empty(),
-        "docs/plugins.md doesn't mention {missing:?}: say there what each is for (in code)"
+        "the plugin guide (docs/plugins/) doesn't mention {missing:?}: say on the page \
+         it belongs to what each is for (in code)"
     );
 }

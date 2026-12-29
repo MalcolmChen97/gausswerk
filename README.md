@@ -140,7 +140,7 @@ flowchart TD
 
 | You want to | Start from |
 |---|---|
-| Make a plugin others can install | [plugins/starter](plugins/starter) (Rust), [plugins/wasm-go](plugins/wasm-go) (Go) or [plugins/wasm-js](plugins/wasm-js) (TypeScript), and [Sandboxed plugins](docs/plugins.md#sandboxed-plugins) in the plugin guide |
+| Make a plugin others can install | [plugins/starter](plugins/starter) (Rust), [plugins/wasm-go](plugins/wasm-go) (Go) or [plugins/wasm-js](plugins/wasm-js) (TypeScript), and [Sandboxed plugins](docs/plugins/first-plugin.md) in the plugin guide |
 | Add a feature to the app itself | [crates/gw-plugin-example](crates/gw-plugin-example), and [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Fix or improve something | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Report a bug, ask or suggest something | [Issues](https://github.com/Mistale/gausswerk/issues) |

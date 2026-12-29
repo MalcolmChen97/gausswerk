@@ -111,7 +111,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   `gw-plugin-kit`, which builds on the API's public items alone (the same test checks its
   dependencies). If a helper can't be written that way, add the missing seam to the API
   on its own, then the helper to the kit.
-- Keep the API growable (`docs/plugins.md`, "Across releases"): a struct plugins build
+- Keep the API growable (`docs/plugins/compiled-in.md`, "Across releases"): a struct plugins build
   gets a constructor, preset or `Default` its docs name, built-in plugins build it with
   `..` from that; an enum the app hands plugins that may grow is `#[non_exhaustive]`,
   with what plugins need per kind as methods in the API crate (where matches stay
@@ -252,7 +252,7 @@ are the `code-comments` skill's (`.claude/skills/code-comments/SKILL.md`).
 | `docs/architecture.md` | The crates and how they fit together, on a page, for newcomers: its crate diagram and the README's are checked against the manifests (`app/conventions/diagrams.rs`) |
 | `docs/features.md` | What each tool, command and panel is for, for users: made by `cargo xtask sync` from the plugins' `about()` (`help`, or `description`), so change it there |
 | `docs/ux-grammar.md` | How the interface is structured and the rules it follows (tools, commands, sections, objects, zones, feedback): read before changing UI, in the shell or a plugin; guidelines, not a complete spec, so apply its principles where it's silent and update it when a rule changes. It names kinds of things, not particular tools or commands |
-| `docs/plugins.md` | How to write a plugin (for plugin authors): keep it in step when the API changes |
+| `docs/plugins.md`, `docs/plugins/` | How to write a plugin (for plugin authors): a front page, and a page for each task, sandboxed plugins' first. Keep them in step when the API changes, and airy: a guide to read, not a reference, with short paragraphs, a heading per question, a table for what's looked up, and the full detail left to doc comments and the WIT file |
 | `docs/notes/roadmap.md` | Open work by area: add what a change leaves undone, remove what it finishes |
 | `docs/notes/testing.md` | Test setup, CI, the real-scene tests and their variables, driving the web app |
 | `docs/notes/health-check.md` | What a pass over the whole codebase looks for (before a release, say), beyond what CI checks |
