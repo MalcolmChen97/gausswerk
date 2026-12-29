@@ -114,12 +114,16 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { merge-multiple: true }
       # The notes: the version's section of CHANGELOG.md, from its "## 0.3.0" heading to
-      # the next one; GitHub's generated notes if it has none.
+      # the next one; GitHub's generated notes if it has none. A line that goes on from the one
+      # before is joined to it, as GitHub shows each line break in a release's notes.
       - name: Release notes
         run: |
           awk -v v="${GITHUB_REF_NAME#v}" '
             /^## / { inside = ($2 == v); next }
-            inside' src/CHANGELOG.md > notes.md
+            !inside { next }
+            /^ *- |^#|^$/ || !joins { if (n++) print line; line = $0; joins = !/^#|^$/; next }
+            { sub(/^ +/, ""); line = line " " $0 }
+            END { if (n) print line }' src/CHANGELOG.md > notes.md
           if [ -s notes.md ]; then echo "NOTES=--notes-file notes.md" >> "$GITHUB_ENV"
           else echo "NOTES=--generate-notes" >> "$GITHUB_ENV"; fi
       # Signed proof that this workflow made the packages, and from which commit:
