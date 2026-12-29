@@ -290,11 +290,8 @@ pub enum Content {
     Project(Box<project::Project>),
 }
 
-/// Mesh file extensions (PLY files can hold splats or a mesh).
-pub const MESH_EXTENSIONS: [&str; 3] = ["obj", "gltf", "glb"];
-
 /// Every extension [`read_file`] reads.
-pub const ALL_EXTENSIONS: [&str; 9] = [
+const ALL_EXTENSIONS: [&str; 9] = [
     project::EXTENSION,
     "ply",
     "spz",

@@ -40,7 +40,7 @@ static FILTER: Mutex<Filter> = Mutex::new(Filter {
 /// The threshold until the user sets one, which ↺ puts back.
 const THRESHOLD: f64 = 0.1;
 
-/// Up to how many splats `view` counts (about 18 ms).
+/// Up to how many splats `view` counts: about a frame's time.
 const COUNT_IN_VIEW: u32 = 2_000_000;
 
 /// The histogram's bars, evenly spread over log10 opacity from -3 to 0.
@@ -104,8 +104,8 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
         .as_ref()
         .is_some_and(|c| c.revision == revision && c.threshold == threshold);
     // The panel shows its last widgets until `view` returns, and counting
-    // takes about 9 ms per million splats: here only for smaller clouds, else
-    // in `update` when the slider is let go or Count is clicked.
+    // goes through every splat: here only for smaller clouds, else in `update`
+    // when the slider is let go or Count is clicked.
     if !fresh && !filter.dragging && doc.splat_count() <= COUNT_IN_VIEW {
         filter.count = Some(count_below(doc, threshold, revision)?);
         fresh = true;

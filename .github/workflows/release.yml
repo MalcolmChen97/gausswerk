@@ -72,7 +72,7 @@ jobs:
             sed "s/@VERSION@/$version/g" crates/gausswerk/macos/Info.plist > "$app/Info.plist"
             # Signed ad hoc (no identity): Apple silicon runs only signed code, and the
             # signature seals the bundle, which Gatekeeper checks. Without a Developer ID
-            # and notarization, the first start needs Open Anyway (CHANGELOG.md says how).
+            # and notarization, the first start needs Open Anyway (README.md says how).
             codesign --force --sign - pkg/Gausswerk.app
             cp target/dist/gwcli LICENSE pkg/
             # ditto keeps what the bundle needs (its signature among it); zip may not.
