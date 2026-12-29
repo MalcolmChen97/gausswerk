@@ -1,8 +1,8 @@
 //! Pinches on a Windows trackpad outside the viewport (over it, they're
-//! `trackpad.rs`'s). Windows sends one as a turn of the wheel with Ctrl held, which the wheel's message says itself (`MK_CONTROL`).
-//! winit drops that and asks the keyboard instead, on which nothing may be
-//! held, so this reads it from the messages and puts it back: egui then zooms
-//! rather than scrolls.
+//! `trackpad.rs`'s). Windows sends one as a turn of the wheel with Ctrl held,
+//! which the wheel's message says itself (`MK_CONTROL`). winit drops that and
+//! asks the keyboard instead, on which nothing may be held, so this reads it
+//! from the messages and puts it back: egui then zooms rather than scrolls.
 
 use std::cell::RefCell;
 
