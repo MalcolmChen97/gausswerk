@@ -99,7 +99,9 @@ one reload.
 
 ## First steps
 
-1. Drop a scan on the window, or choose Open a File….
+1. Drop a scan on the window, or choose Open a File…. No scan at hand? Try
+   [this backpack](https://github.com/Mistale/gausswerk/releases/download/samples/backpack.sog)
+   (17 MB, free to use under CC0), the one in the video.
 2. Look around: middle drag orbits (or Alt + left drag), the wheel zooms, and right drag flies,
    with WASD to move.
 3. Press **Ctrl+K** to find any tool or command by name, or **F1** for every control.
