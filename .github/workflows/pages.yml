@@ -1,0 +1,48 @@
+# Puts the web app on GitHub Pages, to try without a download: the web package of a release,
+# rather than a build of main, so that it does what the README and the downloads offer.
+# After each release it's the latest one; run by hand, it can be any (to go back to one, say).
+# The page needs no headers from the host: see crates/gausswerk/web/isolation.js.
+# The repository's Pages settings must have "GitHub Actions" as their source.
+name: Web demo
+on:
+  # Rather than `release: published`, which GitHub doesn't send for a release that a workflow
+  # made with its own token, as release.yml does.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, such as v0.9.0 (the latest release if empty)
+
+# One at a time, and one that's under way finishes.
+concurrency:
+  group: pages
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  deploy:
+    # Not from a private repository, whose Pages site would be public all the same.
+    if: >-
+      ${{ !github.event.repository.private &&
+      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success') }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: The release's web package
+        run: |
+          gh release download ${TAG:+"$TAG"} --repo "$GITHUB_REPOSITORY" --pattern "gausswerk-*-web.zip" --output web.zip
+          unzip -q web.zip -d site
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: site }
+      - id: deployment
+        uses: actions/deploy-pages@v5

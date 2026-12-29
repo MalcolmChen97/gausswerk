@@ -182,7 +182,7 @@ cargo xtask sync                  # remakes the generated files: the contract's 
 cargo xtask web serve --open           # web app (on the nightly xtask/src/nightly.rs pins)
 cargo xtask web serve --features automation           # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
 cargo xtask web cargo clippy -p gausswerk           # cargo for the web
-git push origin main, then git tag vX.Y.Z && git push origin vX.Y.Z    # release (X.Y.Z = Cargo.toml's new version), after bumping it and writing CHANGELOG.md's section; tag only once CI passed on that commit, as release.yml doesn't wait for it: release.yml checks the tag, builds the Windows, macOS, Linux and web packages and attaches them to the release
+git push origin main, then git tag vX.Y.Z && git push origin vX.Y.Z    # release (X.Y.Z = Cargo.toml's new version), after bumping it and writing CHANGELOG.md's section; tag only once CI passed on that commit, as release.yml doesn't wait for it: release.yml checks the tag, builds the Windows, macOS, Linux and web packages, signs where they come from and attaches them to the release; pages.yml then puts the web one on GitHub Pages
 ```
 
 ## Environment
