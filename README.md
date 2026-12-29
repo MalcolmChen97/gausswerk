@@ -40,6 +40,8 @@ The scan above, before and after cleaning it up:
 | ![The backpack behind floating debris, with a smeared background](docs/images/before.webp) | ![The same view with only the backpack and the boards around it](docs/images/after.webp) |
 
 Every edit can be undone. [docs/features.md](docs/features.md) has each tool and command.
+The docs here follow `main`, which can be ahead of the latest release. To read a release's own,
+pick its tag in GitHub's branch menu.
 
 ## Download
 
@@ -56,6 +58,14 @@ DirectX 12 or Metal. The desktop packages also hold `gwcli`, the command line.
 From 0.9.0 on, each package is signed as built from this repository by its release workflow, which
 GitHub's [command line](https://cli.github.com) checks:
 `gh attestation verify <package> --repo Mistale/gausswerk`.
+
+<details>
+<summary><b>Windows:</b> opening it the first time</summary>
+
+The app isn't signed with a Windows certificate, so SmartScreen may stop it the first time.
+Choose More info → Run anyway.
+
+</details>
 
 <details>
 <summary><b>macOS:</b> opening it the first time</summary>
