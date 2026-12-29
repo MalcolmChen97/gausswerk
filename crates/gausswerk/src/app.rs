@@ -645,7 +645,11 @@ impl eframe::App for GausswerkApp {
     ) {
         crate::walk::intercept_tab(&mut self.walk, raw_input);
         #[cfg(target_arch = "wasm32")]
-        crate::pointer_lock::push_motion(raw_input);
+        {
+            crate::pointer_lock::push_motion(raw_input);
+            // Until the viewport says so again: with no scene open, it doesn't.
+            crate::wheel_momentum::over_viewport(false);
+        }
         #[cfg(windows)]
         {
             crate::wheel_ctrl::restore(raw_input);

@@ -489,6 +489,14 @@ fn a_trackpad_orbits_pans_and_pinches() {
     let (before, after) = swipe(&mut harness, Modifiers::COMMAND);
     assert!(after.distance < before.distance && !turned(&before, &after));
 
+    // A swipe with Shift that the platform takes for a pinch.
+    let before = harness.state().camera.distance;
+    set_modifiers(&mut harness, Modifiers::SHIFT);
+    harness.event(egui::Event::Zoom(1.25));
+    harness.step();
+    set_modifiers(&mut harness, Modifiers::NONE);
+    assert_eq!(harness.state().camera.distance, before);
+
     for with in [ScrollWith::Trackpad, ScrollWith::Mouse] {
         harness.state_mut().navigation.settings.scroll_with = with;
         let before = harness.state().camera.distance;

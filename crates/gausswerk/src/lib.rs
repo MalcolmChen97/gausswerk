@@ -29,6 +29,8 @@ mod walk;
 mod web_files;
 #[cfg(windows)]
 mod wheel_ctrl;
+#[cfg(target_arch = "wasm32")]
+mod wheel_momentum;
 
 use std::sync::Arc;
 
@@ -232,6 +234,7 @@ fn start(registry: Registry) -> Result<(), Box<dyn std::error::Error>> {
     // Before anything uses rayon: the UI thread's parallel loops get workers.
     gw_threads::start();
     pointer_lock::install();
+    wheel_momentum::install();
 
     wasm_bindgen_futures::spawn_local(async {
         let canvas = web_sys::window()

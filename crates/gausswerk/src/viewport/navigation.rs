@@ -142,9 +142,14 @@ impl Navigation {
     /// Gestures are the camera's while the pointer is over the viewport.
     fn follow_trackpad(
         &self,
-        #[cfg_attr(not(windows), expect(unused_variables, reason = "for the trackpad"))]
+        #[cfg_attr(
+            not(any(windows, target_arch = "wasm32")),
+            expect(unused_variables, reason = "for the trackpad")
+        )]
         viewport: &egui::Response,
     ) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wheel_momentum::over_viewport(viewport.hovered());
         #[cfg(windows)]
         if let Some(trackpad) = &self.trackpad {
             trackpad.follow(&viewport.ctx, viewport.hovered());
@@ -160,6 +165,19 @@ impl Navigation {
     /// Whether scrolling is a trackpad's ([`Scroll::on_trackpad`]).
     pub(crate) fn on_trackpad(&self) -> bool {
         self.scroll.on_trackpad(self.settings.scroll_with)
+    }
+
+    /// The factor by which a pinch, or scrolling with Ctrl, zooms in. With
+    /// Shift two fingers pan, also where the platform takes their swipe for a
+    /// pinch.
+    fn pinched(&self, ui: &egui::Ui) -> f32 {
+        ui.input(|i| {
+            if self.on_trackpad() && i.modifiers.shift {
+                1.0
+            } else {
+                i.zoom_delta()
+            }
+        })
     }
 
     /// Locks the cursor in place and hides it while right-dragging, so mouse
@@ -388,7 +406,7 @@ pub(crate) fn navigate(
     }
     // The wheel's zoom eases in over some frames, past its event's.
     let wheel = if nav.on_trackpad() { 0.0 } else { scroll };
-    let factor = (-wheel * 0.002).exp() / ui.input(|i| i.zoom_delta());
+    let factor = (-wheel * 0.002).exp() / nav.pinched(ui);
     if factor != 1.0 {
         let cursor = response.hover_pos();
         zoom(
