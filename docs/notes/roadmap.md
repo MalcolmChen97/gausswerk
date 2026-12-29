@@ -262,9 +262,8 @@ the blending of the fragments in front, at low ones taking in the triangles.
 ## Editing tools
 
 - Gizmo snapping, and orientations beyond Global and Local (view, surface normal).
-- Trackpads: try one on Windows, macOS and Wayland (written from the platforms' and winit's
-  code, tested with simulated events only). A pinch on Wayland and X11, for which winit 0.30
-  has no event. Detecting one on Windows, which its Direct Manipulation API could.
+- Trackpads: try one on macOS and Wayland (written from the platforms' and winit's code, tested
+  with simulated events only). A pinch on Wayland and X11, for which winit 0.30 has no event.
 - A key-remapping UI: the default bindings in one table that the Controls window and the
   hints read from.
 - Lattice: view-aligned cages, soft falloff into unselected neighbours (soft selection's

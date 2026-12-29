@@ -23,8 +23,7 @@ do. New since 0.8.0:
   file, with `--recipe` or the app's File → Run Recipe…. `gwcli commands` lists them. They take the
   place of gwcli's `--decimate` and `--color-detail`.
 - **Trackpad gestures**: two fingers orbit, with Shift they pan and with Ctrl they zoom, and a pinch
-  zooms (not on Linux). On Windows, X11 and the web, choose Trackpad under Scroll with in
-  Preferences first.
+  zooms (not on Linux). On X11 and the web, choose Trackpad under Scroll with in Preferences first.
 - **Warnings**: opening a file says which textures, material libraries, glTF extensions, and depth
   and normal maps it goes without. Which files and why is under Details, and in Help → Messages.
 - **A capture whose folder moved** stays with its project: Find folder… in the layer's Capture

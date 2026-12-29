@@ -2015,6 +2015,7 @@ dependencies = [
  "kittest",
  "log",
  "pollster 0.4.0",
+ "raw-window-handle",
  "rayon",
  "rfd",
  "ron",
@@ -2023,7 +2024,8 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
- "windows-sys 0.61.2",
+ "windows",
+ "windows-core",
  "winit",
  "winresource",
 ]

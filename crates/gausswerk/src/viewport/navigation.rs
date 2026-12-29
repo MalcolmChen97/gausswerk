@@ -109,6 +109,9 @@ pub(super) const GRID_REACH: f32 = 6.0;
 pub(crate) struct Navigation {
     pub settings: NavigationSettings,
     pub scroll: Scroll,
+    /// `None` without a window (in tests), and where Windows doesn't let it.
+    #[cfg(windows)]
+    pub trackpad: Option<crate::trackpad::Trackpad>,
     /// Mouse look still to turn by (yaw, pitch in radians), eased in over
     /// [`NavigationSettings::look_smoothing`].
     pending_look: egui::Vec2,
@@ -125,6 +128,29 @@ pub(crate) struct Navigation {
 }
 
 impl Navigation {
+    pub(crate) fn new(
+        #[cfg_attr(not(windows), expect(unused_variables, reason = "for the trackpad"))]
+        cc: &eframe::CreationContext<'_>,
+    ) -> Self {
+        Self {
+            #[cfg(windows)]
+            trackpad: crate::trackpad::Trackpad::new(cc),
+            ..Self::default()
+        }
+    }
+
+    /// Gestures are the camera's while the pointer is over the viewport.
+    fn follow_trackpad(
+        &self,
+        #[cfg_attr(not(windows), expect(unused_variables, reason = "for the trackpad"))]
+        viewport: &egui::Response,
+    ) {
+        #[cfg(windows)]
+        if let Some(trackpad) = &self.trackpad {
+            trackpad.follow(&viewport.ctx, viewport.hovered());
+        }
+    }
+
     /// Whether the last right-button press moved the camera (looked, flew
     /// or walked), so its release isn't a click to open the context menu.
     pub(crate) fn flew(&self) -> bool {
@@ -218,6 +244,7 @@ pub(crate) fn navigate(
     walk: &mut Walk,
     doc: Option<&gw_core::Document>,
 ) {
+    nav.follow_trackpad(response);
     let height = response.rect.height().max(1.0);
     let points_per_line = ui
         .ctx()

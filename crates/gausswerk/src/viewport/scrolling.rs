@@ -48,12 +48,13 @@ enum Tells {
     /// macOS: a trackpad's come between a start and an end. A wheel's don't,
     /// be they in lines or, from a finer wheel, in points.
     Phase,
-    /// Wayland: a wheel's are in lines, a trackpad's in points. (Phases don't
-    /// tell: winit starts none for the first swipe after a wheel's turn.)
+    /// Wayland, and Windows (`trackpad.rs`): a wheel's are in lines, a
+    /// trackpad's in points. (Phases don't tell: winit starts none for the
+    /// first swipe after a wheel's turn.)
     Unit,
-    /// Windows and X11 (all in lines), and browsers (most in pixels). How
-    /// large or how frequent they are doesn't tell either: fine wheels are
-    /// like trackpads in both.
+    /// X11 (all in lines), and browsers (most in pixels). How large or how
+    /// frequent they are doesn't tell either: fine wheels are like trackpads
+    /// in both.
     Nothing,
 }
 
@@ -66,11 +67,11 @@ impl Tells {
                 .any(|name| std::env::var(name).is_ok_and(|value| !value.is_empty()))
         };
         // Tests turn the wheel in points, on any platform.
-        if cfg!(any(test, windows, target_arch = "wasm32")) {
+        if cfg!(any(test, target_arch = "wasm32")) {
             Self::Nothing
         } else if cfg!(target_os = "macos") {
             Self::Phase
-        } else if wayland() {
+        } else if cfg!(windows) || wayland() {
             Self::Unit
         } else {
             Self::Nothing

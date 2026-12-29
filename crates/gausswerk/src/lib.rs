@@ -21,6 +21,8 @@ mod loader;
 mod pointer_lock;
 mod theme;
 mod threads;
+#[cfg(windows)]
+mod trackpad;
 mod viewport;
 mod walk;
 #[cfg(target_arch = "wasm32")]

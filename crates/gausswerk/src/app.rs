@@ -269,7 +269,7 @@ impl GausswerkApp {
             session: Session::default(),
             camera: OrbitCamera::default(),
             walk: Walk::default(),
-            navigation: Navigation::default(),
+            navigation: Navigation::new(cc),
             environment: environment::EnvironmentState::default(),
             new_scene: environment::NewScene::default(),
             appearance: Appearance::default(),
@@ -637,12 +637,22 @@ impl eframe::App for GausswerkApp {
         self.finish_frame(&ctx);
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+    fn raw_input_hook(
+        &mut self,
+        #[cfg_attr(not(windows), expect(unused_variables, reason = "for the trackpad"))]
+        ctx: &egui::Context,
+        raw_input: &mut egui::RawInput,
+    ) {
         crate::walk::intercept_tab(&mut self.walk, raw_input);
         #[cfg(target_arch = "wasm32")]
         crate::pointer_lock::push_motion(raw_input);
         #[cfg(windows)]
-        crate::wheel_ctrl::restore(raw_input);
+        {
+            crate::wheel_ctrl::restore(raw_input);
+            if let Some(trackpad) = &self.navigation.trackpad {
+                trackpad.push_events(ctx, raw_input);
+            }
+        }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
