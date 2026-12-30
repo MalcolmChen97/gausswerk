@@ -11,7 +11,11 @@ codebase to add one.
 
 [docs/architecture.md](docs/architecture.md) shows how the parts fit together, on one page. The
 rules in full are in [AGENTS.md](AGENTS.md), written for coding agents and as binding for
-people. For something to work on, see the [roadmap](docs/notes/roadmap.md).
+people.
+
+For something to work on, start with the
+[good first issues](https://github.com/Mistale/gausswerk/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+The [roadmap](docs/notes/roadmap.md) has the rest of the open work, as notes.
 
 ## Setting up
 

@@ -15,7 +15,7 @@ This file holds what every task needs. For the rest, read what the task calls fo
 | Any change to the interface | `docs/ux-grammar.md` |
 | Plugins of both kinds | `docs/plugins.md`, and its pages in `docs/plugins/` |
 | Tests, real scenes, driving the web app | `docs/notes/testing.md` |
-| Open work | `docs/notes/roadmap.md`, `docs/design/` |
+| Open work | `docs/notes/roadmap.md`, `docs/design/`; what others can act on is an issue on GitHub |
 | Releasing | the top of `.github/workflows/release.yml` |
 
 ## Commands

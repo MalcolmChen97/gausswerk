@@ -2,6 +2,9 @@
 
 Open work, roughly by area. Move items out as they land.
 
+What others can act on is an [issue](https://github.com/Mistale/gausswerk/issues) instead, and not here:
+what's ready for a contributor, needs a device to try it on, or was asked for by a user.
+
 ## Lighting
 
 ### Environment capture
@@ -37,7 +40,6 @@ Open work, roughly by area. Move items out as they land.
 
 - Align: refine with ICP after the point pairs, or isolate a selection subject.
 - Draw the cut part ghosted while cropping.
-- Snap Measure to mesh vertices.
 - Kept measurements: Set length from one (its section), fitting a kept plane again where its
   point is dragged (it keeps its normal), and adding and removing a chain's points.
 - Crops on mesh layers.
@@ -72,10 +74,8 @@ Docs: `docs/plugins/`.
     others users add). Ids are global (`author.plugin`), whatever the repository. Open: who
     keeps the default repository. Installing from a file works everywhere.
   - Web: a plugin is compiled once for each of its workers.
-  - Web plugins are checked in Chromium and Firefox, not yet Safari, nor is ending the worker
-    of a call that hangs (`guard.rs`) there. The dialogs for files and folders
-    (`app/pickers.rs`) are to be checked in Safari too: whether `webkitdirectory` picks
-    folders at all, and whether a click still counts once the plugin's answer has come.
+  - Not checked in Safari: ending the worker of a call that hangs (`guard.rs`), and whether a
+    click still counts for a plugin's file dialog (`app/pickers.rs`) once its answer has come.
   - Web: a worker ended in a call that hangs leaves its stack and the engine's data in the app's
     memory. wasm-bindgen's `__wbindgen_thread_destroy` takes a stack to free, so another thread
     could perhaps do it (not tried).
@@ -119,7 +119,6 @@ Docs: `docs/plugins/`.
 
 - An isolation / local density attribute for floaters (CPU job, grid neighbour counts).
 - "Edit in panel": hand the Similar tool's filter to the panel.
-- Saved user presets.
 - Rules combined with Any as well as All.
 
 ### Linked selection
@@ -187,8 +186,6 @@ Camera Path) fly through the scene, and Render Video saves a path's flight; what
   bake it into the scales and opacities (`SplatCloud::gaussian`), as compressed PLY and glTF do.
 - glTF splats: the SPZ compression (`KHR_gaussian_splatting_compression_spz_2`), once
   it's ratified: files that require it are refused.
-- SOG unzipped (`meta.json` and its pictures in a folder): a splat format's `read` has a
-  `resolve` for it, but `gw_io::sog` reads the zip only.
 - SOG: smaller files. Needs a better lossless WebP encoder: ours come out bigger than
   splat-transform's, by far on near-constant images.
 - Projects: keep a texture's or HDRI's original bytes, so saving again doesn't re-encode it.
@@ -262,8 +259,7 @@ the blending of the fragments in front, at low ones taking in the triangles.
 ## Editing tools
 
 - Gizmo snapping, and orientations beyond Global and Local (view, surface normal).
-- Trackpads: try one on macOS and Wayland (written from the platforms' and winit's code, tested
-  with simulated events only). A pinch on Wayland and X11, for which winit 0.30 has no event.
+- Trackpads: a pinch on Wayland and X11, for which winit 0.30 has no event.
 - A key-remapping UI: the default bindings in one table that the Controls window and the
   hints read from.
 - Lattice: view-aligned cages, soft falloff into unselected neighbours (soft selection's
@@ -370,6 +366,5 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
   functions over it are split (clippy with `CLIPPY_CONF_DIR` set to a folder holding a
   copy of it, lowered, lists them).
 
-- `docs/plugins/` names many of `plugins/wasm-example`'s files, which nothing checks.
 - Kept by hand still, against AGENTS.md's rule: the shaders `fxc_tests` lists (a glob over
   `gw-render`'s `.wgsl` files could find them).
