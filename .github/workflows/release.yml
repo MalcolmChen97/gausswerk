@@ -4,7 +4,6 @@
 # `git push origin main`. Once CI has passed on that commit, which this workflow doesn't wait for,
 # `git tag v0.3.0 && git push origin v0.3.0`. pages.yml then puts the web package on GitHub Pages.
 # If the sandboxed plugins' contract changed, crates/gw-plugin-wasm/tests/compat.rs has its steps.
-# A macOS runner's minutes cost ten times a Linux one's in a private repository.
 name: Release
 on:
   push:

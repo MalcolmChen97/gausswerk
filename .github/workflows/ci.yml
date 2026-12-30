@@ -1,17 +1,14 @@
 # The checks CONTRIBUTING.md lists under "Before you commit", on pushes to main and on pull
-# requests. Kept cheap, since a private repo pays for its minutes:
-# - Linux only (a Windows runner counts twice); Windows is where the author builds, and
-#   release.yml builds both.
-# - One job, so the steps share one build cache and one setup.
-# - Not run for changes to docs alone; a newer push cancels a run still going.
+# requests, for changes to docs alone too: tests and `cargo xtask sync --check` cover the docs.
+# - `check` runs them all on Linux, in one job, so the steps share one build cache and one setup.
+# - `windows` runs what can differ there: clippy and the tests.
+# - A newer push cancels a run still going.
 # - No GPU: the GPU tests skip themselves (WGPU_BACKEND below). They run locally.
 name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
-    paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
 
 concurrency:
@@ -25,7 +22,7 @@ env:
   CARGO_TERM_COLOR: always
   # No debug info: a smaller target/ (and cache), and faster links.
   CARGO_PROFILE_DEV_DEBUG: "0"
-  # A backend Linux doesn't have, so no test finds an adapter and the GPU tests skip,
+  # A backend neither Linux nor Windows has, so no test finds an adapter and the GPU tests skip,
   # rather than run on whatever software rasterizer the runner image happens to have.
   WGPU_BACKEND: metal
 
@@ -42,20 +39,10 @@ jobs:
         with:
           # The history and tags, for the plugin API's check against the last release.
           fetch-depth: 0
-      # Only the pinned stable, until the cache is restored: rust-cache's key has the version of
-      # every toolchain that's installed, and it restores nothing of a run with others. So the
-      # runner image's own Rust goes, whose version changes with the image, and the pinned
-      # nightly is installed after (by Formatting, the first command that needs it): a new one
-      # keeps what stable built.
-      - name: The pinned Rust alone
-        run: |
-          rustup toolchain install --no-self-update
-          pinned=$(rustup show active-toolchain | cut -d ' ' -f 1)
-          rustup default "$pinned"
-          rustup toolchain list --quiet | awk -v pinned="$pinned" '$0 != pinned' | xargs -r rustup toolchain uninstall
-          # For the sandboxed-plugin tests, which build the example guest (they skip without
-          # it), and the guests' clippy.
-          rustup target add wasm32-wasip2
+      # Before the cache is restored, whose key has the installed toolchains. The pinned nightly
+      # comes after (installed by Formatting, the first command that needs it): a new one keeps
+      # what stable built.
+      - uses: ./.github/actions/pinned-rust
       - uses: Swatinem/rust-cache@v2
         with:
           # Pull requests read main's cache but don't write their own over it.
@@ -148,3 +135,27 @@ jobs:
       - name: Tests, sandboxed plugins on the web's engine (wcmp, natively)
         timeout-minutes: 15
         run: cargo test -p gw-plugin-wasm --features wcmp
+
+  # The Windows-only code and tests, such as the shaders' on DX12's compiler, which needs no GPU.
+  windows:
+    runs-on: windows-latest
+    # Room for a run without a cache, as above.
+    timeout-minutes: 150
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/pinned-rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy, with the app's optional features
+        run: cargo clippy --workspace --all-targets --features gausswerk/wasm-plugins,gausswerk/automation -- -D warnings
+      # Before the tests run, so that one that fails or hangs doesn't lose the build (see above).
+      - name: Build the tests
+        run: |
+          cargo test --no-run --workspace --features gausswerk/wasm-plugins
+          echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+      - name: Tests
+        timeout-minutes: 45
+        run: cargo test --workspace --features gausswerk/wasm-plugins

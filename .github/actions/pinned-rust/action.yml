@@ -1,0 +1,17 @@
+# The Rust that rust-toolchain.toml pins, and no other: rust-cache's key has the version of every
+# toolchain that's installed, and it restores nothing of a run with others. So the runner image's
+# own Rust goes, whose version changes with the image. Goes before rust-cache.
+name: The pinned Rust alone
+description: Installs the pinned Rust, with the target of sandboxed plugins, and removes the others
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        rustup toolchain install --no-self-update
+        pinned=$(rustup show active-toolchain | cut -d ' ' -f 1)
+        rustup default "$pinned"
+        rustup toolchain list --quiet | awk -v pinned="$pinned" '$0 != pinned' | xargs -r rustup toolchain uninstall
+        # For the sandboxed-plugin tests, which build the example guest (they skip without
+        # it), and the guests' clippy.
+        rustup target add wasm32-wasip2

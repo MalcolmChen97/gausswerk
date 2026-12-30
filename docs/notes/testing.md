@@ -35,7 +35,7 @@ sometimes deadlocks on NVIDIA, even with creation behind a mutex.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pull requests, and on pushes to main that change more than docs:
+`.github/workflows/ci.yml` runs on pull requests and on pushes to main. On Linux:
 
 1. formatting, and `cargo deny` (advisories only warn);
 2. clippy with `-D warnings`: the workspace, the app with its optional features, the web build;
@@ -43,8 +43,10 @@ sometimes deadlocks on NVIDIA, even with creation behind a mutex.
 4. the app without its default features;
 5. the workspace's tests, with `gausswerk/wasm-plugins`.
 
-**It runs on Linux without a GPU**, so run the GPU tests and the Windows-only ones yourself.
-`WGPU_BACKEND=metal` makes sure no software renderer is found there either.
+On Windows, clippy and the workspace's tests, with the Windows-only ones.
+
+**It has no GPU**, so run the GPU tests yourself. `WGPU_BACKEND=metal` makes sure no software renderer is
+found there either.
 
 Most of a run is the cold build. Later ones reuse main's cache (`Swatinem/rust-cache`).
 
