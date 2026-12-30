@@ -118,7 +118,8 @@ completely and open it again.
    (17 MB, free to use under CC0), the one in the video.
 2. Look around: middle drag orbits (or Alt + left drag), the wheel zooms, and right drag flies,
    with WASD to move.
-3. Press **Ctrl+K** to find any tool or command by name, or **F1** for every control.
+3. Press **Ctrl+K** to find any tool or command by name (**Ctrl+Shift+P** in the browser), or **F1**
+   for every control.
 
 ## Command line
 
