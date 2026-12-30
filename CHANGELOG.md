@@ -8,7 +8,7 @@ only.
 
 ## Unreleased
 
-## 0.9.0 (2026-12-29)
+## 0.9.0 (2026-12-30)
 
 The first public release. [Try it in the browser](https://mistale.github.io/gausswerk/), or download it
 below: [the README](https://github.com/Mistale/gausswerk#readme) says how to open it the first time on
