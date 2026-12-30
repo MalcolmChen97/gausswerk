@@ -392,7 +392,7 @@ impl SplatRenderer {
                 selection_color: [0.0; 4],
                 sky: [0.0, 1.0 / view.far, group, view.seed as f32],
                 prepass: [0; 4],
-                split: [0.0; 4],
+                grid_plane: [0.0; 4],
                 relight: RelightGpu::new(None, None, None),
                 place,
                 lattice,

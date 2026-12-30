@@ -133,7 +133,7 @@ pub fn splat_frame(
         mesh_occlusion,
         exposure: layers.splat_exposure.unwrap_or(1.0),
         relight: layers.relight,
-        split_plane: None,
+        grid_plane: None,
         colors: None,
     }
 }

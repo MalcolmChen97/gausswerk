@@ -322,7 +322,7 @@ pub(crate) fn viewport_shape(
         mesh_occlusion: scene.is_active(),
         exposure: extras.splat_exposure,
         relight: extras.relight,
-        split_plane: grid.as_ref().map(GridFrame::plane),
+        grid_plane: grid.as_ref().map(GridFrame::plane),
         colors: extras.splat_colors,
     };
     egui_wgpu::Callback::new_paint_callback(

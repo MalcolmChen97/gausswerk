@@ -1,5 +1,5 @@
-// The ground grid, drawn into the viewport between the splats beyond the
-// ground and those in front of it. Each pixel's view ray meets the ground
+// The ground grid, drawn into a layer of its own (`ViewportTarget::paint_layer`)
+// that the splats in front of the ground then cover. Each pixel's view ray meets the ground
 // plane (through the origin, across the up axis); lines are anti-aliased by
 // their size on screen, and the spacing steps by
 // powers of ten with the pixel's footprint, so the grid stays evenly dense
@@ -45,7 +45,8 @@ struct Fullscreen {
 fn vs_main(@builtin(vertex_index) vi: u32) -> Fullscreen {
     let uv = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));
     var out: Fullscreen;
-    out.position = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    // At depth 1: what the grid draws over opens the layer's depth there.
+    out.position = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 1.0, 1.0);
     out.uv = uv;
     return out;
 }
@@ -131,6 +132,9 @@ fn fs_main(in: Fullscreen) -> @location(0) vec4<f32> {
             || depth <= textureLoad(near_depth, near_texel, 0).r {
             alpha = 0.0;
         }
+    }
+    if alpha <= 0.0 {
+        discard;
     }
     if grid.flags.y != 0.0 {
         color = srgb_to_linear(color);

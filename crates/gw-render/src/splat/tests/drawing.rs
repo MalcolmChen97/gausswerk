@@ -171,7 +171,7 @@ pub(super) fn render_image(
         mesh_occlusion: false,
         exposure: 1.0,
         relight,
-        split_plane: None,
+        grid_plane: None,
         colors,
     };
     let mut encoder = device.create_command_encoder(&Default::default());

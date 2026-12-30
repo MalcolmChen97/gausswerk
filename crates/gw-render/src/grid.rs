@@ -1,13 +1,17 @@
 //! The ground grid: lines on the plane through the origin across the up axis,
-//! with the two horizontal world axes in color. It's drawn straight into the
-//! viewport between the splats in front of the ground and those beyond it
-//! (`SplitPart`, splitting by each splat's center), blended under the first
-//! (`UNDER`), and meshes hide it where they're in front. It fades out around
-//! the point looked at ([`GridFrame::focus`]).
+//! with the two horizontal world axes in color. It fades out around the point
+//! looked at ([`GridFrame::focus`]), and meshes hide it where they're in front.
+//!
+//! The splats in front of the ground cover it, those beyond don't, by the side
+//! their centers are on. It's drawn into a layer of its own, dimmed there by what
+//! covers it ([`crate::SplatRenderer::paint_cover`]), and the splats go under that.
+//! Drawing the splats on each side apart, with the grid between, would spare the
+//! layer, but blend splats out of depth order where they meet the ground: what
+//! stands on a floor would show the floor through its foot.
 
 use glam::{Mat4, Vec3, Vec4};
 
-use crate::UpAxis;
+use crate::{UpAxis, ViewportTarget};
 
 /// sRGB colors of the world X, Y and Z axes (as in Blender).
 pub const AXIS_COLORS: [[f32; 3]; 3] = [[0.93, 0.27, 0.33], [0.53, 0.82, 0.18], [0.24, 0.52, 0.96]];
@@ -31,8 +35,8 @@ pub struct GridFrame {
 }
 
 impl GridFrame {
-    /// The ground plane (normal xyz, offset w), to split the splats at
-    /// ([`crate::FrameParams::split_plane`]).
+    /// The ground plane (normal xyz, offset w), which the splats covering the
+    /// grid are in front of ([`crate::FrameParams::grid_plane`]).
     pub fn plane(&self) -> Vec4 {
         let [(_, u), (_, v)] = ground_axes(self.up);
         u.cross(v).extend(0.0)
@@ -111,7 +115,7 @@ impl GridRenderer {
                 buffers: &[],
             },
             primitive: Default::default(),
-            depth_stencil: None,
+            depth_stencil: Some(ViewportTarget::layer_opening()),
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
                 module: &module,
@@ -119,7 +123,8 @@ impl GridRenderer {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: target_format,
-                    blend: Some(crate::target::UNDER),
+                    // Onto the empty layer.
+                    blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -176,8 +181,8 @@ impl GridRenderer {
         queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&uniform));
     }
 
-    /// Draws the grid prepared last into `pass`, whose viewport must cover
-    /// the view. `occluder` is the meshes' depth
+    /// Draws the grid prepared last into `pass`, one of
+    /// [`ViewportTarget::paint_layer`]. `occluder` is the meshes' depth
     /// ([`crate::SceneRenderer::occluder`]), or any bind group of that layout
     /// without [`GridFrame::mesh_occlusion`].
     pub fn paint(&self, pass: &mut wgpu::RenderPass<'_>, occluder: &wgpu::BindGroup) {

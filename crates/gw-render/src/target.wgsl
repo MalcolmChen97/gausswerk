@@ -41,6 +41,12 @@ fn fs_mark(in: Fullscreen) {
     }
 }
 
+// `ViewportTarget::paint_layer`: the layer as it is.
+@fragment
+fn fs_layer(in: Fullscreen) -> @location(0) vec4<f32> {
+    return textureLoad(color, vec2<u32>(in.position.xy), 0);
+}
+
 @fragment
 fn fs_main(in: Fullscreen) -> @location(0) vec4<f32> {
     let size = textureDimensions(color);

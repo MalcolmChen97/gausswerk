@@ -1,8 +1,8 @@
 //! Listing and sorting the drawn splats: back to front, close depths kept
-//! apart, the split plane's sides, and equal depths in index order.
+//! apart, whatever the grid's plane, and equal depths in index order.
 
 use super::*;
-use crate::splat::draw::{DRAW_CHUNKS, draw_offset};
+use crate::splat::draw::{DRAW_CHUNKS, chunk_offset};
 
 /// Uploads splats along a line and checks the GPU order is back to front.
 #[test]
@@ -49,7 +49,7 @@ fn gpu_sort_orders_back_to_front() {
         mesh_occlusion: false,
         exposure: 1.0,
         relight: None,
-        split_plane: None,
+        grid_plane: None,
         colors: None,
         mip_filter: false,
     };
@@ -117,7 +117,7 @@ fn perspective_keys_keep_close_depths_apart() {
         mesh_occlusion: false,
         exposure: 1.0,
         relight: None,
-        split_plane: None,
+        grid_plane: None,
         colors: None,
         mip_filter: false,
     };
@@ -135,11 +135,10 @@ fn perspective_keys_keep_close_depths_apart() {
     assert!(depths.windows(2).all(|w| w[0] > w[1]), "not back to front");
 }
 
-/// With a split plane, the splats beyond it are listed first and those on
-/// the camera's side after, each back to front, and the draw arguments
-/// cover the two runs, drawn from the list's end, whole and in chunks.
+/// The grid's plane leaves the splats in one run back to front, whichever side
+/// of it they're on, and the draw arguments cover it, whole and in chunks.
 #[test]
-fn split_plane_lists_far_side_first() {
+fn a_grid_plane_keeps_the_depth_order() {
     let Some((device, queue)) = device() else {
         eprintln!("no GPU adapter; skipping");
         return;
@@ -184,7 +183,7 @@ fn split_plane_lists_far_side_first() {
         mesh_occlusion: false,
         exposure: 1.0,
         relight: None,
-        split_plane: Some(Vec4::new(0.0, 0.0, 1.0, -plane)),
+        grid_plane: Some(Vec4::new(0.0, 0.0, 1.0, -plane)),
         colors: None,
         mip_filter: false,
     };
@@ -197,43 +196,26 @@ fn split_plane_lists_far_side_first() {
         .iter()
         .map(|&i| cloud.positions[i as usize][2])
         .collect();
-    let beyond = depths.iter().filter(|&&z| z > plane).count();
-    let (far, near) = depths.split_at(beyond);
-    assert!(far.iter().all(|&z| z > plane), "near splats among the far");
-    assert!(near.iter().all(|&z| z < plane), "far splats among the near");
-    for run in [far, near] {
-        assert!(run.windows(2).all(|w| w[0] >= w[1]), "not back to front");
-    }
+    assert!(depths.windows(2).all(|w| w[0] >= w[1]), "not back to front");
 
-    let words = (draw_offset(Some(SplitPart::Front), Some(DRAW_CHUNKS)) / 4) as usize;
+    let words = (chunk_offset(DRAW_CHUNKS) / 4) as usize;
     let args = read_u32s(&device, &queue, &splats.draw_args, words);
-    let (n, beyond) = (n as u32, beyond as u32);
-    let front = n - beyond;
-    let draw = |part, chunk| {
-        let at = (draw_offset(part, chunk) / 4) as usize;
-        <[u32; 4]>::try_from(&args[at..at + 4]).unwrap()
-    };
-    let parts = [
-        (None, 0, n),
-        (Some(SplitPart::Beyond), front, beyond),
-        (Some(SplitPart::Front), 0, front),
-    ];
-    for (part, first, count) in parts {
-        assert_eq!(draw(part, None), [3 * count, 1, 3 * first, 0], "{part:?}");
-        // The chunks follow each other, as near equal as can be.
-        let mut next = 3 * first;
-        for k in 0..DRAW_CHUNKS {
-            let [vertices, instances, start, _] = draw(part, Some(k));
-            assert_eq!((instances, start), (1, next), "{part:?} chunk {k}");
-            assert!(
-                vertices / 3 >= count / DRAW_CHUNKS as u32
-                    && vertices / 3 <= count.div_ceil(DRAW_CHUNKS as u32),
-                "{part:?} chunk {k}: {vertices} vertices of {count} splats"
-            );
-            next += vertices;
-        }
-        assert_eq!(next, 3 * (first + count), "{part:?}");
+    let count = n as u32;
+    assert_eq!(args[..4], [3 * count, 1, 0, 0]);
+    // The chunks follow each other, as near equal as can be.
+    let mut next = 0;
+    for k in 0..DRAW_CHUNKS {
+        let at = (chunk_offset(k) / 4) as usize;
+        let [vertices, instances, start, _] = <[u32; 4]>::try_from(&args[at..at + 4]).unwrap();
+        assert_eq!((instances, start), (1, next), "chunk {k}");
+        assert!(
+            vertices / 3 >= count / DRAW_CHUNKS as u32
+                && vertices / 3 <= count.div_ceil(DRAW_CHUNKS as u32),
+            "chunk {k}: {vertices} vertices of {count} splats"
+        );
+        next += vertices;
     }
+    assert_eq!(next, 3 * count);
 }
 
 /// Splats at the same depth are drawn in index order, whatever order the
@@ -285,7 +267,7 @@ fn equal_depths_keep_index_order() {
         mesh_occlusion: false,
         exposure: 1.0,
         relight: None,
-        split_plane: None,
+        grid_plane: None,
         colors: None,
         mip_filter: false,
     };

@@ -23,9 +23,13 @@
 //! fragments there before shading or blending them. Back to front, every
 //! fragment would change the pixel, with nothing to drop.
 //!
+//! What some of the splats cover and others don't, as the ground grid, can't
+//! be drawn at one point of that order. It gets a layer of its own
+//! ([`ViewportTarget::paint_layer`]), dimmed by what covers it.
+//!
 //! [`ViewportDraw`] draws what the viewport shows into it, front to back.
 
-use crate::{GpuSplats, GridRenderer, SceneRenderer, SplatRenderer, SplitPart};
+use crate::{GpuSplats, GridRenderer, SceneRenderer, SplatRenderer};
 
 /// Blends what's drawn under what the target holds, colors premultiplied by
 /// alpha: drawing in the opposite order, it gives what
@@ -41,10 +45,26 @@ const UNDER_COMPONENT: wgpu::BlendComponent = wgpu::BlendComponent {
     operation: wgpu::BlendOperation::Add,
 };
 
+/// Dims what's there by the alpha of what's drawn, whose color isn't used.
+pub(crate) const COVER: wgpu::BlendState = wgpu::BlendState {
+    color: COVER_COMPONENT,
+    alpha: COVER_COMPONENT,
+};
+
+const COVER_COMPONENT: wgpu::BlendComponent = wgpu::BlendComponent {
+    src_factor: wgpu::BlendFactor::Zero,
+    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+    operation: wgpu::BlendOperation::Add,
+};
+
 /// The viewport's offscreen color target, made at the viewport's size.
 pub struct ViewportTarget {
+    /// For the layer, made once something is drawn into it.
+    device: wgpu::Device,
     pipeline: wgpu::RenderPipeline,
     mark_pipeline: wgpu::RenderPipeline,
+    /// Draws the layer into the target.
+    layer_pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     target: Option<Target>,
     /// Whether this frame's passes have cleared the color, and the marks.
@@ -74,6 +94,16 @@ struct Target {
     /// else 1.
     marks: wgpu::TextureView,
     /// The color, for [`ViewportTarget::paint`] and the marks.
+    bind_group: wgpu::BindGroup,
+    layer: Option<Layer>,
+}
+
+/// What [`ViewportTarget::paint_layer`] draws into, at the target's size.
+struct Layer {
+    view: wgpu::TextureView,
+    /// Depth 1 where the layer holds something, else 0: what covers it is
+    /// drawn there alone, which is little of the view for a grid's lines.
+    open: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
 }
 
@@ -144,7 +174,7 @@ impl ViewportTarget {
         let mark_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("viewport target marks"),
             layout: Some(&pipeline_layout),
-            vertex,
+            vertex: vertex.clone(),
             primitive: Default::default(),
             // At depth 0 (`vs_main`), where the marked draws are at 0.5.
             depth_stencil: Some(Self::marks_test(true)),
@@ -158,9 +188,31 @@ impl ViewportTarget {
             multiview_mask: None,
             cache: None,
         });
+        let layer_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("viewport target layer"),
+            layout: Some(&pipeline_layout),
+            vertex,
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_layer"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: Self::FORMAT,
+                    blend: Some(UNDER),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
         Self {
+            device: device.clone(),
             pipeline,
             mark_pipeline,
+            layer_pipeline,
             layout,
             target: None,
             cleared: false,
@@ -181,6 +233,15 @@ impl ViewportTarget {
         }
     }
 
+    /// The depth state of the pipelines whose drawing opens a layer
+    /// ([`ViewportTarget::paint_layer`]) to what covers it, at depth 1.
+    pub(crate) fn layer_opening() -> wgpu::DepthStencilState {
+        wgpu::DepthStencilState {
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            ..Self::marks_test(true)
+        }
+    }
+
     /// Starts a frame `size` pixels big (the target is made anew when that
     /// changes): its first pass clears the target to transparent.
     pub fn start(&mut self, device: &wgpu::Device, size: [u32; 2]) {
@@ -188,6 +249,9 @@ impl ViewportTarget {
         if self.target.as_ref().is_none_or(|t| t.size != size) {
             if let Some(old) = self.target.take() {
                 free_images([&old.view, &old.marks]);
+                if let Some(layer) = &old.layer {
+                    free_images([&layer.view, &layer.open]);
+                }
             }
             self.target = Some(self.create_target(device, size));
         }
@@ -288,6 +352,53 @@ impl ViewportTarget {
         pass.draw(0..3, 0..1);
     }
 
+    /// Draws what `draw` draws into an empty layer, then the layer under what
+    /// the target holds. The layer's pass has a depth buffer: pipelines made with
+    /// [`ViewportTarget::layer_opening`] draw what the layer shows, then those
+    /// blending with [`COVER`], made with [`ViewportTarget::marks_test`], dim it.
+    pub(crate) fn paint_layer(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
+    ) {
+        let target = self.target.as_mut().expect("ViewportTarget::start first");
+        let layer = target
+            .layer
+            .get_or_insert_with(|| Layer::new(&self.device, &self.layout, target.size));
+        // A handle to the same bind group: `pass` below borrows all of `self`.
+        let bind_group = layer.bind_group.clone();
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("viewport layer"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &layer.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &layer.open,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            draw(&mut pass);
+        }
+        let mut pass = self.pass(encoder);
+        pass.set_pipeline(&self.layer_pipeline);
+        pass.set_bind_group(0, &bind_group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
     /// What the last frame's passes drew into: [`ViewportTarget::FORMAT`],
     /// colors premultiplied by coverage, as the surface gets them before
     /// [`ViewportTarget::paint`] clamps them. `None` before the first
@@ -308,51 +419,98 @@ impl ViewportTarget {
     }
 
     fn create_target(&self, device: &wgpu::Device, size: [u32; 2]) -> Target {
-        let texture = |label, format, usage| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: size[0],
-                    height: size[1],
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-            })
-        };
         let color = texture(
+            device,
             "viewport target",
+            size,
             Self::FORMAT,
             wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
         );
         let marks = texture(
+            device,
             "viewport target marks",
+            size,
             Self::MARKS_FORMAT,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
         );
         let view = color.create_view(&Default::default());
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("viewport target"),
-            layout: &self.layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&view),
-            }],
-        });
+        let bind_group = color_group(device, &self.layout, &view);
         Target {
             size,
             texture: color,
             view,
             marks: marks.create_view(&Default::default()),
             bind_group,
+            layer: None,
         }
     }
+}
+
+impl Layer {
+    fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, size: [u32; 2]) -> Self {
+        let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let color = texture(
+            device,
+            "viewport layer",
+            size,
+            ViewportTarget::FORMAT,
+            attachment | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let open = texture(
+            device,
+            "viewport layer opening",
+            size,
+            ViewportTarget::MARKS_FORMAT,
+            attachment,
+        );
+        let view = color.create_view(&Default::default());
+        Self {
+            bind_group: color_group(device, layout, &view),
+            view,
+            open: open.create_view(&Default::default()),
+        }
+    }
+}
+
+fn texture(
+    device: &wgpu::Device,
+    label: &str,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
+}
+
+/// The bind group of `target.wgsl` to draw `color` with.
+fn color_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    color: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("viewport target"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(color),
+        }],
+    })
 }
 
 /// What the viewport shows, drawn into a [`ViewportTarget`] by
@@ -385,34 +543,27 @@ impl ViewportDraw<'_> {
         scene.paint_over(&mut pass);
     }
 
-    /// Paints the splats, and the grid between those in front of the ground
-    /// and those beyond it ([`crate::FrameParams::split_plane`]), hidden by
-    /// `occluder` as the splat shader does.
+    /// Paints the grid, but for what the splats in front of the ground cover of
+    /// it ([`crate::FrameParams::grid_plane`]), and the splats under it, both hidden
+    /// by `occluder` as the splat shader does.
     fn paint_splats(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target: &mut ViewportTarget,
         occluder: Option<&wgpu::BindGroup>,
     ) {
-        let grid_occluder = occluder.unwrap_or(self.renderer.no_occluder());
-        let Some(splats) = self.splats else {
-            if let Some(grid) = self.grid {
-                grid.paint(&mut target.pass(encoder), grid_occluder);
-            }
-            return;
-        };
-        let Some(grid) = self.grid else {
+        if let Some(grid) = self.grid {
+            target.paint_layer(encoder, |pass| {
+                grid.paint(pass, occluder.unwrap_or(self.renderer.no_occluder()));
+                if let Some(splats) = self.splats {
+                    self.renderer.paint_cover(pass, splats, occluder);
+                }
+            });
+        }
+        if let Some(splats) = self.splats {
             self.renderer
-                .paint_chunked(encoder, target, splats, occluder, None);
-            return;
-        };
-        let front = Some(SplitPart::Front);
-        self.renderer
-            .paint_chunked(encoder, target, splats, occluder, front);
-        grid.paint(&mut target.pass(encoder), grid_occluder);
-        let beyond = Some(SplitPart::Beyond);
-        self.renderer
-            .paint_chunked(encoder, target, splats, occluder, beyond);
+                .paint_chunked(encoder, target, splats, occluder);
+        }
     }
 }
 

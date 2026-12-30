@@ -77,7 +77,7 @@ fn select_request(
         mesh_occlusion: false,
         exposure: 1.0,
         relight: None,
-        split_plane: None,
+        grid_plane: None,
         colors: None,
     };
     // Frame 1 selects and copies; frame 2 starts the readback.
@@ -146,7 +146,7 @@ fn pick_finds_the_depth_of_what_is_seen() {
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,
-            split_plane: None,
+            grid_plane: None,
             colors: None,
         };
         // Frame 1 picks and copies; frame 2 starts the readback.
@@ -703,7 +703,7 @@ fn a_live_stroke_reads_its_hits_back_as_it_goes() {
         mesh_occlusion: false,
         exposure: 1.0,
         relight: None,
-        split_plane: None,
+        grid_plane: None,
         colors: None,
     };
     // Sends `request`, in the first of `frames` (two start the readbacks).
@@ -791,7 +791,7 @@ fn a_stroke_weighs_its_hits_by_the_falloff() {
         mesh_occlusion: false,
         exposure: 1.0,
         relight: None,
-        split_plane: None,
+        grid_plane: None,
         colors: None,
     };
     // The nearer step to (60, 54) first: the farther one mustn't lower

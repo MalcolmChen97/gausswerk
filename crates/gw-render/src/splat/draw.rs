@@ -2,7 +2,7 @@
 //! chunks, and as images of the nearest surface, with the pipelines and the
 //! indirect draws' arguments that takes.
 
-use super::{GpuSplats, OCCLUDER_FORMAT, SplatRenderer, SplitPart};
+use super::{GpuSplats, OCCLUDER_FORMAT, SplatRenderer};
 use crate::selection::{
     NO_SURFACE, SURFACE_DEPTH_FORMAT, SURFACE_FORMAT, SURFACE_IDS_FORMAT, SelectFrame, SurfaceKey,
 };
@@ -98,26 +98,18 @@ fn nearest_pipeline(
 /// more of each is drawn over pixels already opaque.
 pub(super) const DRAW_CHUNKS: u64 = 8;
 
-/// Byte offset in `draw_args` of the draw of `part` (`None`: all the
-/// splats), or with `chunk`, of that chunk of it.
-pub(super) fn draw_offset(part: Option<SplitPart>, chunk: Option<u64>) -> u64 {
-    let part = match part {
-        None => 0,
-        Some(SplitPart::Beyond) => 1,
-        Some(SplitPart::Front) => 2,
-    };
-    16 * match chunk {
-        None => part,
-        Some(k) => 3 + DRAW_CHUNKS * part + k,
-    }
+/// Byte offset in `draw_args` of the draw of a chunk of the splats (that of
+/// all of them is at 0).
+pub(super) fn chunk_offset(chunk: u64) -> u64 {
+    16 * (1 + chunk)
 }
 
 /// The arguments of the splats' indirect draws (`draw_args` in
-/// `splat.wgsl`): three, then each of them in chunks.
+/// `splat.wgsl`): of all of them, then of each chunk.
 pub(super) fn draw_args_buffer(device: &wgpu::Device) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("splat draw args"),
-        size: 16 * 3 * (1 + DRAW_CHUNKS),
+        size: 16 * (1 + DRAW_CHUNKS),
         // COPY_SRC: tests read it back.
         usage: wgpu::BufferUsages::INDIRECT
             | wgpu::BufferUsages::STORAGE
@@ -234,20 +226,35 @@ impl SplatRenderer {
         pass.draw_indirect(&splats.draw_args, 0);
     }
 
-    /// [`SplatRenderer::paint`] into `target`, of the splats on one side of
-    /// [`FrameParams::split_plane`](super::FrameParams::split_plane) (`None`:
-    /// all of them; they're all beyond it without one). Painting
-    /// [`SplitPart::Front`], then whatever lies on the plane, then
-    /// [`SplitPart::Beyond`] layers that between the splats. Drawn in chunks,
-    /// between which the pixels already opaque are marked
-    /// ([`ViewportTarget::mark`]) and left out of the chunks after them.
+    /// Dims what `pass` (one of [`ViewportTarget::paint_layer`]) holds by the
+    /// splats covering it: those in front of
+    /// [`FrameParams::grid_plane`](super::FrameParams::grid_plane). Each lets
+    /// through its share of what's there, so their order doesn't matter; drawn in
+    /// memory order rather than the sort's, they're no faster.
+    pub fn paint_cover(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        splats: &GpuSplats,
+        occluder: Option<&wgpu::BindGroup>,
+    ) {
+        if splats.count == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.cover_pipeline);
+        pass.set_bind_group(0, &splats.groups.draw, &[]);
+        pass.set_bind_group(1, occluder.unwrap_or(&self.no_occluder), &[]);
+        pass.draw_indirect(&splats.draw_args, 0);
+    }
+
+    /// [`SplatRenderer::paint`] into `target`, in chunks, between which the
+    /// pixels already opaque are marked ([`ViewportTarget::mark`]) and left out
+    /// of the chunks after them.
     pub fn paint_chunked(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target: &mut ViewportTarget,
         splats: &GpuSplats,
         occluder: Option<&wgpu::BindGroup>,
-        part: Option<SplitPart>,
     ) {
         if splats.count == 0 {
             return;
@@ -260,7 +267,7 @@ impl SplatRenderer {
             pass.set_pipeline(&self.marked_pipeline);
             pass.set_bind_group(0, &splats.groups.draw, &[]);
             pass.set_bind_group(1, occluder.unwrap_or(&self.no_occluder), &[]);
-            pass.draw_indirect(&splats.draw_args, draw_offset(part, Some(k)));
+            pass.draw_indirect(&splats.draw_args, chunk_offset(k));
         }
     }
 

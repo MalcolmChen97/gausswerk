@@ -118,7 +118,7 @@ fn main() {
                 mesh_occlusion: false,
                 exposure: 1.0,
                 relight,
-                split_plane: None,
+                grid_plane: None,
                 colors: None,
             };
             let mut cam = start.clone();
@@ -236,7 +236,7 @@ impl Target {
     ) {
         self.target.start(device, self.size);
         if self.chunked {
-            renderer.paint_chunked(encoder, &mut self.target, splats, None, None);
+            renderer.paint_chunked(encoder, &mut self.target, splats, None);
         } else {
             renderer.paint(&mut self.target.pass(encoder), splats, None);
         }
@@ -585,7 +585,7 @@ fn time_relight_maps(
         mesh_occlusion: false,
         exposure: 1.0,
         relight: Some(*relight),
-        split_plane: None,
+        grid_plane: None,
         colors: None,
     };
     let wait = || {

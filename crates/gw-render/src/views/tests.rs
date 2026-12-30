@@ -241,7 +241,7 @@ fn frame() -> FrameParams {
         mesh_occlusion: false,
         exposure: 1.0,
         relight: None,
-        split_plane: None,
+        grid_plane: None,
         colors: None,
     }
 }

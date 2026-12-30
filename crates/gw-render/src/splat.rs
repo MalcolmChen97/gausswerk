@@ -20,7 +20,7 @@ use crate::relight::{Relight, RelightGpu};
 use crate::selection::{
     SelectFrame, SelectPipeline, SelectionBuffers, SelectionRequest, SurfaceKey,
 };
-use crate::target::{UNDER, ViewportTarget};
+use crate::target::{COVER, UNDER, ViewportTarget};
 use crate::values::SplatValues;
 
 pub(crate) mod contact_shadows;
@@ -159,10 +159,10 @@ pub struct FrameParams {
     /// Relight the splats of relit layers with these lights (see
     /// [`crate::relight`]); `None` shows them as captured.
     pub relight: Option<Relight>,
-    /// A world plane (normal xyz, offset w: `dot(n, p) + w = 0`) to split
-    /// the draw at, for [`SplatRenderer::paint_chunked`]: the ground grid's, so
-    /// it can be drawn between the splats beyond it and those in front.
-    pub split_plane: Option<Vec4>,
+    /// The ground grid's plane (normal xyz, offset w: `dot(n, p) + w = 0`), if
+    /// it's shown: [`SplatRenderer::paint_cover`] draws the splats whose
+    /// centers are on the camera's side of it.
+    pub grid_plane: Option<Vec4>,
     /// A plugin's colors for the drawn splats, mixed into theirs after
     /// they're shaded.
     pub colors: Option<ShaderColors>,
@@ -201,18 +201,10 @@ impl FrameParams {
             mesh_occlusion: false,
             exposure: 1.0,
             relight: None,
-            split_plane: None,
+            grid_plane: None,
             colors: None,
         }
     }
-}
-
-/// Which splats [`SplatRenderer::paint_chunked`] draws: by which side of
-/// [`FrameParams::split_plane`] their centers are on, seen from the camera.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SplitPart {
-    Beyond,
-    Front,
 }
 
 /// Mirrors `Uniforms` in `splat.wgsl`. `#[repr(C)]` fixes the field layout and
@@ -240,8 +232,8 @@ struct Uniforms {
     // Splat count, workgroups per row of a dispatch over them, where the
     // projected records start, workgroups the splats take.
     prepass: [u32; 4],
-    // The plane to split the draw at, positive on the camera's side (or 0).
-    split: [f32; 4],
+    // The ground grid's plane, positive on the camera's side (or 0).
+    grid_plane: [f32; 4],
     relight: RelightGpu,
     place: Placement,
     lattice: LatticePoints,
@@ -252,6 +244,8 @@ pub struct SplatRenderer {
     pipeline: wgpu::RenderPipeline,
     /// `pipeline` depth-tested against a [`ViewportTarget`]'s marks.
     marked_pipeline: wgpu::RenderPipeline,
+    /// Dims a layer by the splats covering it ([`Self::paint_cover`]).
+    cover_pipeline: wgpu::RenderPipeline,
     /// Draws a surface image ([`Self::paint_surface`]).
     surface_pipeline: wgpu::RenderPipeline,
     /// Draws the selection's surface image and the splat each pixel shows.
@@ -445,14 +439,17 @@ impl SplatRenderer {
             bind_group_layouts: &[Some(&draw_layout), Some(&occluder_layout)],
             immediate_size: 0,
         });
-        let draw_pipeline = |label, depth_stencil| {
+        let draw_pipeline = |label, depth_stencil, constants: &[(&str, f64)], blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&draw_pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: Some("vs_projected"),
-                    compilation_options: Default::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants,
+                        ..Default::default()
+                    },
                     buffers: &[],
                 },
                 primitive: wgpu::PrimitiveState {
@@ -467,7 +464,7 @@ impl SplatRenderer {
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: target_format,
-                        blend: Some(UNDER),
+                        blend: Some(blend),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -475,10 +472,18 @@ impl SplatRenderer {
                 cache: None,
             })
         };
-        let pipeline = draw_pipeline("splat pipeline", None);
+        let pipeline = draw_pipeline("splat pipeline", None, &[], UNDER);
         let marked_pipeline = draw_pipeline(
             "splat pipeline (marked)",
             Some(ViewportTarget::marks_test(false)),
+            &[],
+            UNDER,
+        );
+        let cover_pipeline = draw_pipeline(
+            "splat pipeline (cover)",
+            Some(ViewportTarget::marks_test(false)),
+            &[("FRONT_ONLY", 1.0)],
+            COVER,
         );
 
         let [surface_pipeline, surface_ids_pipeline, occluder_pipeline] =
@@ -515,6 +520,7 @@ impl SplatRenderer {
         Self {
             pipeline,
             marked_pipeline,
+            cover_pipeline,
             surface_pipeline,
             surface_ids_pipeline,
             occluder_pipeline,
@@ -809,7 +815,7 @@ impl SplatRenderer {
                 splats.capacity,
                 splats.count.div_ceil(256),
             ],
-            split: frame.split_plane.map_or([0.0; 4], |plane| {
+            grid_plane: frame.grid_plane.map_or([0.0; 4], |plane| {
                 // Flipped to be positive on the camera's side.
                 let side = if plane.dot(eye) < 0.0 { -1.0 } else { 1.0 };
                 (plane * side).to_array()

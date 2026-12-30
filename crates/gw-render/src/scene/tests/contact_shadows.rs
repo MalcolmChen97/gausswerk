@@ -120,7 +120,7 @@ fn contact_shade(scenes: &[&MeshScene], cloud: &SplatCloud) -> Option<Vec<u8>> {
         mesh_occlusion: true,
         exposure: 1.0,
         relight: None,
-        split_plane: None,
+        grid_plane: None,
         colors: None,
     };
     loop {
@@ -403,7 +403,7 @@ fn contact_shadow_timing() {
         mesh_occlusion: true,
         exposure: 1.0,
         relight: None,
-        split_plane: None,
+        grid_plane: None,
         colors: None,
     };
     // Taking `scene` and `gpu` as arguments (not capturing them) leaves them

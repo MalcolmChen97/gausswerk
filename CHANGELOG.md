@@ -71,6 +71,8 @@ says what it can do. New since 0.8.0:
   sign in to that server with your account. For a capture at such a path, use Find folder….
 - A project save that ends after another scene was opened no longer makes the project's file the new
   scene's, which File → Save Project would then have written over it.
+- Showing the grid leaves the splats as they are: where something stood on a floor at the grid's
+  height, the floor showed through its foot in streaks.
 - The web app no longer goes blank when it's resized or goes fullscreen with a big scene open.
 - `gwcli` turns glTF splats as the app does, Y-up in the file: leave out a `--up` step that made up
   for it.

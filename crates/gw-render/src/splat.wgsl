@@ -56,10 +56,10 @@ struct Uniforms {
     // x: splat count; y: workgroups per row of a dispatch over them; z: where
     // `projected_out`'s records start; w: workgroups of 256 splats they take.
     prepass: vec4<u32>,
-    // The plane the main draw is split at (xyz normal, w offset; positive on
-    // the camera's side), or zero: `cs_compact` sorts the splats on the
-    // camera's side after the others, so the grid can be drawn between them.
-    split: vec4<f32>,
+    // The ground grid's plane (xyz normal, w offset; positive on the camera's
+    // side), or zero: the splats centered on the camera's side of it cover
+    // the grid (`FRONT`).
+    grid_plane: vec4<f32>,
     relight: Relight,
     place: Placement,
     // Control points of the lattice in `place`.
@@ -117,15 +117,14 @@ const MAX_LAYERS: u32 = 256u;
 
 // What `cs_project` writes per splat: words 0..capacity hold the view depth
 // (NOT_DRAWN for splats that aren't drawn), its lowest bit (`FRONT`) set for
-// splats on the camera's side of `u.split`, then from word `u.prepass.z`
+// splats on the camera's side of `u.grid_plane`, then from word `u.prepass.z`
 // seven words per splat: the center in NDC (2 × f32), the half axes in pixels
 // (`Shaded::major/minor`, f16 pairs), the color (rg, ba as f16 pairs) and the
 // depth again. Depths come first so that `cs_compact` reads only them; the
 // record repeats it so that `vs_projected`, which reads the records in draw
 // order, scattered over the buffer, reads one place per splat, not two.
 @group(0) @binding(9) var<storage, read_write> projected_out: array<u32>;
-// Per workgroup of `cs_project`: how many splats it draws, plus 65536 times
-// how many of those are on the camera's side of `u.split`; then
+// Per workgroup of `cs_project`: how many splats it draws, then
 // (`cs_offsets`) where its entries of the list start. After those, for
 // `u.prepass.w` workgroups, the least of the workgroup's `depth_order`s
 // (from word `u.prepass.w`) and the greatest (from `2 * u.prepass.w`), and
@@ -138,9 +137,8 @@ const MAX_LAYERS: u32 = 256u;
 @group(0) @binding(12) var<storage, read_write> keys_out: array<u32>;
 @group(0) @binding(13) var<storage, read_write> values_out: array<u32>;
 @group(0) @binding(14) var<storage, read_write> sort_len: array<u32>;
-// Indirect arguments of the main draw: all the splats, then those beyond
-// `u.split` and those on the camera's side (`SplitPart`); then the same
-// three each in DRAW_CHUNKS chunks (`SplatRenderer::paint_chunked`).
+// Indirect arguments of the main draw: all the splats, then the same in
+// DRAW_CHUNKS chunks (`SplatRenderer::paint_chunked`).
 @group(0) @binding(15) var<storage, read_write> draw_args: array<u32>;
 // `sort_len` again, for `vs_projected`: a vertex shader can't bind it
 // writable.
@@ -149,7 +147,7 @@ const MAX_LAYERS: u32 = 256u;
 @group(0) @binding(17) var<uniform> sh_part: vec4<u32>;
 
 const NOT_DRAWN: u32 = 0xffffffffu;
-// In `projected`'s depths: on the camera's side of `u.split`.
+// In `projected`'s depths: on the camera's side of `u.grid_plane`.
 const FRONT: u32 = 1u;
 // Padding records to 8 words, so none straddles a 32-byte sector, doesn't
 // speed up `vs_projected`: with the splats in Morton order, those drawn one
@@ -532,7 +530,7 @@ struct Shaded {
     minor: vec2<f32>,
     // View depth of the center.
     depth: f32,
-    // On the camera's side of `u.split`.
+    // On the camera's side of `u.grid_plane`.
     front: bool,
     // As output: rgb (linear for an sRGB target) and alpha.
     color: vec4<f32>,
@@ -584,7 +582,7 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
     s.minor = min(sqrt(2.0 * axes.lambda2), 1024.0) * vec2<f32>(axes.major_dir.y, -axes.major_dir.x);
     s.ndc = f.ndc;
     s.depth = -(u.view * vec4<f32>(placed.center, 1.0)).z;
-    s.front = dot(u.split.xyz, placed.center) + u.split.w > 0.0;
+    s.front = dot(u.grid_plane.xyz, placed.center) + u.grid_plane.w > 0.0;
     if !colored {
         s.color = vec4<f32>(vec3<f32>(0.0), recolored_alpha(f.alpha * layer.params.x, recolor_weight(idx, flags)));
         s.visible = true;
@@ -721,34 +719,30 @@ fn order_depth(order: u32) -> f32 {
 }
 
 // The sort key of a drawn splat's `projected` depth, 16 bits (SORT_KEY_BITS
-// in splat.rs): the side of `u.split` as the top bit, so the splats on the
-// camera's side sort after all the others, then the depth, fitted to
-// `lo..=hi`, the frame's range of `depth_order`s, so that two sort passes
-// do rather than four. In perspective views the key's 15 bits keep the
-// float's top bits over that range, so its steps are as fine relative to
-// the depth near as far (about 0.2 mm a metre over 1 to 100 m).
+// in upload.rs): the depth, fitted to `lo..=hi`, the frame's range of
+// `depth_order`s, so that two sort passes do rather than four. In
+// perspective views the key keeps the float's top bits over that range, so
+// its steps are as fine relative to the depth near as far (about 0.1 mm a
+// metre over 1 to 100 m).
 // Orthographic views draw what's behind the eye too, so depths straddle
 // zero, where the float's bits would spend most steps on the depths nearest
 // it: they're spaced evenly over the range instead.
 fn sort_key(depth: u32, lo: u32, hi: u32) -> u32 {
-    var fitted = 0u;
     if is_orthographic(u.proj) {
         // `lo` is the farthest (ascending keys are back to front).
         let far = order_depth(lo);
         let span = far - order_depth(hi);
-        if span > 0.0 {
-            let t = clamp((far - bitcast<f32>(depth)) / span, 0.0, 1.0);
-            fitted = u32(t * 32767.0);
+        if span <= 0.0 {
+            return 0u;
         }
-    } else {
-        let shift = max(32u - countLeadingZeros(hi - lo), 15u) - 15u;
-        fitted = (depth_order(depth) - lo) >> shift;
+        let t = clamp((far - bitcast<f32>(depth)) / span, 0.0, 1.0);
+        return u32(t * 65535.0);
     }
-    return fitted | ((depth & FRONT) << 15u);
+    let shift = max(32u - countLeadingZeros(hi - lo), 16u) - 16u;
+    return (depth_order(depth) - lo) >> shift;
 }
 
 var<workgroup> group_count: atomic<u32>;
-var<workgroup> group_front: atomic<u32>;
 // The least and greatest `depth_order` of the workgroup's drawn splats.
 var<workgroup> group_lo: atomic<u32>;
 var<workgroup> group_hi: atomic<u32>;
@@ -763,7 +757,6 @@ fn group_index(wg: vec3<u32>) -> u32 {
 fn cs_project(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
     if lid == 0u {
         atomicStore(&group_count, 0u);
-        atomicStore(&group_front, 0u);
         atomicStore(&group_lo, 0xffffffffu);
         atomicStore(&group_hi, 0u);
     }
@@ -790,9 +783,6 @@ fn cs_project(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) 
             atomicMin(&group_lo, order);
             atomicMax(&group_hi, order);
             atomicAdd(&group_count, 1u);
-            if s.front {
-                atomicAdd(&group_front, 1u);
-            }
         } else {
             projected_out[i] = NOT_DRAWN;
         }
@@ -800,23 +790,23 @@ fn cs_project(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) 
     workgroupBarrier();
     if lid == 0u && i < end {
         let g = i / 256u;
-        group_counts[g] = atomicLoad(&group_count) | (atomicLoad(&group_front) << 16u);
+        group_counts[g] = atomicLoad(&group_count);
         group_counts[u.prepass.w + g] = atomicLoad(&group_lo);
         group_counts[2u * u.prepass.w + g] = atomicLoad(&group_hi);
     }
 }
 
 var<workgroup> partial: array<u32, 256>;
-var<workgroup> front_total: atomic<u32>;
 var<workgroup> frame_lo: atomic<u32>;
 var<workgroup> frame_hi: atomic<u32>;
 
 // Must match DRAW_CHUNKS in splat.rs.
 const DRAW_CHUNKS: u32 = 8u;
 
-// Writes the indirect arguments of a draw of the splats `first..end` in
-// draw order (front to back) at word `at` of `draw_args`.
-fn write_draw(at: u32, first: u32, end: u32) {
+// Writes draw `draw` of `draw_args`: the splats `first..end` in draw order
+// (front to back).
+fn write_draw(draw: u32, first: u32, end: u32) {
+    let at = 4u * draw;
     // Vertices, instances, first vertex, first instance.
     draw_args[at] = 3u * (end - first);
     draw_args[at + 1u] = 1u;
@@ -824,30 +814,26 @@ fn write_draw(at: u32, first: u32, end: u32) {
     draw_args[at + 3u] = 0u;
 }
 
-// Writes draw `part` (0: all, 1: beyond `u.split`, 2: on the camera's
-// side) of the splats `first..end`, and its DRAW_CHUNKS chunks: as near
-// equal as whole splats go, the first `n % DRAW_CHUNKS` one larger.
-fn write_part(part: u32, first: u32, end: u32) {
-    write_draw(4u * part, first, end);
-    let n = end - first;
+// Writes the draw of all `n` listed splats, and its DRAW_CHUNKS chunks: as
+// near equal as whole splats go, the first `n % DRAW_CHUNKS` one larger.
+fn write_draws(n: u32) {
+    write_draw(0u, 0u, n);
     let size = n / DRAW_CHUNKS;
     let larger = n % DRAW_CHUNKS;
     for (var k = 0u; k < DRAW_CHUNKS; k++) {
-        let start = first + size * k + min(k, larger);
-        let stop = first + size * (k + 1u) + min(k + 1u, larger);
-        write_draw(12u + 4u * (DRAW_CHUNKS * part + k), start, stop);
+        let start = size * k + min(k, larger);
+        let end = size * (k + 1u) + min(k + 1u, larger);
+        write_draw(1u + k, start, end);
     }
 }
 
 // One workgroup: turns `group_counts` into each workgroup's first entry
 // (an exclusive prefix sum over `u.prepass.w` of them), and writes how many
-// to sort and draw (in all, and on each side of `u.split`) and the frame's
-// range of depths. Each thread sums a run of counts, the runs' sums are
+// to sort and draw and the frame's range of depths. Each thread sums a run of counts, the runs' sums are
 // scanned, and each thread then writes its run's offsets.
 @compute @workgroup_size(256)
 fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
     if lid == 0u {
-        atomicStore(&front_total, 0u);
         atomicStore(&frame_lo, 0xffffffffu);
         atomicStore(&frame_hi, 0u);
     }
@@ -857,16 +843,13 @@ fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
     let start = min(lid * run, groups);
     let end = min(start + run, groups);
     var sum = 0u;
-    var front = 0u;
     var lo = 0xffffffffu;
     var hi = 0u;
     for (var g = start; g < end; g++) {
-        sum += group_counts[g] & 0xffffu;
-        front += group_counts[g] >> 16u;
+        sum += group_counts[g];
         lo = min(lo, group_counts[groups + g]);
         hi = max(hi, group_counts[2u * groups + g]);
     }
-    atomicAdd(&front_total, front);
     atomicMin(&frame_lo, lo);
     atomicMax(&frame_hi, hi);
     partial[lid] = sum;
@@ -883,7 +866,7 @@ fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
     }
     var next = partial[lid] - sum;
     for (var g = start; g < end; g++) {
-        let count = group_counts[g] & 0xffffu;
+        let count = group_counts[g];
         group_counts[g] = next;
         next += count;
     }
@@ -892,12 +875,7 @@ fn cs_offsets(@builtin(local_invocation_index) lid: u32) {
         sort_len[0] = total;
         group_counts[3u * groups] = atomicLoad(&frame_lo);
         group_counts[3u * groups + 1u] = atomicLoad(&frame_hi);
-        // The sort puts the splats beyond `u.split` first, so drawn from
-        // the list's end, those on the camera's side come first.
-        let front = atomicLoad(&front_total);
-        write_part(0u, 0u, total);
-        write_part(1u, front, total);
-        write_part(2u, 0u, front);
+        write_draws(total);
     }
 }
 
@@ -956,12 +934,19 @@ const TRIANGLE = array<vec2<f32>, 3>(
 // drawn before (`SplatRenderer::depth_pipeline`): blending under needs the
 // target's alpha, which two-channel targets haven't got.
 override BACK_TO_FRONT: bool = false;
+// Leaves out the splats beyond `u.grid_plane` (`SplatRenderer::paint_cover`).
+override FRONT_ONLY: bool = false;
 
 @vertex
 fn vs_projected(@builtin(vertex_index) v: u32) -> VsOut {
     let drawn = v / 3u;
     let idx = order[select(listed_len[0] - 1u - drawn, drawn, BACK_TO_FRONT)];
     let base = u.prepass.z + idx * RECORD_WORDS;
+    if FRONT_ONLY && (projected[base + 6u] & FRONT) == 0u {
+        var out: VsOut;
+        out.position = CULLED;
+        return out;
+    }
     let ndc = vec2<f32>(bitcast<f32>(projected[base]), bitcast<f32>(projected[base + 1u]));
     let color = vec4<f32>(unpack2x16float(projected[base + 4u]), unpack2x16float(projected[base + 5u]));
     // Shrunk to where `fs_main` and `fs_depth` stop drawing, for fewer
