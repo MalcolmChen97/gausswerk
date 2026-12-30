@@ -647,6 +647,11 @@ impl eframe::App for GausswerkApp {
         #[cfg(target_arch = "wasm32")]
         {
             crate::pointer_lock::push_motion(raw_input);
+            // Lists and panels scroll as pages do, and a trackpad's two fingers
+            // move the camera as far as they go.
+            if crate::wheel_momentum::is_over_viewport() && !self.navigation.on_trackpad() {
+                crate::viewport::even_out_notches(&mut raw_input.events);
+            }
             // Until the viewport says so again: with no scene open, it doesn't.
             crate::wheel_momentum::over_viewport(false);
         }

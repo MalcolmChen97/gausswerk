@@ -443,6 +443,50 @@ fn the_wheel_zooms_towards_the_cursor_when_asked() {
     );
 }
 
+#[test]
+fn zoom_speed_scales_the_wheel_the_pinch_and_the_drag() {
+    let mut harness = or_skip!(harness());
+    let at = harness.state().viewport.rect.center();
+    // How far each zooms at `speed`, as a power of e.
+    let zooms = |harness: &mut Harness<'_, GausswerkApp>, speed: f32| {
+        harness.state_mut().navigation.settings.zoom_speed = speed;
+        let start = harness.state().camera.clone();
+        let mut zoomed = |by: &dyn Fn(&mut Harness<'_, GausswerkApp>)| {
+            harness.state_mut().camera = start.clone();
+            by(harness);
+            (start.distance / harness.state().camera.distance).ln()
+        };
+        let all = [
+            zoomed(&|harness| wheel(harness, at)),
+            zoomed(&|harness| {
+                harness.event(egui::Event::Zoom(1.2));
+                harness.run_steps(20);
+            }),
+            zoomed(&|harness| {
+                set_modifiers(harness, Modifiers::COMMAND);
+                drag_with(
+                    harness,
+                    PointerButton::Middle,
+                    at,
+                    at - egui::vec2(0.0, 40.0),
+                );
+                set_modifiers(harness, Modifiers::NONE);
+            }),
+        ];
+        harness.state_mut().camera = start;
+        all
+    };
+    let one = zooms(&mut harness, 1.0);
+    let two = zooms(&mut harness, 2.0);
+    for (i, (one, two)) in one.into_iter().zip(two).enumerate() {
+        assert!(one > 0.05, "{i} zoomed {one}");
+        assert!(
+            (two / one - 2.0).abs() < 1e-2,
+            "{i} zoomed {one} then {two}"
+        );
+    }
+}
+
 /// With Trackpad chosen, two fingers orbit, pan with Shift, and zoom only
 /// with Ctrl. A pinch zooms either way.
 #[test]

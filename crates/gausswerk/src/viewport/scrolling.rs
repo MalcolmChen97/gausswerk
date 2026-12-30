@@ -79,6 +79,34 @@ impl Tells {
     }
 }
 
+/// What a notch of a mouse's wheel scrolls natively, in points: a line, as egui
+/// has it there.
+#[cfg(any(test, target_arch = "wasm32"))]
+const NOTCH: f32 = 40.0;
+
+/// Makes a notch of the wheel as much in a browser as it is natively. Chrome and
+/// Edge on Windows have 100 pixels to a notch, and Firefox three lines, which egui
+/// takes for 24 points: the wheel would zoom over twice as fast in one, and half
+/// as fast in the other.
+///
+/// It's only that at Windows' own default for the lines to a notch, and elsewhere
+/// browsers have other distances, but no event says what a notch is.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn even_out_notches(events: &mut [Event]) {
+    for event in events {
+        let Event::MouseWheel { unit, delta, .. } = event else {
+            continue;
+        };
+        let notch = match unit {
+            MouseWheelUnit::Point => 100.0,
+            MouseWheelUnit::Line => 3.0,
+            MouseWheelUnit::Page => continue,
+        };
+        *unit = MouseWheelUnit::Point;
+        *delta *= NOTCH / notch;
+    }
+}
+
 /// How long after its last event a swipe is over, in seconds, as egui has it
 /// for the modifiers of a scroll.
 const SWIPE_PAUSE: f64 = 0.15;
@@ -194,6 +222,26 @@ mod tests {
         Scroll {
             tells,
             ..Scroll::default()
+        }
+    }
+
+    #[test]
+    fn a_browsers_notch_is_as_much_as_a_native_one() {
+        for (unit, notch) in [(MouseWheelUnit::Point, 100.0), (MouseWheelUnit::Line, 3.0)] {
+            let mut events = [Event::MouseWheel {
+                unit,
+                delta: vec2(0.0, -notch),
+                phase: TouchPhase::Move,
+                modifiers: Modifiers::CTRL,
+            }];
+            even_out_notches(&mut events);
+            let native = Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: vec2(0.0, -40.0),
+                phase: TouchPhase::Move,
+                modifiers: Modifiers::CTRL,
+            };
+            assert_eq!(events, [native], "{unit:?}");
         }
     }
 

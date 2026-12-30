@@ -20,6 +20,11 @@ pub(crate) fn over_viewport(over: bool) {
     OVER_VIEWPORT.set(over);
 }
 
+/// Whether the pointer was over the viewport in the last frame.
+pub(crate) fn is_over_viewport() -> bool {
+    OVER_VIEWPORT.get()
+}
+
 /// Keeps the glide over the viewport from eframe, whose events don't tell it
 /// from the fingers. Call once at start-up.
 pub(crate) fn install() {

@@ -55,6 +55,9 @@ pub(crate) struct NavigationSettings {
     /// Orbit speed (middle drag, two fingers on a trackpad), as a multiple of
     /// the default.
     pub orbit_speed: f32,
+    /// Zoom speed (the wheel, a pinch, drags with Ctrl), as a multiple of the
+    /// default.
+    pub zoom_speed: f32,
     /// How long mouse look lags behind the mouse, in seconds (0 = off). A
     /// little lag evens out uneven frames and mouse reports.
     pub look_smoothing: f32,
@@ -71,6 +74,7 @@ impl Default for NavigationSettings {
         Self {
             look_speed: 1.0,
             orbit_speed: 1.0,
+            zoom_speed: 1.0,
             look_smoothing: 0.03,
             invert_y: false,
             zoom_to_cursor: false,
@@ -382,13 +386,7 @@ pub(crate) fn navigate(
         Some(CameraDrag::Zoom) => {
             let factor = (delta.y / height * ZOOM_PER_HEIGHT).exp();
             let origin = ui.input(|i| i.pointer.press_origin());
-            zoom(
-                camera,
-                factor,
-                nav.settings.zoom_to_cursor,
-                response.rect,
-                origin,
-            );
+            zoom(camera, factor, &nav.settings, response.rect, origin);
         }
         None => {}
     }
@@ -409,26 +407,23 @@ pub(crate) fn navigate(
     let factor = (-wheel * 0.002).exp() / nav.pinched(ui);
     if factor != 1.0 {
         let cursor = response.hover_pos();
-        zoom(
-            camera,
-            factor,
-            nav.settings.zoom_to_cursor,
-            response.rect,
-            cursor,
-        );
+        zoom(camera, factor, &nav.settings, response.rect, cursor);
     }
 }
 
-/// Zooms by `factor`, towards the point under `cursor` (in the viewport
-/// `rect`) if `to_cursor`, else towards the orbit target.
+/// Zooms by `factor` at the speed `settings` has, towards the point under
+/// `cursor` (in the viewport `rect`) if they say so, else towards the orbit
+/// target.
 fn zoom(
     camera: &mut OrbitCamera,
     factor: f32,
-    to_cursor: bool,
+    settings: &NavigationSettings,
     rect: egui::Rect,
     cursor: Option<egui::Pos2>,
 ) {
-    match cursor.filter(|_| to_cursor && rect.height() > 0.0) {
+    // A power, as zooming multiplies: twice the speed is the same zoom twice.
+    let factor = factor.powf(settings.zoom_speed);
+    match cursor.filter(|_| settings.zoom_to_cursor && rect.height() > 0.0) {
         Some(cursor) => {
             let at = (cursor - rect.min) / rect.size();
             let ndc = glam::Vec2::new(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0);

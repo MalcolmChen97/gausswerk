@@ -36,6 +36,7 @@ says what it can do. New since 0.8.0:
 - **The web app asks before unsaved changes are lost** when its tab is closed or reloaded, or goes to
   another page, and while a file is being saved.
 - View → Walk Mode has right-drag walk on the ground rather than fly.
+- Preferences → Zoom speed, for the wheel, a pinch and Ctrl + middle drag.
 - Preferences → Panel opacity: how much of the scene shows through the Floating theme's panels.
 
 ### Changed
@@ -73,6 +74,8 @@ says what it can do. New since 0.8.0:
   scene's, which File → Save Project would then have written over it.
 - Showing the grid leaves the splats as they are: where something stood on a floor at the grid's
   height, the floor showed through its foot in streaks.
+- The wheel zooms about as fast in the web app as on the desktop, rather than over twice as fast in
+  Chrome.
 - The web app no longer goes blank when it's resized or goes fullscreen with a big scene open.
 - `gwcli` turns glTF splats as the app does, Y-up in the file: leave out a `--up` step that made up
   for it.

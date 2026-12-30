@@ -122,7 +122,7 @@ impl GausswerkApp {
         )
         .on_hover_text("How fast right-drag turns the view (flying and walking).");
         ui.add(
-            egui::Slider::new(&mut nav.orbit_speed, speeds)
+            egui::Slider::new(&mut nav.orbit_speed, speeds.clone())
                 .logarithmic(true)
                 .suffix("×")
                 .text("Orbit speed"),
@@ -130,6 +130,13 @@ impl GausswerkApp {
         .on_hover_text(
             "How fast middle-drag (or Alt + left drag, or two fingers on a trackpad) orbits.",
         );
+        ui.add(
+            egui::Slider::new(&mut nav.zoom_speed, speeds)
+                .logarithmic(true)
+                .suffix("×")
+                .text("Zoom speed"),
+        )
+        .on_hover_text("How fast the wheel, a pinch and Ctrl + middle drag zoom.");
         ui.checkbox(&mut nav.zoom_to_cursor, "Zoom to the cursor")
             .on_hover_text(
                 "The wheel, a pinch and Ctrl + middle drag zoom towards what's under the \

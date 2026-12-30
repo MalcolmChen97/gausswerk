@@ -20,6 +20,8 @@ mod scrolling;
 use self::navigation::GRID_REACH;
 pub(crate) use self::navigation::{Navigation, NavigationSettings, approach, navigate};
 pub(crate) use self::scrolling::ScrollWith;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use self::scrolling::even_out_notches;
 
 /// GPU state stored in egui-wgpu's `callback_resources` type map, which is the
 /// only place a paint callback can reach long-lived GPU objects.
