@@ -277,9 +277,15 @@ mod tests {
     /// No component the repo keeps names the home folder of whoever built it:
     /// panic messages hold their source files' full paths, unless the build
     /// maps them (`remap` in `xtask/src/sync.rs`). Only the builder's own run
-    /// can tell, as only there is it the home folder. Skipped without git.
+    /// can tell, as only there is it the home folder. Skipped without git, and
+    /// on GitHub's runners: their home folder is in parts built there by others,
+    /// such as the TypeScript example's JavaScript engine.
     #[test]
     fn kept_components_leave_out_the_builders_home() {
+        if std::env::var_os("GITHUB_ACTIONS").is_some() {
+            eprintln!("on a GitHub runner: the kept components aren't checked");
+            return;
+        }
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let listing = Command::new("git")
             .current_dir(&root)

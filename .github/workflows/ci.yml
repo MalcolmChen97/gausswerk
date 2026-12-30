@@ -125,11 +125,12 @@ jobs:
           cargo test --no-run --workspace --features gausswerk/wasm-plugins
           cargo test --no-run -p gw-plugin-wasm --features wcmp
           echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
+      # All of them, though one fails, so that one run shows every failure.
       # One build for both: the workspace's tests, and the app's with sandboxed and
       # example plugins (the app's tests are GPU tests, so most of them skip here).
       - name: Tests
         timeout-minutes: 30
-        run: cargo test --workspace --features gausswerk/wasm-plugins
+        run: cargo test --workspace --no-fail-fast --features gausswerk/wasm-plugins
       # The web's host code for sandboxed plugins, on wcmp over wasmtime: the browser's
       # engine differs from wasmtime in what it accepts.
       - name: Tests, sandboxed plugins on the web's engine (wcmp, natively)
@@ -158,4 +159,4 @@ jobs:
           echo "CACHE_ON_FAILURE=true" >> "$GITHUB_ENV"
       - name: Tests
         timeout-minutes: 45
-        run: cargo test --workspace --features gausswerk/wasm-plugins
+        run: cargo test --workspace --no-fail-fast --features gausswerk/wasm-plugins
