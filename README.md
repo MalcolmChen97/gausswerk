@@ -184,6 +184,27 @@ flowchart TD
 | Report a bug, ask or suggest something | [Issues](https://github.com/Mistale/gausswerk/issues) |
 | Report a security problem | [SECURITY.md](SECURITY.md), privately |
 
+## Acknowledgements
+
+Gausswerk owes a lot to the projects around it:
+
+- **[LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio)** and
+  **[Spirula Studio](https://github.com/harry7557558/spirula-studio)** trained the author's own scans,
+  which Gausswerk is developed with, and their editing tools are a large inspiration for the ones here.
+  Spirula's openly written design notes also taught us about turning splats into meshes.
+- **[SuperSplat](https://github.com/playcanvas/supersplat)** and
+  **[splat-transform](https://github.com/playcanvas/splat-transform)** by PlayCanvas: how selecting and
+  deleting splats works here, the SOG and compressed PLY formats, and the quality our export is
+  measured against.
+- **[Brush](https://github.com/ArthurBrussee/brush)**: an inspiration for what splats can be in Rust and
+  wgpu, on the desktop and in the browser.
+- **[GaussianSplats3D](https://github.com/mkkellogg/GaussianSplats3D)**: the `.ksplat` format.
+- **[gsplat](https://github.com/nerfstudio-project/gsplat)**: its notes on the maths of training splats.
+- **[Blender](https://www.blender.org)**: many of the keys and viewport conventions.
+
+And to [3D Gaussian Splatting](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/) (Kerbl et
+al., 2023), which started it all.
+
 ## License
 
 Gausswerk is licensed under the [MIT License](LICENSE). Unless you state otherwise,
