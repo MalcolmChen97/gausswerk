@@ -25,7 +25,7 @@ git config core.hooksPath .githooks             # checks each commit (once per c
 - **Rust:** `rust-toolchain.toml` installs the right version the first time you run `cargo`.
 - **Linux:** needs a few system libraries. On Debian and Ubuntu:
   `sudo apt-get install libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev`.
-- **Web build:** needs [trunk](https://trunkrs.dev). `cargo xtask web` installs the pinned nightly
+- **Web build:** needs [trunk](https://github.com/trunk-rs/trunk). `cargo xtask web` installs the pinned nightly
   toolchain the first time: the app's threads need the standard library rebuilt.
 - **Sandboxed plugins' tests:** need `rustup target add wasm32-wasip2`, and skip without it.
 - **Gausswerk's own lints:** need `cargo install --locked cargo-dylint dylint-link`, and

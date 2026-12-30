@@ -5,6 +5,7 @@ meshes alongside them. Runs on Windows, macOS (Apple silicon) and Linux, and in 
 
 **[Try it in the browser](https://mistale.github.io/gausswerk/)** ·
 **[Download the latest release](https://github.com/Mistale/gausswerk/releases/latest)** ·
+[Watch the video](https://youtu.be/MTx8Psz9_tk) (1 min) ·
 [Features](docs/features.md) · [Write a plugin](docs/plugins.md) · [Contribute](CONTRIBUTING.md)
 
 ![Gausswerk with a scan of a backpack on a wooden deck: the debris around the deck is selected, ready to delete](docs/images/app.webp)
@@ -141,7 +142,7 @@ cargo run                                   # the app
 cargo run -p gw-cli --release -- --help     # gwcli
 ```
 
-Web (requires [trunk](https://trunkrs.dev)). The command installs the nightly toolchain it
+Web (requires [trunk](https://github.com/trunk-rs/trunk)). The command installs the nightly toolchain it
 needs the first time:
 
 ```sh
